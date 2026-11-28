@@ -1,6 +1,7 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.1** (2026-11-28).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.2** (2026-11-28).
+> **v1.2:** completion rules by tutoring mode (§8).
 > Decision record: `docs/adr/0022-socratic-tutoring-mode.md`. All rules of `api-conventions.md` apply (prefix `/api/v1`, errors, pagination, dates, ids). Paths below omit the prefix.
 
 ## 1. Purpose and scope
@@ -172,8 +173,15 @@ Surprise checks exist only in socratic mode. Order of choice:
 ## 8. Topic completion
 
 - `completion`: `in_progress` \| `completed` \| `needs_recheck`.
-- The Topic becomes `completed` when the final assessment is passed. In standard mode the final assessment is optional: if it is not taken, the Topic stays `in_progress`.
-- From `completed` the Topic becomes `needs_recheck` when 2 or more `active` skills fall below `target_level`. It returns to `completed` when the final assessment is passed again.
+- `in_progress` → `completed`:
+  - `socratic`: the final assessment is passed, with all `active` skills at `target_level`;
+  - `standard`: all `active` skills are at `target_level` (no assessment needed), or the final assessment is passed.
+- `completed` → `needs_recheck`: 2 or more `active` skills fall below `target_level` (both modes).
+- `needs_recheck` → `completed`:
+  - `socratic`: only a new passed final assessment;
+  - `standard`: all `active` skills are back at `target_level`, or a final assessment is passed.
+- A Topic with no `active` skills never completes.
+- Changing `tutoring_mode` does not recompute `completion` by itself: the rules above apply at the next skill-level change or assessment result.
 - Branches already `passed` stay `passed`.
 
 ## 9. NextStep

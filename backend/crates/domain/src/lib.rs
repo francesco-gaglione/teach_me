@@ -2,6 +2,8 @@
 
 pub mod audio;
 pub mod chat;
+pub mod completion;
+pub mod demotion;
 pub mod document;
 pub mod error;
 pub mod event;
@@ -31,6 +33,11 @@ pub use chat::{
     ChatCursor, ChatErrorCode, ChatMessage, ChatRuleError, MessageError, MessagePart, MessageRole,
     MessageStatus, MessageText, has_active_turn,
 };
+pub use completion::{
+    ASSESSMENT_COOLDOWN, AssessmentRetry, CompletionTrigger, RECHECK_THRESHOLD, TopicCompletion,
+    TopicMode, all_at_target, assessment_retry, next_completion, skills_below_target,
+};
+pub use demotion::{DEMOTION_WINDOW, Demotion, demote};
 pub use document::{
     Document, DocumentFiles, DocumentSection, DocumentStatus, DocumentView, ExtractedPdf,
     ImportedDocument, OutlineEntry, PdfError, PdfTextExtractor,
