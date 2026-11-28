@@ -13,7 +13,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`component-requests.md`](component-requests.md) · 2.2 KB — Concetti ed endpoint per le richieste di componenti mancanti.
 - [`documents.md`](documents.md) · 8.1 KB — Documenti caricati dall'utente (PDF): risorsa, endpoint, job di import, eventi.
   - Titoli: §1 Concetti · §2 Risorsa Document · §3 Endpoint · §4 Il job document_import · §5 Eventi · §6 Documenti nelle lezioni · §7 Fuori da questa versione
-- [`folders-topics.md`](folders-topics.md) · 8.1 KB — Cartelle e argomenti: risorse (con la lingua dell'argomento), endpoint, errori di validazione, testi lato app.
+- [`folders-topics.md`](folders-topics.md) · 10.7 KB — Cartelle e argomenti: risorse (con la lingua dell'argomento), endpoint, errori di validazione, testi lato app.
   - Titoli: §1 Risorse · §2 Endpoint · §3 Errori di validazione · §4 Testi lato app
 - [`jobs.md`](jobs.md) · 6.1 KB — Job asincroni: risorsa Job, endpoint, eventi SSE.
   - Titoli: §1 Concetti · §2 Risorsa Job · §3 Endpoint · §4 Eventi SSE
@@ -23,7 +23,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: §1 Concetti · §2 Risorse · §3 Parte di messaggio mission_proposal · §4 Endpoint · §5 Stati del Topic e nuovi eventi · §6 Tool del Tutor (informativo) · §7 Precisazioni (dopo l'implementazione… · §8 Punto di partenza (v1.2)
 - [`resources.md`](resources.md) · 7.0 KB — Fonti web: risorse, endpoint, job research ed eventi.
   - Titoli: §1 Concetti · §2 Risorse · §3 Endpoint · §4 Il job research · §5 Eventi
-- [`reviews.md`](reviews.md) · 14.0 KB — Ripasso FSRS: concetti, ReviewCard, endpoint, voto, annulla, eventi.
+- [`reviews.md`](reviews.md) · 15.3 KB — Ripasso FSRS: concetti, ReviewCard, endpoint, voto, annulla, eventi.
   - Titoli: §1 Concetti · §2 Risorsa ReviewCard · §3 Endpoint · §4 Voto · §5 Annulla · §6 Eventi · §7 Fuori da questa versione
 - [`sdui-schema-v1.json`](sdui-schema-v1.json) · 30.4 KB — JSON Schema del documento SDUI v1.
 - [`sdui.md`](sdui.md) · 22.9 KB — Contratto SDUI: documento, blocchi, catalogo v1, validator, fixture, diagrammi.
