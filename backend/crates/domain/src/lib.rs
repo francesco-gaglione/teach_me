@@ -5,6 +5,7 @@ pub mod chat;
 pub mod document;
 pub mod error;
 pub mod event;
+pub mod evidence;
 pub mod folder;
 pub mod ids;
 pub mod job;
@@ -36,6 +37,11 @@ pub use document::{
 };
 pub use error::DomainError;
 pub use event::{TopicEvent, TopicEventPayload};
+pub use evidence::{
+    CLOSED_OR_GUIDED_CAP, Evidence, EvidenceResult, EvidenceSource, EvidenceVerdict, ExerciseClass,
+    INDEPENDENCE_GAP, Probe, Promotion, Recall, SessionKind, SessionRef, promote, recall_for,
+    result_for,
+};
 pub use folder::{Folder, FolderCursor, FolderName, FolderSummary, NewFolder};
 pub use ids::{
     AttemptId, ClipId, ComponentRequestId, DocumentId, FolderId, GlossaryTermId, JobId,

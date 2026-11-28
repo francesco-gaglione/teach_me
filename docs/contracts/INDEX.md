@@ -28,7 +28,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`sdui-schema-v1.json`](sdui-schema-v1.json) · 30.4 KB — JSON Schema del documento SDUI v1.
 - [`sdui.md`](sdui.md) · 22.9 KB — Contratto SDUI: documento, blocchi, catalogo v1, validator, fixture, diagrammi.
   - Titoli: §1 Principi · §2 Documento · §3 Blocchi · §4 Catalogo v1 · §5 Correzione locale (app) · §6 Validator (backend) · §7 Cosa riceve l'app · §8 Fixture · §9 Precisazioni (v1.1, dopo la stesura… · §10 Diagrammi (v1.3)
-- [`skills.md`](skills.md) · 14.9 KB — Skill della modalità socratica: mappa (SkillMap), rami, abilità, prove interne, regole dei livelli, completamento, prossimo passo, endpoint, errori.
+- [`skills.md`](skills.md) · 15.7 KB — Skill della modalità socratica: mappa (SkillMap), rami, abilità, prove interne, regole dei livelli, completamento, prossimo passo, endpoint, errori.
   - Titoli: §1 Purpose and scope · §2 Identity (keys) · §3 SkillMap · §4 SkillBranch · §5 Skill · §6 Evidence (internal model) · §7 Level rules · §8 Topic completion · §9 NextStep · §10 Endpoints · §11 Errors
 - [`users.md`](users.md) · 8.6 KB — Utenti: risorsa User, endpoint, operazioni che usano l'LLM, isolamento, gestione dal server.
   - Titoli: §1 Risorsa User · §2 Endpoint · §3 Operazioni che usano l'LLM · §4 Isolamento · §5 Gestione dal server · §6 Passaggio dalla versione a utente si…

@@ -1,6 +1,6 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.0** (2026-11-28).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.1** (2026-11-28).
 > Decision record: `docs/adr/0022-socratic-tutoring-mode.md`. All rules of `api-conventions.md` apply (prefix `/api/v1`, errors, pagination, dates, ids). Paths below omit the prefix.
 
 ## 1. Purpose and scope
@@ -96,7 +96,7 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
   - `diagnostic`: `correct` → `pass`, anything else → `neutral`. The level is set by the placement (§7.4).
   - `review`: only `again` on a record card creates evidence, with `result = fail`. Other grades, and the term cards, create no evidence.
 - **No evidence** for `flashcard`, `checklist`, `prediction`, and for the integrated problem (it has no skill; its outcome lives only in the result of the final assessment, §7.8).
-- **`recall = guided`** if the answer comes after a re-prompt (`attempt_number` ≥ 2), or if the same session already contained an explanation of that skill (the explanation at the fourth error in a lesson, or an explanation by the Tutor in chat). Otherwise `unprompted`.
+- **`recall = guided`** if the answer comes after a re-prompt (`attempt_number` ≥ 2), or if the same session already contained an explanation of that skill (the explanation at the fourth error in a lesson, or an explanation by the Tutor in chat). Otherwise `unprompted`. Answers from surprise checks, branch assessments and final assessments are always `unprompted`, even when the same session contains an explanation of the skill.
 - **`exercise_class`:** `closed` for `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`; `open` for `open_answer` and for answers in chat.
 - **`probe`:** `edge_case` and `teach_back` are the two proofs needed for level 5 (§7.2). They are produced by `open_answer` exercises with that `probe`, and by surprise checks.
 
@@ -130,6 +130,7 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate).
 - Otherwise: `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
 - `pass` evidences of the diagnosis count as **one** evidence toward the level after the placement.
+- A repeated diagnosis never raises a level by itself: two diagnostic evidences never form an independent pair; a diagnostic evidence can pair only with a later non-diagnostic one. The placement's `level_changed_at` equals the `created_at` of the diagnostic evidence that counts as the first check.
 - Lesson form: 2 questions per skill, at most **12 questions per branch**. With more than 6 skills in a branch, the **2n − 12** skills with the highest `position` (n = number of skills in the branch) get only the medium question (7 skills → 2, 10 skills → 8); for them the placement is medium right → **2**, wrong → **0**.
 - Diagnosis is mandatory as the first step of every branch in socratic mode. It can be repeated, under the rule above. No explanation before the diagnosis is finished.
 
@@ -164,6 +165,7 @@ Surprise checks exist only in socratic mode. Order of choice:
 - **Outcome:** passed if all answers are `correct` and, in the final assessment, the integrated problem has all the points of its rubric.
 - Each wrong answer creates its `fail` evidence immediately, so the demotion happens at evaluation time, even if the assessment is abandoned.
 - Correct answers in an assessment count as spontaneous recall (`unprompted`) for their skill, even when the assessment as a whole is not passed.
+- Answers from surprise checks, branch assessments and final assessments are always `unprompted`, even when the same session contains an explanation of the skill.
 - After a failed assessment: `cooldown` of 24 hours from its end; it is repeated when the skills are at `target_level` again.
 - The integrated problem is graded with a points rubric generated with the problem. Partial = not passed. It does not change levels.
 
