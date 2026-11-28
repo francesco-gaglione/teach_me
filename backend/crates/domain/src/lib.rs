@@ -17,6 +17,7 @@ pub mod ports;
 pub mod preference;
 pub mod resource;
 pub mod secret;
+pub mod skill;
 pub mod topic;
 pub mod user;
 pub mod validation;
@@ -91,6 +92,10 @@ pub use resource::{
     TopicResources, https_host, normalize_url,
 };
 pub use secret::Secret;
+pub use skill::{
+    BranchDraft, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus, SkillStructure,
+    SkillTree,
+};
 pub use topic::{StateChange, Topic, TopicCursor, TopicRuleError, TopicState, TopicTitle};
 pub use user::{
     DisplayName, NewUser, Password, SealedSecret, Session, StoredPasswordHash, TokenDigest, User,
