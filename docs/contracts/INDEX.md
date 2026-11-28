@@ -17,7 +17,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: §1 Risorse · §2 Endpoint · §3 Errori di validazione · §4 Testi lato app
 - [`jobs.md`](jobs.md) · 6.1 KB — Job asincroni: risorsa Job, endpoint, eventi SSE.
   - Titoli: §1 Concetti · §2 Risorsa Job · §3 Endpoint · §4 Eventi SSE
-- [`lessons.md`](lessons.md) · 36.8 KB — Lezioni (v1.9: `language` in `LessonView`; v1.8: `document_sources`, `GET /lessons?status=in_progress`, fase `reading`): risorse, generazione, tentativi, completamento, evidenziazioni, note a mano, lezioni dalla chat.
+- [`lessons.md`](lessons.md) · 42.1 KB — Lezioni (v1.10: Socratic mode, ADR 0022: kind, tutoring mode, skills, multiple attempts with follow-ups, `assessing` step, integrated-problem rubric; v1.9: `language` in `LessonView`; v1.8: `document_sources`, `GET /lessons?status=in_progress`, fase `reading`): risorse, generazione, tentativi, completamento, evidenziazioni, note a mano, lezioni dalla chat.
   - Titoli: §1 Concetti · §2 Risorse · §3 Endpoint · §4 Job lesson_generation · §5 Tentativi · §6 Chiusura e job lesson_completion · §7 Chat dal bottone ask_agent · §8 Eventi · §9 Fuori da questa versione · §10 Evidenziazioni (v1.2) · §11 Note a mano (v1.4) · §12 Lezione richiesta dalla chat (v1.5,…
 - [`mission.md`](mission.md) · 14.8 KB — Mission dell'argomento: risorse, proposta, endpoint, stati del Topic, tool del Tutor.
   - Titoli: §1 Concetti · §2 Risorse · §3 Parte di messaggio mission_proposal · §4 Endpoint · §5 Stati del Topic e nuovi eventi · §6 Tool del Tutor (informativo) · §7 Precisazioni (dopo l'implementazione… · §8 Punto di partenza (v1.2)

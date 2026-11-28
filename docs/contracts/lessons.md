@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.9** (2026-11-21).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.10** (2026-11-28).
+> **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4).
 > **v1.9 (ADR 0019):** campo di sola lettura `language` in `LessonView` (§3.1): la lingua dell'argomento della lezione (`"it"` o `"en"`), per la lingua di default dei blocchi SDUI senza `lang` (`sdui.md` §3). Modifica additiva.
 > **v1.8:** `document_sources` in `Lesson` (§2), con pagina minima e massima per documento usato dal piano; `GET /lessons?status=in_progress` per la card «Riprendi la lezione» (§3.2); step `reading` «Leggo le fonti» nel job (§4). Modifica additiva.
 > **v1.7:** `quality_warnings` in `Lesson` (§2) e `LessonView` (§3.1): avvisi non bloccanti del Validator, regole e soglie in `design/quality-warnings.md`. Il Validator (§4) distingue errori e avvisi. Modifica additiva.
@@ -39,7 +40,12 @@
   "created_at": "2026-11-09T15:02:11.420Z",
   "completed_at": null,
   "quality_warnings": [],
-  "document_sources": []
+  "document_sources": [],
+  "kind": "lesson",
+  "tutoring_mode": "socratic",
+  "branch_key": null,
+  "skill_keys": [],
+  "assessment_result": null
 }
 ```
 
@@ -63,6 +69,11 @@ Lezione che segue due documenti caricati (esempio v1.8):
 | `status` | `not_started` → `in_progress` (primo tentativo registrato) → `completed` (`POST …/complete`). L'app tratta valori sconosciuti come `not_started` |
 | `mission_version` | versione della mission usata per generarla |
 | `completed_at` | `null` finché non è `completed` |
+| `kind` | (v1.10) `lesson` \| `diagnostic` \| `branch_assessment` \| `final_assessment`. Default `lesson` for existing lessons. The last three kinds are created only by `POST /topics/{id}/next-step/start` with `via = lesson` (`skills.md` §10) |
+| `tutoring_mode` | (v1.10) `socratic` \| `standard`: snapshot of the Topic's mode at generation (`folders-topics.md` §1). A change made with `PATCH /topics/{id}` applies from the next lesson. The attempt limit (§5) follows this field, not the Topic |
+| `branch_key` | (v1.10) key \| `null`: key of the branch the lesson belongs to (`skills.md` §4) |
+| `skill_keys` | (v1.10) `[key]`: the skills taught or checked (`skills.md` §5) |
+| `assessment_result` | (v1.10) `null`, or `{status: pending\|passed\|failed, failed_skill_keys: [key], integrated_passed: bool\|null}`, only for the assessment kinds |
 
 L'avanzamento per sezioni ("in corso · 2/4") è stato locale dell'app (`lesson.md` §2), non del backend.
 
@@ -89,7 +100,7 @@ L'avanzamento per sezioni ("in corso · 2/4") è stato locale dell'app (`lesson.
 | Campo | Regole |
 |---|---|
 | `block_type` | tipo del blocco esercizio nel documento |
-| `attempt_number` | `1`, oppure `2` solo per `quiz_multi`, `fill_blank`, `order_steps` e solo se il tentativo 1 esiste e non è `correct` |
+| `attempt_number` | `1`, oppure `2` solo per `quiz_multi`, `fill_blank`, `order_steps` e solo se il tentativo 1 esiste e non è `correct`; (v1.10) `open_answer` with `purpose = practice` in a socratic lesson: up to 4 (§5) |
 | `answer` | forma per tipo, §2.1 |
 | `outcome` | `correct` \| `partial` \| `incorrect` \| `pending` (solo `open_answer` non ancora valutato). `quiz_single` e `order_steps` non hanno `partial` |
 | `grade` | solo `open_answer`: `null` finché `pending`; poi `{verdict, feedback, misconception}`. `verdict` = `outcome`; `feedback` *md* inline (`sdui.md` §3) 1-800, nella lingua dell'argomento (ADR 0019), rivolto alla persona; `misconception` `null` oppure 1-300 caratteri: la convinzione sbagliata riconosciuta, in terza persona ("Pensa che…") |
@@ -137,6 +148,7 @@ Equivalente strutturato di un file `learning-records/NNNN-slug.md` della skill.
 | `status` | `active` \| `superseded` |
 | `superseded_by` | `null` oppure l'`id` del record che lo sostituisce |
 | `lesson_id` | lezione da cui è nato |
+| `skill_key` | (v1.10) key \| `null`: the skill the record is about (`skills.md` §5). `null` only for records created before the decomposition, until `skill_backfill` assigns them |
 
 ### `GlossaryTerm`
 
@@ -165,6 +177,8 @@ Equivalente strutturato di una voce di `GLOSSARY.md`.
 | `lesson_id` | lezione che lo ha aggiunto o rivisto per ultima |
 | `first_lesson_id` | uuid \| null (v1.5): lezione che lo ha aggiunto la prima volta; non cambia quando il termine viene rivisto. `null` solo per termini nati prima della v1.5 e già rivisti (la lezione d'origine non è nota); per quelli mai rivisti vale `lesson_id`. Un'app precedente alla v1.5 ignora il campo |
 
+(v1.10) A `GlossaryTerm` receives no skill: it has no `skill_key`.
+
 Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiornato), non si duplica.
 
 ## 3. Endpoint
@@ -184,6 +198,8 @@ Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiorn
 | GET | `/topics/{id}/learning-records` | `200` lista paginata di `LearningRecord`, `number` decrescente. Query `status=active` (default) \| `all` | `400`, `404` |
 
 `POST /topics/{id}/lessons` non ha corpo (un corpo vuoto o `{}` è accettato). Il job `lesson_generation` corrente è il primo con quel `kind` di `GET /topics/{id}/jobs` (`jobs.md` §3); il retry di un job fallito è quello di `jobs.md`.
+
+(v1.10) In socratic mode, `POST /topics/{id}/lessons` answers `409 skills_not_confirmed` if the decomposition is not confirmed, and `409 not_next_step` if the next step is not `lesson` (`api-conventions.md` §7; `skills.md` §10). It remains for `kind = lesson`. The kinds `diagnostic`, `branch_assessment` and `final_assessment` are created only by `POST /topics/{id}/next-step/start` with `via = lesson` (`skills.md` §10).
 
 ### 3.1 `LessonView`
 
@@ -239,6 +255,7 @@ Solo le lezioni `in_progress` dei Topic dell'utente, ordinate per `last_activity
 - (v1.7) Se il documento è valido ma ha avvisi, il backend tenta una riparazione, dentro il limite di riparazioni esistente. Tiene il documento riparato solo se è valido e ha meno avvisi; altrimenti tiene quello di partenza. Gli avvisi del documento salvato finiscono in `quality_warnings` (§2).
 - (v1.7, decisioni del tech lead) Tenuta della riparazione per punteggio: `explanation_run_too_long` vale 2, gli altri avvisi 1. Si tiene il documento riparato solo se è valido e con punteggio strettamente minore; altrimenti si tiene quello di partenza.
 - (v1.7) Limite riparazioni: la riparazione per soli avvisi parte solo da un documento già valido, quindi non sottrae tentativi a un errore. Se il riparato ha errori si tiene il precedente valido, senza altre riparazioni. Massimo una riparazione per avvisi per lezione, sempre dentro `max_document_repairs`.
+- (v1.10) Socratic mode: the Planner receives from the backend the current branch and the skills below target (`below_target`, `skills.md` §5). Every concept and every exercise in the document points to exactly one skill.
 - Il documento è autosufficiente: ogni `[[key]]` e `glossary_term.key` deve stare nel `glossary` del documento. Per i termini già nel glossario del Topic il Generator ne riusa `key` e `definition`. (Questo restringe `sdui.md` §6 `unknown_glossary_key`: il glossario del Topic non basta più.)
 
 ## 5. Tentativi
@@ -260,19 +277,31 @@ POST /lessons/{id}/attempts
 - **Idempotenza, vince il primo**: la coppia (`block_id`, `attempt_number`) è unica per lezione. Un tentativo già registrato non viene sovrascritto: la risposta restituisce quello salvato. Così l'app può reinviare la sua coda senza duplicati.
 - Il primo tentativo registrato porta la lezione da `not_started` a `in_progress`.
 - La risposta contiene i tentativi della richiesta **come salvati**, nello stesso ordine.
+- (v1.10) **Socratic attempts:** `attempt_number` of an `open_answer` with `purpose = practice` in a lesson with `tutoring_mode = socratic` goes from 1 to **4**. In all other cases the rules of §2 apply. `purpose` and `probe` are defined in `sdui.md` (Socratic additions, ticket 22, pending).
+- (v1.10) Attempt N+1 is allowed only if attempt N exists and is `incorrect` or `partial`. If N is `pending`: `409 attempt_pending`. If it is missing or `correct`: `422 validation_failed`, issue `out_of_order`. Above the maximum: `422 validation_failed`, issue `attempt_limit` (`api-conventions.md` §7).
 
 ### 5.1 Valutazione di `open_answer`
 
 - Il backend chiama il Grader (domanda, `rubric`, obiettivo della lezione, risposta) **dentro la richiesta**, con un tempo massimo di 20 s. Se riesce, il tentativo torna con `outcome` = `verdict` e `grade` compilato.
 - Se il Grader fallisce o va oltre il tempo, il tentativo viene salvato comunque con `outcome: "pending"` e `grade: null` (risposta `200`): l'app mostra «Risposta registrata». **Reinviare** lo stesso tentativo (stessa coppia) ritenta la valutazione di uno `pending`; uno già valutato non viene rivalutato.
 - I tentativi ancora `pending` alla chiusura li valuta il job `lesson_completion` (§6).
+- (v1.10) **Socratic follow-ups:** every attempt on an `open_answer` with `purpose = practice` in a socratic lesson is a new synchronous call to the Grader, with a 20 s budget; beyond the budget it stays `pending`, as above. Re-sending a `pending` attempt re-grades it; an already graded one is not (the first one wins).
+- (v1.10) **`grade`, new fields** (`open_answer` only):
+  - `follow_up`: `{number: 1..3, question: string 1–400}` or `null`. Present only with `purpose = practice` in a socratic lesson, verdict `incorrect` or `partial`, and `attempt_number` ≤ 3. It is the narrower question, shown in the `graded` branch next to the feedback. It is not an SDUI block.
+  - `explained`: bool. `true` at the fourth error: `feedback` contains the explanation and the recheck is triggered (`skills.md` §7.6).
+- (v1.10) `feedback` stays 1–800 characters; for the Grader the typical length is 200–500.
+- (v1.10) **Diagnosis as a lesson, declared exception to this §5.1:** with `kind = diagnostic` the attempts are saved `pending` without calling the Grader, and all of them are graded at the end of the lesson in the `lesson_completion` job (§6). This way the person sees no outcome before the summary. The placement rules are in `skills.md` §7.4 only.
+- (v1.10) **Assessments as lessons** (`kind = branch_assessment` or `final_assessment`): synchronous grading, one attempt, feedback immediately, no follow-up (`skills.md` §7.8).
+- (v1.10) **Surprise check inside a lesson:** one attempt; `partial` counts as failed; no follow-up (`skills.md` §7.7).
 
 ## 6. Chiusura e job `lesson_completion`
 
 - `POST /lessons/{id}/complete`: la lezione diventa subito `completed` (`completed_at`), e nasce il job `lesson_completion` (uno per lezione; il retry è quello di `jobs.md`). L'app invia prima la coda dei tentativi; i tentativi che arrivano dopo la chiusura sono rifiutati (`409`).
-- `progress.step`: `grading` (valuta gli `open_answer` `pending`) · `recording` ("Registro cosa hai dimostrato") · `saving`.
+- `progress.step`: `grading` (valuta gli `open_answer` `pending`) · `assessing` (v1.10: applies the skill placement for diagnosis or computes `assessment_result`; always listed; for `kind = lesson` it does nothing and passes immediately) · `recording` ("Registro cosa hai dimostrato") · `saving`.
 - `result` (quando `succeeded`): `{ "lesson_id": "…", "record_count": 2, "term_count": 3, "review_card_count": 4 }`.
-- Se un `open_answer` resta `pending` dopo la valutazione nel job, non conta come esercizio superato.
+- Se un `open_answer` resta `pending` dopo la valutazione nel job, non conta come esercizio superato. (v1.10) For `kind = lesson` (standard or socratic, surprise check included) this rule stands and the job succeeds; the exception to job failure below applies only to the diagnosis and assessment kinds.
+- (v1.10) Step `assessing`, after `grading` and before `recording`; always listed in `progress.step` (stable list for the app). For `kind = lesson` it does nothing and passes immediately. Otherwise: with `kind = diagnostic` it applies the skill placement (`skills.md` §7.4); with `kind = branch_assessment` or `final_assessment` it computes `assessment_result` (`skills.md` §7.8). `assessment_result.status` stays `pending` until the step succeeds.
+- (v1.10) **Exception for diagnosis and assessment kinds:** only with `kind = diagnostic`, `branch_assessment` or `final_assessment`, if an attempt stays `pending` after the job's attempts, the job goes `failed`, because the placement or `assessment_result` depends on every grade. Resume with `POST /topics/{id}/jobs/{job_id}/retry` (`jobs.md` §3). For `kind = lesson` the job does not fail: the rule above applies.
 
 ### 6.1 Cosa produce il Recorder
 
@@ -306,6 +335,13 @@ Un tentativo è **superato** se il suo `outcome` è `correct` (primo o secondo t
 | Limiti | Al massimo 5 record, 8 termini, 10 schede |
 
 Come per il Researcher: una riparazione con l'elenco degli errori, poi `invalid_output`. Una lezione senza esercizi superati produce zero record, zero termini, zero schede (job comunque `succeeded`): è un esito legittimo.
+
+### 6.4 Integrated problem rubric (v1.10)
+
+- The Generator produces the rubric together with the integrated problem: 2–6 points, each 1–200 characters (skills to use and key steps).
+- The backend keeps the rubric **outside the SDUI document**: it never reaches the app, and is passed to the Grader.
+- The problem is passed only with all rubric points; `partial` = not passed. It does not change skill levels (`skills.md` §7.8).
+- It applies both in a lesson and in chat (`chat.md`, section "Tutor sessions, modes and tools").
 
 ## 7. Chat dal bottone `ask_agent`
 
