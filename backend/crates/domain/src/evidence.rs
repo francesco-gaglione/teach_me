@@ -7,8 +7,9 @@
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::ids::{AttemptId, EvidenceId, LessonId, ReviewCardId, TopicId};
 use crate::learning::ExerciseKind;
-use crate::skill::SkillLevel;
+use crate::skill::{SkillKey, SkillLevel};
 
 /// Minimum distance between the two independent evidences (§7.1).
 pub const INDEPENDENCE_GAP: Duration = Duration::hours(24);
@@ -204,6 +205,24 @@ impl Evidence {
         }
         target < 5 || matches!(self.probe, Probe::EdgeCase | Probe::TeachBack)
     }
+}
+
+/// An [`Evidence`] as stored: the skill it is about, the references to where it
+/// came from (all optional, none enforced as a foreign key so deleting a
+/// lesson never deletes the history of a level) and the levels around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceRecord {
+    pub id: EvidenceId,
+    pub topic_id: TopicId,
+    pub skill_key: SkillKey,
+    pub evidence: Evidence,
+    pub lesson_id: Option<LessonId>,
+    pub block_id: Option<String>,
+    pub attempt_id: Option<AttemptId>,
+    pub slot_id: Option<String>,
+    pub card_id: Option<ReviewCardId>,
+    pub level_before: SkillLevel,
+    pub level_after: SkillLevel,
 }
 
 /// Outcome of `promote`.

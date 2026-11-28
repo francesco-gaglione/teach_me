@@ -6,6 +6,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use time::OffsetDateTime;
+
 use crate::topic::TopicTitle;
 use crate::validation::{IssueKind, ValidationIssue, normalize_text};
 
@@ -75,6 +77,47 @@ impl SkillLevel {
     }
 }
 
+/// Level a topic aims at: 4 or 5 only (`folders-topics.md` §1). Default 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TargetLevel {
+    #[default]
+    Four,
+    Five,
+}
+
+impl TargetLevel {
+    pub fn parse(value: u8) -> Result<Self, ValidationIssue> {
+        match value {
+            4 => Ok(Self::Four),
+            5 => Ok(Self::Five),
+            _ => Err(ValidationIssue::new("target_level", IssueKind::OutOfRange)),
+        }
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        match self {
+            Self::Four => 4,
+            Self::Five => 5,
+        }
+    }
+
+    #[must_use]
+    pub const fn level(self) -> SkillLevel {
+        SkillLevel(self.get())
+    }
+}
+
+/// Progress of a branch (§4). Stored: "branches already `passed` stay `passed`".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchStatus {
+    NotStarted,
+    Diagnosing,
+    Learning,
+    AssessmentReady,
+    Passed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillStatus {
     Active,
@@ -117,6 +160,14 @@ pub struct Skill {
     pub peak_level: SkillLevel,
     /// True while the level comes from the estimate of existing topics.
     pub estimated: bool,
+    /// Last evidence with result pass or fail, reviews excluded. Derived from
+    /// the evidence by the repository: never written through the skill.
+    pub last_checked_at: Option<OffsetDateTime>,
+    pub level_changed_at: Option<OffsetDateTime>,
+    /// Recheck after an explanation (§7.6).
+    pub recheck_due_at: Option<OffsetDateTime>,
+    /// Internal (§5): anchors the one-demotion-per-day rule (§7.3).
+    pub last_demoted_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +176,7 @@ pub struct SkillBranch {
     pub name: String,
     /// Order among the branches, from 0.
     pub position: u32,
+    pub status: BranchStatus,
     pub skills: Vec<Skill>,
 }
 
@@ -225,12 +277,17 @@ fn build_branches(drafts: Vec<BranchDraft>) -> Result<Vec<SkillBranch>, Validati
                 level: SkillLevel::ZERO,
                 peak_level: SkillLevel::ZERO,
                 estimated: false,
+                last_checked_at: None,
+                level_changed_at: None,
+                recheck_due_at: None,
+                last_demoted_at: None,
             });
         }
         branches.push(SkillBranch {
             key,
             name,
             position: u32::try_from(b).unwrap_or(u32::MAX),
+            status: BranchStatus::NotStarted,
             skills,
         });
     }

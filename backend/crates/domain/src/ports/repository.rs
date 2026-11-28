@@ -2,6 +2,7 @@ use async_trait::async_trait;
 
 use crate::ContentLanguage;
 use crate::chat::{ChatCursor, ChatMessage, MessageError};
+use crate::completion::TopicCompletion;
 use crate::document::{Document, DocumentView, ImportedDocument};
 use crate::folder::{Folder, FolderCursor, FolderSummary, NewFolder};
 use crate::ids::{
@@ -21,7 +22,7 @@ use crate::lesson::{Highlight, Stroke};
 use crate::mission::{Mission, MissionContent, MissionCursor};
 use crate::preference::{Preference, PreferenceCursor, PreferenceScope};
 use crate::resource::{ResearchOutcome, TopicResources};
-use crate::topic::{StateChange, Topic, TopicCursor, TopicState};
+use crate::topic::{CheckVia, SkillsState, StateChange, Topic, TopicCursor, TopicState};
 use crate::user::{
     NewUser, SealedSecret, Session, StoredPasswordHash, TokenDigest, User, UserCredentials,
     Username,
@@ -103,6 +104,31 @@ pub trait TopicRepository: Send + Sync {
     /// [`RepositoryError::MissingParent`] when the destination folder is not
     /// the owner's.
     async fn update(&self, topic: &Topic) -> Result<(), RepositoryError>;
+    /// Writes the completion state (not part of `update`: the rules move it,
+    /// never a stale entity). [`RepositoryError::NotFound`] when the topic is
+    /// not the user's.
+    async fn update_completion(
+        &self,
+        user: UserId,
+        id: TopicId,
+        completion: TopicCompletion,
+        completed_at: Option<OffsetDateTime>,
+    ) -> Result<(), RepositoryError>;
+    /// Writes the decomposition state (not part of `update`, like completion).
+    /// [`RepositoryError::NotFound`] when the topic is not the user's.
+    async fn update_skills_state(
+        &self,
+        user: UserId,
+        id: TopicId,
+        state: SkillsState,
+    ) -> Result<(), RepositoryError>;
+    /// Writes the channel the learner last chose; same ownership rule.
+    async fn update_last_check_via(
+        &self,
+        user: UserId,
+        id: TopicId,
+        via: CheckVia,
+    ) -> Result<(), RepositoryError>;
     /// Moves the state from `from` to `to` only if it is still `from`, so a
     /// stale entity cannot overwrite a concurrent change. Returns whether the
     /// transition was applied.

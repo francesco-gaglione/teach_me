@@ -628,6 +628,7 @@ mod tests {
 
     fn record(n: u32, body: &str) -> LearningRecord {
         LearningRecord {
+            skill_key: None,
             id: LearningRecordId::new(Uuid::from_u128(u128::from(n))),
             topic_id: TopicId::new(Uuid::from_u128(1)),
             number: n,
@@ -793,6 +794,7 @@ Esercizi previsti, in ordine:
     #[test]
     fn the_glossary_is_alphabetical_and_lists_synonyms_to_avoid() {
         let term = |key: &str, t: &str, avoid: Vec<String>| GlossaryTerm {
+            skill_key: None,
             id: GlossaryTermId::new(Uuid::from_u128(5)),
             topic_id: TopicId::new(Uuid::from_u128(1)),
             key: key.into(),

@@ -171,6 +171,7 @@ impl App {
                 lesson_id: lesson,
                 at,
                 records: vec![NewRecord {
+                    skill_key: None,
                     id: LearningRecordId::new(uid(0x3000 + n)),
                     kind: RecordKind::Demonstrated,
                     title: format!("Record {n}"),
@@ -179,6 +180,7 @@ impl App {
                     supersedes,
                 }],
                 terms: vec![TermUpsert {
+                    skill_key: None,
                     id: GlossaryTermId::new(uid(0x4000 + n)),
                     key: format!("term{n}"),
                     term: format!("Termine {n}"),
@@ -187,6 +189,7 @@ impl App {
                 }],
                 cards: vec![
                     NewCard {
+                        skill_key: None,
                         id: ReviewCardId::new(uid(0x5000 + n)),
                         target: CardTarget::Record(0),
                         front: format!("rec{n}"),
@@ -194,6 +197,7 @@ impl App {
                         unpassed_block: None,
                     },
                     NewCard {
+                        skill_key: None,
                         id: ReviewCardId::new(uid(0x6000 + n)),
                         target: CardTarget::Term(0),
                         front: format!("term{n}"),

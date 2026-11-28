@@ -24,7 +24,7 @@ macro_rules! attempt_columns {
 macro_rules! record_columns {
     () => {
         "id, topic_id, number, kind, title, body, evidence, status, \
-     superseded_by, lesson_id, created_at"
+     superseded_by, lesson_id, skill_key, created_at"
     };
 }
 

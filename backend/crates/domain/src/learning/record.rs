@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 use super::UnknownLearningValue;
 use super::review::CardSchedule;
 use crate::ids::{GlossaryTermId, LearningRecordId, LessonId, ReviewCardId, TopicId};
+use crate::skill::SkillKey;
 
 /// Limits of what one lesson may add (`lessons.md` §6.1).
 pub const MAX_RECORDS_PER_LESSON: usize = 5;
@@ -83,6 +84,9 @@ pub struct LearningRecord {
     pub evidence: String,
     pub status: RecordStatus,
     pub superseded_by: Option<LearningRecordId>,
+    /// The skill it refers to (`skills.md` §2); `None` before the decomposition
+    /// assigns one.
+    pub skill_key: Option<SkillKey>,
     pub lesson_id: LessonId,
     pub created_at: OffsetDateTime,
 }
@@ -96,6 +100,9 @@ pub struct GlossaryTerm {
     pub term: String,
     pub definition: String,
     pub avoid: Vec<String>,
+    /// The skill it refers to (`skills.md` §2); `None` before the decomposition
+    /// assigns one.
+    pub skill_key: Option<SkillKey>,
     /// The lesson that added or last revised it.
     pub lesson_id: LessonId,
     /// The lesson that first added it; kept when the term is revised. `None`
@@ -194,6 +201,9 @@ pub struct ReviewCard {
     pub origin: CardOrigin,
     pub front: String,
     pub back: String,
+    /// Copied from the record the card is about; always `None` for a term card
+    /// (`reviews.md` §2).
+    pub skill_key: Option<SkillKey>,
     pub status: CardStatus,
     /// Set exactly when `status` is `Suspended`.
     pub suspension: Option<Suspension>,
@@ -211,6 +221,7 @@ pub struct NewRecord {
     pub title: String,
     pub body: String,
     pub evidence: String,
+    pub skill_key: Option<SkillKey>,
     /// `number`s of active records this one replaces.
     pub supersedes: Vec<u32>,
 }
@@ -224,6 +235,8 @@ pub struct TermUpsert {
     pub term: String,
     pub definition: String,
     pub avoid: Vec<String>,
+    /// Kept when a revision brings none.
+    pub skill_key: Option<SkillKey>,
 }
 
 /// Which element of a [`CompletionSave`] a card belongs to, by position.
@@ -239,6 +252,7 @@ pub struct NewCard {
     pub target: CardTarget,
     pub front: String,
     pub back: String,
+    pub skill_key: Option<SkillKey>,
     /// Block id of the exercise the learner never passed, when the card is
     /// born "to consolidate".
     pub unpassed_block: Option<String>,

@@ -152,6 +152,7 @@ async fn the_generator_sees_the_plan_by_basis_and_the_active_records() {
         let mut s = env.f.repo.0.lock().unwrap();
         for (n, status) in [(1, RecordStatus::Superseded), (2, RecordStatus::Active)] {
             s.records.push(LearningRecord {
+                skill_key: None,
                 id: LearningRecordId::new(Uuid::from_u128(0x90 + u128::from(n))),
                 topic_id: topic,
                 number: n,

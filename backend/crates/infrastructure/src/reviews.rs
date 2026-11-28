@@ -55,7 +55,7 @@ macro_rules! item_select {
         concat!(
         "SELECT c.id, c.topic_id, c.lesson_id, c.record_id, c.term_id, c.front, c.back, \
          c.status, c.suspension, c.suspended_at, c.created_at, c.state, c.stability, c.difficulty, c.stability_fast, \
-         c.learning_step, c.due, c.last_reviewed_at, c.review_count, c.lapses, c.unpassed_block, \
+         c.learning_step, c.due, c.last_reviewed_at, c.review_count, c.lapses, c.unpassed_block, c.skill_key, \
          c.model, c.weights_adopted_at, t.title AS topic_title, l.title AS lesson_title, l.number AS lesson_number, ",
         consolidation_ratings!("c"),
         " FROM review_cards c \

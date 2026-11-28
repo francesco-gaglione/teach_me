@@ -35,7 +35,7 @@ pub use chat::{
 };
 pub use completion::{
     ASSESSMENT_COOLDOWN, AssessmentRetry, CompletionTrigger, RECHECK_THRESHOLD, TopicCompletion,
-    TopicMode, all_at_target, assessment_retry, next_completion, skills_below_target,
+    UnknownTopicCompletion, all_at_target, assessment_retry, next_completion, skills_below_target,
 };
 pub use demotion::{DEMOTION_WINDOW, Demotion, demote};
 pub use document::{
@@ -45,13 +45,13 @@ pub use document::{
 pub use error::DomainError;
 pub use event::{TopicEvent, TopicEventPayload};
 pub use evidence::{
-    CLOSED_OR_GUIDED_CAP, Evidence, EvidenceResult, EvidenceSource, EvidenceVerdict, ExerciseClass,
-    INDEPENDENCE_GAP, Probe, Promotion, Recall, SessionKind, SessionRef, promote, recall_for,
-    result_for,
+    CLOSED_OR_GUIDED_CAP, Evidence, EvidenceRecord, EvidenceResult, EvidenceSource,
+    EvidenceVerdict, ExerciseClass, INDEPENDENCE_GAP, Probe, Promotion, Recall, SessionKind,
+    SessionRef, promote, recall_for, result_for,
 };
 pub use folder::{Folder, FolderCursor, FolderName, FolderSummary, NewFolder};
 pub use ids::{
-    AttemptId, ClipId, ComponentRequestId, DocumentId, FolderId, GlossaryTermId, JobId,
+    AttemptId, ClipId, ComponentRequestId, DocumentId, EvidenceId, FolderId, GlossaryTermId, JobId,
     LearningRecordId, LessonId, MessageId, PreferenceId, ResourceId, ReviewCardId, ReviewLogId,
     SessionId, TopicId, UserId, parse_uuid,
 };
@@ -92,12 +92,13 @@ pub use pagination::{Page, PageRequest};
 pub use ports::llm;
 pub use ports::{
     AttemptRepository, AudioQueue, ChatRepository, ClipRepository, ClipStore, Clock, CryptoError,
-    DocumentRepository, FolderRepository, HighlightRepository, IdGenerator, JobRepository,
-    LearningRepository, LessonRepository, LlmUsageRepository, MissionRepository, OptimizerError,
-    ParameterOptimizer, PasswordHasher, PreferenceRepository, RepositoryError, ResourceRepository,
-    ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
-    SchedulerError, SecretCipher, SessionRepository, SpeechSynthesizer, StoredFile,
-    StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, UserRepository,
+    DocumentRepository, EvidenceRepository, FolderRepository, HighlightRepository, IdGenerator,
+    JobRepository, LearningRepository, LessonRepository, LlmUsageRepository, MissionRepository,
+    OptimizerError, ParameterOptimizer, PasswordHasher, PreferenceRepository, RepositoryError,
+    ResourceRepository, ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository,
+    ReviewScheduler, SchedulerError, SecretCipher, SessionRepository, SkillRepository,
+    SpeechSynthesizer, StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher,
+    TopicRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{
@@ -106,10 +107,13 @@ pub use resource::{
 };
 pub use secret::Secret;
 pub use skill::{
-    BranchDraft, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus, SkillStructure,
-    SkillTree,
+    BranchDraft, BranchStatus, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus,
+    SkillStructure, SkillTree, TargetLevel,
 };
-pub use topic::{StateChange, Topic, TopicCursor, TopicRuleError, TopicState, TopicTitle};
+pub use topic::{
+    CheckVia, SkillsState, StateChange, Topic, TopicCursor, TopicMode, TopicRuleError, TopicState,
+    TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,
+};
 pub use user::{
     DisplayName, NewUser, Password, SealedSecret, Session, StoredPasswordHash, TokenDigest, User,
     UserCredentials, Username, parse_api_key,

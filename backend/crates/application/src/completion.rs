@@ -394,6 +394,7 @@ impl RunLessonCompletion {
                 .records
                 .iter()
                 .map(|r| NewRecord {
+                    skill_key: None,
                     id: LearningRecordId::new(self.ids.new_id()),
                     kind: r.kind,
                     title: r.title.trim().to_owned(),
@@ -406,6 +407,7 @@ impl RunLessonCompletion {
                 .terms
                 .iter()
                 .map(|t| TermUpsert {
+                    skill_key: None,
                     id: GlossaryTermId::new(self.ids.new_id()),
                     key: t.key.clone(),
                     term: t.term.trim().to_owned(),
@@ -417,6 +419,7 @@ impl RunLessonCompletion {
                 .cards
                 .iter()
                 .map(|c| NewCard {
+                    skill_key: None,
                     id: ReviewCardId::new(self.ids.new_id()),
                     target: c.target,
                     front: c.front.trim().to_owned(),

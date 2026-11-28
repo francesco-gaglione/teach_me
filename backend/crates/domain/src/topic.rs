@@ -3,8 +3,10 @@ use std::str::FromStr;
 
 use time::OffsetDateTime;
 
+use crate::completion::TopicCompletion;
 use crate::ids::{FolderId, TopicId, UserId};
 use crate::language::ContentLanguage;
+use crate::skill::TargetLevel;
 use crate::validation::{ValidationIssue, normalize_text};
 
 pub const TOPIC_TITLE_MAX_CHARS: usize = 120;
@@ -79,6 +81,115 @@ impl FromStr for TopicState {
     }
 }
 
+/// How the topic is taught (`folders-topics.md` §1, ADR 0022). Socratic is the
+/// default for new and existing topics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TopicMode {
+    Standard,
+    #[default]
+    Socratic,
+}
+
+impl TopicMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Socratic => "socratic",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown tutoring mode `{0}`")]
+pub struct UnknownTopicMode(pub String);
+
+impl FromStr for TopicMode {
+    type Err = UnknownTopicMode;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "standard" => Self::Standard,
+            "socratic" => Self::Socratic,
+            other => return Err(UnknownTopicMode(other.to_owned())),
+        })
+    }
+}
+
+/// Where the skill decomposition of a topic stands (`folders-topics.md` §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkillsState {
+    /// No decomposition yet (new topic, or a ready one awaiting the backfill).
+    #[default]
+    None,
+    Generating,
+    Proposed,
+    Confirmed,
+}
+
+impl SkillsState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Generating => "generating",
+            Self::Proposed => "proposed",
+            Self::Confirmed => "confirmed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown skills state `{0}`")]
+pub struct UnknownSkillsState(pub String);
+
+impl FromStr for SkillsState {
+    type Err = UnknownSkillsState;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "none" => Self::None,
+            "generating" => Self::Generating,
+            "proposed" => Self::Proposed,
+            "confirmed" => Self::Confirmed,
+            other => return Err(UnknownSkillsState(other.to_owned())),
+        })
+    }
+}
+
+/// How the learner last chose to be checked (`folders-topics.md` §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckVia {
+    Chat,
+    Lesson,
+}
+
+impl CheckVia {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Lesson => "lesson",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown check channel `{0}`")]
+pub struct UnknownCheckVia(pub String);
+
+impl FromStr for CheckVia {
+    type Err = UnknownCheckVia;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "chat" => Self::Chat,
+            "lesson" => Self::Lesson,
+            other => return Err(UnknownCheckVia(other.to_owned())),
+        })
+    }
+}
+
 /// A transition that happened, so the caller can persist it conditionally
 /// (`TopicRepository::transition_state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +216,18 @@ pub struct Topic {
     /// Chosen at creation and never changed (ADR 0019).
     pub language: ContentLanguage,
     pub state: TopicState,
+    pub tutoring_mode: TopicMode,
+    pub target_level: TargetLevel,
+    /// Not writable through the API: moved by the level rules
+    /// (`TopicRepository::update_completion`).
+    pub completion: TopicCompletion,
+    pub completed_at: Option<OffsetDateTime>,
+    /// Not writable through the API: moved by the decomposition flow
+    /// (`TopicRepository::update_skills_state`).
+    pub skills_state: SkillsState,
+    /// Not writable through the API: set when a next step starts
+    /// (`TopicRepository::update_last_check_via`).
+    pub last_check_via: Option<CheckVia>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -125,6 +248,12 @@ impl Topic {
             title,
             language: ContentLanguage::default(),
             state: TopicState::New,
+            tutoring_mode: TopicMode::default(),
+            target_level: TargetLevel::default(),
+            completion: TopicCompletion::InProgress,
+            completed_at: None,
+            skills_state: SkillsState::default(),
+            last_check_via: None,
             created_at,
             updated_at: created_at,
         }

@@ -408,6 +408,7 @@ fn card_id(n: u128) -> ReviewCardId {
 fn item(n: u128, created: OffsetDateTime) -> ReviewItem {
     ReviewItem {
         card: ReviewCard {
+            skill_key: None,
             id: card_id(n),
             topic_id: TopicId::new(Uuid::from_u128(1)),
             lesson_id: LessonId::new(Uuid::from_u128(2)),

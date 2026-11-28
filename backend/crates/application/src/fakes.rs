@@ -21,8 +21,8 @@ use domain::{
     Preference, PreferenceCursor, PreferenceId, PreferenceRepository, PreferenceScope,
     RecordCursor, RecordStatus, RepositoryError, ResearchOutcome, Resource, ResourceRepository,
     ReviewCard, StateChange, StoredLesson, Stroke, StrokeRepository, TermCursor, Topic,
-    TopicCursor, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId, TopicRepository,
-    TopicResources, TopicState, UserId,
+    TopicCompletion, TopicCursor, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId,
+    TopicRepository, TopicResources, TopicState, UserId,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -313,7 +313,69 @@ impl TopicRepository for MemRepo {
             .iter_mut()
             .find(|t| t.id == topic.id && t.user_id == topic.user_id)
             .ok_or(RepositoryError::NotFound)?;
+        // Same as the SQLite adapter: the system-written fields are never taken
+        // from the (possibly stale) entity.
+        let (completion, completed_at, skills_state, last_check_via) = (
+            slot.completion,
+            slot.completed_at,
+            slot.skills_state,
+            slot.last_check_via,
+        );
         *slot = topic.clone();
+        slot.completion = completion;
+        slot.completed_at = completed_at;
+        slot.skills_state = skills_state;
+        slot.last_check_via = last_check_via;
+        Ok(())
+    }
+
+    async fn update_skills_state(
+        &self,
+        user: UserId,
+        id: TopicId,
+        state: domain::SkillsState,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let t = s
+            .topics
+            .iter_mut()
+            .find(|t| t.id == id && t.user_id == user)
+            .ok_or(RepositoryError::NotFound)?;
+        t.skills_state = state;
+        Ok(())
+    }
+
+    async fn update_last_check_via(
+        &self,
+        user: UserId,
+        id: TopicId,
+        via: domain::CheckVia,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let t = s
+            .topics
+            .iter_mut()
+            .find(|t| t.id == id && t.user_id == user)
+            .ok_or(RepositoryError::NotFound)?;
+        t.last_check_via = Some(via);
+        Ok(())
+    }
+
+    async fn update_completion(
+        &self,
+        user: UserId,
+        id: TopicId,
+        completion: TopicCompletion,
+        completed_at: Option<OffsetDateTime>,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let t = s
+            .topics
+            .iter_mut()
+            .find(|t| t.id == id && t.user_id == user)
+            .ok_or(RepositoryError::NotFound)?;
+        t.completion = completion;
+        t.completed_at = completed_at;
         Ok(())
     }
 
@@ -1598,6 +1660,7 @@ impl LearningRepository for MemRepo {
                 status: RecordStatus::Active,
                 superseded_by: None,
                 lesson_id: save.lesson_id,
+                skill_key: new.skill_key.clone(),
                 created_at: save.at,
             });
         }
@@ -1611,6 +1674,9 @@ impl LearningRepository for MemRepo {
                 t.definition.clone_from(&up.definition);
                 t.avoid.clone_from(&up.avoid);
                 t.lesson_id = save.lesson_id;
+                if up.skill_key.is_some() {
+                    t.skill_key.clone_from(&up.skill_key);
+                }
                 t.updated_at = save.at;
                 term_ids.push(t.id);
             } else {
@@ -1622,6 +1688,7 @@ impl LearningRepository for MemRepo {
                     term: up.term.clone(),
                     definition: up.definition.clone(),
                     avoid: up.avoid.clone(),
+                    skill_key: up.skill_key.clone(),
                     lesson_id: save.lesson_id,
                     first_lesson_id: Some(save.lesson_id),
                     created_at: save.at,
@@ -1641,6 +1708,7 @@ impl LearningRepository for MemRepo {
                 origin,
                 front: card.front.clone(),
                 back: card.back.clone(),
+                skill_key: card.skill_key.clone(),
                 status: CardStatus::Active,
                 suspension: None,
                 schedule: domain::CardSchedule::initial(save.at),

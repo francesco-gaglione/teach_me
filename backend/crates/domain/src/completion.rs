@@ -6,6 +6,7 @@
 use time::{Duration, OffsetDateTime};
 
 use crate::skill::{Skill, SkillLevel, SkillStatus};
+use crate::topic::TopicMode;
 
 /// Wait after a failed assessment, counted from its end (§7.8).
 pub const ASSESSMENT_COOLDOWN: Duration = Duration::hours(24);
@@ -18,6 +19,34 @@ pub enum TopicCompletion {
     InProgress,
     Completed,
     NeedsRecheck,
+}
+
+impl TopicCompletion {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::NeedsRecheck => "needs_recheck",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown topic completion `{0}`")]
+pub struct UnknownTopicCompletion(pub String);
+
+impl std::str::FromStr for TopicCompletion {
+    type Err = UnknownTopicCompletion;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "in_progress" => Self::InProgress,
+            "completed" => Self::Completed,
+            "needs_recheck" => Self::NeedsRecheck,
+            other => return Err(UnknownTopicCompletion(other.to_owned())),
+        })
+    }
 }
 
 fn active(skills: &[Skill]) -> impl Iterator<Item = &Skill> {
@@ -42,13 +71,6 @@ pub fn all_at_target(skills: &[Skill], target: SkillLevel) -> bool {
 #[must_use]
 pub fn skills_below_target(skills: &[Skill], target: SkillLevel) -> usize {
     active(skills).filter(|s| s.level < target).count()
-}
-
-/// How the topic is taught. Only the completion rule depends on it here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopicMode {
-    Standard,
-    Socratic,
 }
 
 /// What triggered the completion check.
@@ -158,6 +180,10 @@ mod tests {
             level: lvl(level),
             peak_level: lvl(level),
             estimated: false,
+            last_checked_at: None,
+            level_changed_at: None,
+            recheck_due_at: None,
+            last_demoted_at: None,
         }
     }
 

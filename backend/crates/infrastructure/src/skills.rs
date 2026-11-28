@@ -1,0 +1,1086 @@
+//! SQLite adapters for skills, branches and evidence (socratic mode,
+//! `docs/contracts/skills.md` §4-§6).
+
+use async_trait::async_trait;
+use domain::{
+    AttemptId, BranchStatus, Evidence, EvidenceId, EvidenceRecord, EvidenceRepository,
+    EvidenceSource, EvidenceVerdict, ExerciseClass, LessonId, Probe, Recall, RepositoryError,
+    ReviewCardId, SessionKind, SessionRef, Skill, SkillBranch, SkillKey, SkillLevel,
+    SkillRepository, SkillStatus, TopicId, UserId,
+};
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, SqlitePool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::repositories::{constraint, corrupt, format_ts, parse_id, parse_ts, storage};
+
+/// Message of the triggers that keep branch and skill keys in one key space.
+const KEY_CLASH: &str = "skill key duplicate";
+
+fn write_error(err: sqlx::Error) -> RepositoryError {
+    if let sqlx::Error::Database(db) = &err
+        && db.message().contains(KEY_CLASH)
+    {
+        return RepositoryError::Duplicate;
+    }
+    constraint(err)
+}
+
+fn key_of(row: &SqliteRow, column: &str, id: &str) -> Result<SkillKey, RepositoryError> {
+    let raw: String = row.try_get(column).map_err(storage)?;
+    SkillKey::parse(&raw).map_err(|_| corrupt("skill key", id))
+}
+
+fn level_of(row: &SqliteRow, column: &str, id: &str) -> Result<SkillLevel, RepositoryError> {
+    let raw: i64 = row.try_get(column).map_err(storage)?;
+    u8::try_from(raw)
+        .ok()
+        .and_then(|v| SkillLevel::new(v).ok())
+        .ok_or_else(|| corrupt("level", id))
+}
+
+fn opt_ts(row: &SqliteRow, column: &str) -> Result<Option<OffsetDateTime>, RepositoryError> {
+    let raw: Option<String> = row.try_get(column).map_err(storage)?;
+    raw.as_deref().map(parse_ts).transpose()
+}
+
+fn position_of(row: &SqliteRow, id: &str) -> Result<u32, RepositoryError> {
+    let raw: i64 = row.try_get("position").map_err(storage)?;
+    u32::try_from(raw).map_err(|_| corrupt("position", id))
+}
+
+const fn branch_status_str(s: BranchStatus) -> &'static str {
+    match s {
+        BranchStatus::NotStarted => "not_started",
+        BranchStatus::Diagnosing => "diagnosing",
+        BranchStatus::Learning => "learning",
+        BranchStatus::AssessmentReady => "assessment_ready",
+        BranchStatus::Passed => "passed",
+    }
+}
+
+fn branch_status_parse(s: &str) -> Option<BranchStatus> {
+    Some(match s {
+        "not_started" => BranchStatus::NotStarted,
+        "diagnosing" => BranchStatus::Diagnosing,
+        "learning" => BranchStatus::Learning,
+        "assessment_ready" => BranchStatus::AssessmentReady,
+        "passed" => BranchStatus::Passed,
+        _ => return None,
+    })
+}
+
+const fn skill_status_str(s: SkillStatus) -> &'static str {
+    match s {
+        SkillStatus::Active => "active",
+        SkillStatus::Retired => "retired",
+    }
+}
+
+#[derive(Clone)]
+pub struct SqliteSkillRepository {
+    pool: SqlitePool,
+}
+
+impl SqliteSkillRepository {
+    #[must_use]
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+// last_checked_at is derived: the latest pass/fail evidence that is not a review.
+macro_rules! skill_select {
+    () => {
+        "SELECT s.key, s.branch_key, s.name, s.description, s.position, s.status, s.level, \
+         s.peak_level, s.estimated, s.level_changed_at, s.recheck_due_at, s.last_demoted_at, \
+         (SELECT MAX(e.created_at) FROM skill_evidence e \
+           WHERE e.topic_id = s.topic_id AND e.skill_key = s.key \
+             AND e.result IN ('pass', 'fail') AND e.source <> 'review') AS last_checked_at \
+         FROM skills s"
+    };
+}
+
+fn skill_from_row(row: &SqliteRow) -> Result<Skill, RepositoryError> {
+    let key: String = row.try_get("key").map_err(storage)?;
+    let name: String = row.try_get("name").map_err(storage)?;
+    let description: String = row.try_get("description").map_err(storage)?;
+    let status: String = row.try_get("status").map_err(storage)?;
+    let estimated: i64 = row.try_get("estimated").map_err(storage)?;
+    Ok(Skill {
+        key: key_of(row, "key", &key)?,
+        branch_key: key_of(row, "branch_key", &key)?,
+        name,
+        description,
+        position: position_of(row, &key)?,
+        status: match status.as_str() {
+            "active" => SkillStatus::Active,
+            "retired" => SkillStatus::Retired,
+            _ => return Err(corrupt("skill status", &key)),
+        },
+        level: level_of(row, "level", &key)?,
+        peak_level: level_of(row, "peak_level", &key)?,
+        estimated: estimated != 0,
+        last_checked_at: opt_ts(row, "last_checked_at")?,
+        level_changed_at: opt_ts(row, "level_changed_at")?,
+        recheck_due_at: opt_ts(row, "recheck_due_at")?,
+        last_demoted_at: opt_ts(row, "last_demoted_at")?,
+    })
+}
+
+#[async_trait]
+impl SkillRepository for SqliteSkillRepository {
+    async fn replace_tree(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[SkillBranch],
+    ) -> Result<(), RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let owned: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM topics WHERE id = ? AND user_id = ?")
+                .bind(topic.to_string())
+                .bind(user.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+        if owned.is_none() {
+            return Err(RepositoryError::MissingParent);
+        }
+        // Skills go with their branches by cascade.
+        sqlx::query("DELETE FROM skill_branches WHERE topic_id = ? AND user_id = ?")
+            .bind(topic.to_string())
+            .bind(user.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        for branch in branches {
+            sqlx::query(
+                "INSERT INTO skill_branches (topic_id, user_id, key, name, position, status) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(topic.to_string())
+            .bind(user.to_string())
+            .bind(branch.key.as_str())
+            .bind(&branch.name)
+            .bind(i64::from(branch.position))
+            .bind(branch_status_str(branch.status))
+            .execute(&mut *tx)
+            .await
+            .map_err(write_error)?;
+            for skill in &branch.skills {
+                sqlx::query(
+                    "INSERT INTO skills (topic_id, user_id, key, branch_key, name, description, \
+                     position, status, level, peak_level, estimated, level_changed_at, \
+                     recheck_due_at, last_demoted_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(topic.to_string())
+                .bind(user.to_string())
+                .bind(skill.key.as_str())
+                // The branch the skill is listed under wins over a stale copy.
+                .bind(branch.key.as_str())
+                .bind(&skill.name)
+                .bind(&skill.description)
+                .bind(i64::from(skill.position))
+                .bind(skill_status_str(skill.status))
+                .bind(i64::from(skill.level.get()))
+                .bind(i64::from(skill.peak_level.get()))
+                .bind(i64::from(skill.estimated))
+                .bind(skill.level_changed_at.map(format_ts))
+                .bind(skill.recheck_due_at.map(format_ts))
+                .bind(skill.last_demoted_at.map(format_ts))
+                .execute(&mut *tx)
+                .await
+                .map_err(write_error)?;
+            }
+        }
+        tx.commit().await.map_err(storage)
+    }
+
+    async fn branches(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<SkillBranch>, RepositoryError> {
+        let branch_rows = sqlx::query(
+            "SELECT key, name, position, status FROM skill_branches \
+             WHERE topic_id = ? AND user_id = ? ORDER BY position, key",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let skill_rows = sqlx::query(concat!(
+            skill_select!(),
+            " WHERE s.topic_id = ? AND s.user_id = ? ORDER BY s.position, s.key"
+        ))
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let skills = skill_rows
+            .iter()
+            .map(skill_from_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        branch_rows
+            .iter()
+            .map(|row| {
+                let key: String = row.try_get("key").map_err(storage)?;
+                let name: String = row.try_get("name").map_err(storage)?;
+                let status: String = row.try_get("status").map_err(storage)?;
+                let branch_key = key_of(row, "key", &key)?;
+                Ok(SkillBranch {
+                    position: position_of(row, &key)?,
+                    status: branch_status_parse(&status)
+                        .ok_or_else(|| corrupt("branch status", &key))?,
+                    skills: skills
+                        .iter()
+                        .filter(|s| s.branch_key == branch_key)
+                        .cloned()
+                        .collect(),
+                    key: branch_key,
+                    name,
+                })
+            })
+            .collect()
+    }
+
+    async fn update_skill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        skill: &Skill,
+    ) -> Result<(), RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE skills SET name = ?, description = ?, position = ?, status = ?, level = ?, \
+             peak_level = ?, estimated = ?, level_changed_at = ?, recheck_due_at = ?, \
+             last_demoted_at = ? WHERE topic_id = ? AND user_id = ? AND key = ?",
+        )
+        .bind(&skill.name)
+        .bind(&skill.description)
+        .bind(i64::from(skill.position))
+        .bind(skill_status_str(skill.status))
+        .bind(i64::from(skill.level.get()))
+        .bind(i64::from(skill.peak_level.get()))
+        .bind(i64::from(skill.estimated))
+        .bind(skill.level_changed_at.map(format_ts))
+        .bind(skill.recheck_due_at.map(format_ts))
+        .bind(skill.last_demoted_at.map(format_ts))
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(skill.key.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(constraint)?;
+        if result.rows_affected() == 0 {
+            return Err(RepositoryError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn set_branch_status(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branch: &SkillKey,
+        status: BranchStatus,
+    ) -> Result<(), RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE skill_branches SET status = ? WHERE topic_id = ? AND user_id = ? AND key = ?",
+        )
+        .bind(branch_status_str(status))
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(branch.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        if result.rows_affected() == 0 {
+            return Err(RepositoryError::NotFound);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct SqliteEvidenceRepository {
+    pool: SqlitePool,
+}
+
+impl SqliteEvidenceRepository {
+    #[must_use]
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+const fn source_str(s: EvidenceSource) -> &'static str {
+    match s {
+        EvidenceSource::Diagnostic => "diagnostic",
+        EvidenceSource::Exercise => "exercise",
+        EvidenceSource::FollowUp => "follow_up",
+        EvidenceSource::SurpriseCheck => "surprise_check",
+        EvidenceSource::BranchAssessment => "branch_assessment",
+        EvidenceSource::FinalAssessment => "final_assessment",
+        EvidenceSource::Review => "review",
+    }
+}
+
+fn source_parse(s: &str) -> Option<EvidenceSource> {
+    Some(match s {
+        "diagnostic" => EvidenceSource::Diagnostic,
+        "exercise" => EvidenceSource::Exercise,
+        "follow_up" => EvidenceSource::FollowUp,
+        "surprise_check" => EvidenceSource::SurpriseCheck,
+        "branch_assessment" => EvidenceSource::BranchAssessment,
+        "final_assessment" => EvidenceSource::FinalAssessment,
+        "review" => EvidenceSource::Review,
+        _ => return None,
+    })
+}
+
+const fn verdict_str(v: EvidenceVerdict) -> &'static str {
+    match v {
+        EvidenceVerdict::Correct => "correct",
+        EvidenceVerdict::Partial => "partial",
+        EvidenceVerdict::Incorrect => "incorrect",
+        EvidenceVerdict::Again => "again",
+    }
+}
+
+fn verdict_parse(s: &str) -> Option<EvidenceVerdict> {
+    Some(match s {
+        "correct" => EvidenceVerdict::Correct,
+        "partial" => EvidenceVerdict::Partial,
+        "incorrect" => EvidenceVerdict::Incorrect,
+        "again" => EvidenceVerdict::Again,
+        _ => return None,
+    })
+}
+
+const fn result_str(r: domain::EvidenceResult) -> &'static str {
+    match r {
+        domain::EvidenceResult::Pass => "pass",
+        domain::EvidenceResult::Fail => "fail",
+        domain::EvidenceResult::Neutral => "neutral",
+    }
+}
+
+const fn recall_str(r: Recall) -> &'static str {
+    match r {
+        Recall::Unprompted => "unprompted",
+        Recall::Guided => "guided",
+    }
+}
+
+const fn class_str(c: ExerciseClass) -> &'static str {
+    match c {
+        ExerciseClass::Open => "open",
+        ExerciseClass::Closed => "closed",
+    }
+}
+
+const fn probe_str(p: Probe) -> &'static str {
+    match p {
+        Probe::Standard => "standard",
+        Probe::EdgeCase => "edge_case",
+        Probe::TeachBack => "teach_back",
+    }
+}
+
+const fn session_kind_str(k: SessionKind) -> &'static str {
+    match k {
+        SessionKind::Lesson => "lesson",
+        SessionKind::Chat => "chat",
+        SessionKind::Review => "review",
+    }
+}
+
+fn opt_uuid(row: &SqliteRow, column: &str) -> Result<Option<Uuid>, RepositoryError> {
+    let raw: Option<String> = row.try_get(column).map_err(storage)?;
+    raw.as_deref().map(parse_id).transpose()
+}
+
+fn evidence_from_row(row: &SqliteRow) -> Result<EvidenceRecord, RepositoryError> {
+    let id_raw: String = row.try_get("id").map_err(storage)?;
+    let bad = |what: &str| corrupt(what, &id_raw);
+    let text =
+        |column: &str| -> Result<String, RepositoryError> { row.try_get(column).map_err(storage) };
+    let source = source_parse(&text("source")?).ok_or_else(|| bad("evidence source"))?;
+    let verdict = verdict_parse(&text("verdict")?).ok_or_else(|| bad("evidence verdict"))?;
+    let recall = match text("recall")?.as_str() {
+        "unprompted" => Recall::Unprompted,
+        "guided" => Recall::Guided,
+        _ => return Err(bad("evidence recall")),
+    };
+    let class = match text("exercise_class")?.as_str() {
+        "open" => ExerciseClass::Open,
+        "closed" => ExerciseClass::Closed,
+        _ => return Err(bad("evidence class")),
+    };
+    let probe = match text("probe")?.as_str() {
+        "standard" => Probe::Standard,
+        "edge_case" => Probe::EdgeCase,
+        "teach_back" => Probe::TeachBack,
+        _ => return Err(bad("evidence probe")),
+    };
+    let session_id = opt_uuid(row, "session_id")?;
+    let session = match (text("session_kind")?.as_str(), session_id) {
+        ("review", None) => None,
+        ("lesson", Some(id)) => Some(SessionRef {
+            kind: SessionKind::Lesson,
+            id,
+        }),
+        ("chat", Some(id)) => Some(SessionRef {
+            kind: SessionKind::Chat,
+            id,
+        }),
+        _ => return Err(bad("evidence session")),
+    };
+    // The result is derived, never trusted from the file: a stored value that
+    // disagrees with the rule means the row was tampered with or the rule moved.
+    let evidence = Evidence::new(
+        source,
+        verdict,
+        recall,
+        class,
+        probe,
+        session,
+        parse_ts(&text("created_at")?)?,
+    )
+    .filter(|e| result_str(e.result) == text("result").unwrap_or_default())
+    .ok_or_else(|| bad("evidence result"))?;
+    let topic: String = text("topic_id")?;
+    Ok(EvidenceRecord {
+        id: EvidenceId::new(parse_id(&id_raw)?),
+        topic_id: TopicId::new(parse_id(&topic)?),
+        skill_key: key_of(row, "skill_key", &id_raw)?,
+        evidence,
+        lesson_id: opt_uuid(row, "lesson_id")?.map(LessonId::new),
+        block_id: row.try_get("block_id").map_err(storage)?,
+        attempt_id: opt_uuid(row, "attempt_id")?.map(AttemptId::new),
+        slot_id: row.try_get("slot_id").map_err(storage)?,
+        card_id: opt_uuid(row, "card_id")?.map(ReviewCardId::new),
+        level_before: level_of(row, "level_before", &id_raw)?,
+        level_after: level_of(row, "level_after", &id_raw)?,
+    })
+}
+
+#[async_trait]
+impl EvidenceRepository for SqliteEvidenceRepository {
+    async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError> {
+        let e = &record.evidence;
+        let (kind, session_id) = match e.session {
+            None => ("review", None),
+            // Reviews carry no session id (contract §6).
+            Some(SessionRef {
+                kind: SessionKind::Review,
+                ..
+            }) => return Err(RepositoryError::RuleViolated),
+            Some(s) => (session_kind_str(s.kind), Some(s.id.to_string())),
+        };
+        sqlx::query(
+            "INSERT INTO skill_evidence (id, topic_id, user_id, skill_key, source, verdict, \
+             result, recall, exercise_class, probe, session_kind, session_id, lesson_id, \
+             block_id, attempt_id, slot_id, card_id, level_before, level_after, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(record.id.to_string())
+        .bind(record.topic_id.to_string())
+        .bind(user.to_string())
+        .bind(record.skill_key.as_str())
+        .bind(source_str(e.source))
+        .bind(verdict_str(e.verdict))
+        .bind(result_str(e.result))
+        .bind(recall_str(e.recall))
+        .bind(class_str(e.exercise_class))
+        .bind(probe_str(e.probe))
+        .bind(kind)
+        .bind(session_id)
+        .bind(record.lesson_id.map(|v| v.to_string()))
+        .bind(&record.block_id)
+        .bind(record.attempt_id.map(|v| v.to_string()))
+        .bind(&record.slot_id)
+        .bind(record.card_id.map(|v| v.to_string()))
+        .bind(i64::from(record.level_before.get()))
+        .bind(i64::from(record.level_after.get()))
+        .bind(format_ts(e.created_at))
+        .execute(&self.pool)
+        .await
+        .map_err(constraint)?;
+        Ok(())
+    }
+
+    async fn list_for_skill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        skill: &SkillKey,
+    ) -> Result<Vec<EvidenceRecord>, RepositoryError> {
+        let rows = sqlx::query(
+            "SELECT * FROM skill_evidence WHERE topic_id = ? AND user_id = ? AND skill_key = ? \
+             ORDER BY created_at, id",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(skill.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.iter().map(evidence_from_row).collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::assert_is_empty)] // the awaited call is the point; a variable would only add noise
+mod tests {
+    use super::*;
+    use crate::repositories::{SqliteFolderRepository, SqliteTopicRepository};
+    use crate::sqlite::{connect, migrate};
+    use domain::{
+        EvidenceResult, FolderId, FolderName, FolderRepository, NewFolder, SkillTree, Topic,
+        TopicRepository, TopicTitle,
+    };
+    use time::macros::datetime;
+
+    const ALICE: UserId = UserId::OWNER;
+
+    fn bob() -> UserId {
+        UserId::new(Uuid::from_u128(0xb0b))
+    }
+
+    struct Fixture {
+        pool: SqlitePool,
+        skills: SqliteSkillRepository,
+        evidence: SqliteEvidenceRepository,
+        topics: SqliteTopicRepository,
+    }
+
+    fn topic_id(n: u128) -> TopicId {
+        TopicId::new(Uuid::from_u128(n))
+    }
+
+    async fn fixture() -> Fixture {
+        let pool = connect("sqlite::memory:").await.unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, display_name, created_at) VALUES (?, 'bob', 'Bob', ?)",
+        )
+        .bind(bob().to_string())
+        .bind(format_ts(datetime!(2026-11-08 10:00 UTC)))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let f = Fixture {
+            skills: SqliteSkillRepository::new(pool.clone()),
+            evidence: SqliteEvidenceRepository::new(pool.clone()),
+            topics: SqliteTopicRepository::new(pool.clone()),
+            pool,
+        };
+        // Topic 1 and 2 belong to alice, topic 3 to bob.
+        add_topic(&f, ALICE, 1, 1).await;
+        add_topic(&f, ALICE, 2, 1).await;
+        add_topic(&f, bob(), 3, 2).await;
+        f
+    }
+
+    async fn add_topic(f: &Fixture, user: UserId, topic: u128, folder: u128) {
+        let folders = SqliteFolderRepository::new(f.pool.clone());
+        let folder_id = FolderId::new(Uuid::from_u128(folder));
+        // The folder is created once per owner; a second call is a duplicate id.
+        let _ = folders
+            .insert(NewFolder {
+                user_id: user,
+                id: folder_id,
+                name: FolderName::parse("F").unwrap(),
+                created_at: datetime!(2026-11-08 10:00 UTC),
+            })
+            .await;
+        f.topics
+            .insert(&Topic::new(
+                topic_id(topic),
+                user,
+                folder_id,
+                TopicTitle::parse(&format!("T{topic}")).unwrap(),
+                datetime!(2026-11-08 10:00 UTC),
+            ))
+            .await
+            .unwrap();
+    }
+
+    fn drafts(prefix: &str, n: usize) -> Vec<domain::SkillDraft> {
+        (0..n)
+            .map(|i| domain::SkillDraft {
+                key: format!("{prefix}{i}"),
+                name: format!("Skill {i}"),
+                description: "does a thing".into(),
+            })
+            .collect()
+    }
+
+    fn flat() -> Vec<SkillBranch> {
+        SkillTree::flat(&TopicTitle::parse("Rust").unwrap(), drafts("s", 4))
+            .unwrap()
+            .branches()
+            .to_vec()
+    }
+
+    fn key(s: &str) -> SkillKey {
+        SkillKey::parse(s).unwrap()
+    }
+
+    fn record(
+        n: u128,
+        topic: u128,
+        skill: &str,
+        source: EvidenceSource,
+        verdict: EvidenceVerdict,
+        secs: i64,
+    ) -> EvidenceRecord {
+        let session = (source != EvidenceSource::Review).then_some(SessionRef {
+            kind: SessionKind::Lesson,
+            id: Uuid::from_u128(77),
+        });
+        EvidenceRecord {
+            id: EvidenceId::new(Uuid::from_u128(n)),
+            topic_id: topic_id(topic),
+            skill_key: key(skill),
+            evidence: Evidence::new(
+                source,
+                verdict,
+                Recall::Unprompted,
+                ExerciseClass::Open,
+                Probe::Standard,
+                session,
+                datetime!(2026-11-09 10:00 UTC) + time::Duration::seconds(secs),
+            )
+            .unwrap(),
+            lesson_id: Some(LessonId::new(Uuid::from_u128(9))),
+            block_id: Some("b1".into()),
+            attempt_id: None,
+            slot_id: Some("slot".into()),
+            card_id: None,
+            level_before: SkillLevel::new(1).unwrap(),
+            level_after: SkillLevel::new(2).unwrap(),
+        }
+    }
+
+    async fn count(pool: &SqlitePool, table: &str) -> i64 {
+        // Table names here are literals of the tests, never user input.
+        let sql = format!("SELECT COUNT(*) FROM {table}");
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tree_round_trips_with_updated_skill_and_branch_status() {
+        let f = fixture().await;
+        let tree = flat();
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &tree)
+            .await
+            .unwrap();
+        assert_eq!(f.skills.branches(ALICE, topic_id(1)).await.unwrap(), tree);
+
+        let mut skill = tree[0].skills[1].clone();
+        skill.level = SkillLevel::new(3).unwrap();
+        skill.peak_level = SkillLevel::new(4).unwrap();
+        skill.estimated = true;
+        skill.status = SkillStatus::Retired;
+        skill.level_changed_at = Some(datetime!(2026-11-09 10:00:00.123 UTC));
+        skill.recheck_due_at = Some(datetime!(2026-11-10 10:00 UTC));
+        skill.last_demoted_at = Some(datetime!(2026-11-08 09:00 UTC));
+        f.skills
+            .update_skill(ALICE, topic_id(1), &skill)
+            .await
+            .unwrap();
+        f.skills
+            .set_branch_status(ALICE, topic_id(1), &key("main"), BranchStatus::Learning)
+            .await
+            .unwrap();
+
+        let back = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        assert_eq!(back[0].status, BranchStatus::Learning);
+        assert_eq!(back[0].skills[1], skill);
+        assert_eq!(back[0].skills[0], tree[0].skills[0]);
+
+        let missing = Skill {
+            key: key("nope"),
+            ..skill
+        };
+        assert!(matches!(
+            f.skills.update_skill(ALICE, topic_id(1), &missing).await,
+            Err(RepositoryError::NotFound)
+        ));
+        assert!(matches!(
+            f.skills
+                .set_branch_status(ALICE, topic_id(1), &key("nope"), BranchStatus::Passed)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn replace_tree_swaps_the_whole_decomposition() {
+        let f = fixture().await;
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &flat())
+            .await
+            .unwrap();
+        let tree = SkillTree::tree(vec![
+            domain::BranchDraft {
+                key: "a".into(),
+                name: "A".into(),
+                skills: drafts("a_", 3),
+            },
+            domain::BranchDraft {
+                key: "b".into(),
+                name: "B".into(),
+                skills: drafts("b_", 3),
+            },
+        ])
+        .unwrap();
+        f.skills
+            .replace_tree(ALICE, topic_id(1), tree.branches())
+            .await
+            .unwrap();
+        let back = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        assert_eq!(back, tree.branches());
+        assert_eq!(count(&f.pool, "skills").await, 6);
+    }
+
+    #[tokio::test]
+    async fn keys_are_unique_per_topic_across_branches_and_skills() {
+        let f = fixture().await;
+        let good = flat();
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &good)
+            .await
+            .unwrap();
+
+        // A skill whose key is the branch's key.
+        let mut clash = flat();
+        clash[0].skills[0].key = key("main");
+        assert!(matches!(
+            f.skills.replace_tree(ALICE, topic_id(1), &clash).await,
+            Err(RepositoryError::Duplicate)
+        ));
+        // A branch whose key is an earlier skill's key.
+        let mut tree = SkillTree::tree(vec![
+            domain::BranchDraft {
+                key: "a".into(),
+                name: "A".into(),
+                skills: drafts("a_", 3),
+            },
+            domain::BranchDraft {
+                key: "b".into(),
+                name: "B".into(),
+                skills: drafts("b_", 3),
+            },
+        ])
+        .unwrap()
+        .branches()
+        .to_vec();
+        tree[1].key = key("a_0");
+        for s in &mut tree[1].skills {
+            s.branch_key = key("a_0");
+        }
+        assert!(matches!(
+            f.skills.replace_tree(ALICE, topic_id(1), &tree).await,
+            Err(RepositoryError::Duplicate)
+        ));
+        // The same skill key twice.
+        let mut twice = flat();
+        twice[0].skills[1].key = key("s0");
+        assert!(matches!(
+            f.skills.replace_tree(ALICE, topic_id(1), &twice).await,
+            Err(RepositoryError::Duplicate)
+        ));
+        // Failed replacements rolled back: the original tree is intact.
+        assert_eq!(f.skills.branches(ALICE, topic_id(1)).await.unwrap(), good);
+        // Another topic has its own key space.
+        f.skills
+            .replace_tree(ALICE, topic_id(2), &good)
+            .await
+            .unwrap();
+        assert_eq!(f.skills.branches(ALICE, topic_id(2)).await.unwrap(), good);
+    }
+
+    #[tokio::test]
+    async fn deleting_the_topic_cascades_to_branches_skills_and_evidence() {
+        let f = fixture().await;
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &flat())
+            .await
+            .unwrap();
+        f.skills
+            .replace_tree(ALICE, topic_id(2), &flat())
+            .await
+            .unwrap();
+        let r = record(
+            1,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        f.evidence.insert(ALICE, &r).await.unwrap();
+        let r2 = record(
+            2,
+            2,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        f.evidence.insert(ALICE, &r2).await.unwrap();
+
+        assert!(f.topics.delete(ALICE, topic_id(1)).await.unwrap());
+        assert!(
+            f.skills
+                .branches(ALICE, topic_id(1))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(count(&f.pool, "skill_branches").await, 1);
+        assert_eq!(count(&f.pool, "skills").await, 4);
+        assert_eq!(count(&f.pool, "skill_evidence").await, 1);
+    }
+
+    #[tokio::test]
+    async fn another_user_can_neither_read_nor_write() {
+        let f = fixture().await;
+        let tree = flat();
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &tree)
+            .await
+            .unwrap();
+        let r = record(
+            1,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        f.evidence.insert(ALICE, &r).await.unwrap();
+
+        assert!(
+            f.skills
+                .branches(bob(), topic_id(1))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            f.skills.replace_tree(bob(), topic_id(1), &tree).await,
+            Err(RepositoryError::MissingParent)
+        ));
+        let mut skill = tree[0].skills[0].clone();
+        skill.level = SkillLevel::new(5).unwrap();
+        assert!(matches!(
+            f.skills.update_skill(bob(), topic_id(1), &skill).await,
+            Err(RepositoryError::NotFound)
+        ));
+        assert!(matches!(
+            f.skills
+                .set_branch_status(bob(), topic_id(1), &key("main"), BranchStatus::Passed)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+        let intruder = record(
+            2,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            1,
+        );
+        assert!(matches!(
+            f.evidence.insert(bob(), &intruder).await,
+            Err(RepositoryError::MissingParent)
+        ));
+        assert!(
+            f.evidence
+                .list_for_skill(bob(), topic_id(1), &key("s0"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Nothing of alice's changed.
+        let after = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        assert_eq!(after[0].skills[0].level, SkillLevel::ZERO);
+        assert_eq!(after[0].status, BranchStatus::NotStarted);
+        assert_eq!(count(&f.pool, "skill_evidence").await, 1);
+    }
+
+    #[tokio::test]
+    async fn evidence_round_trips_in_order_and_last_checked_is_derived() {
+        let f = fixture().await;
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &flat())
+            .await
+            .unwrap();
+        let later = record(
+            2,
+            1,
+            "s0",
+            EvidenceSource::SurpriseCheck,
+            EvidenceVerdict::Incorrect,
+            20,
+        );
+        let first = record(
+            1,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            10,
+        );
+        let neutral = record(
+            3,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Partial,
+            30,
+        );
+        let review = record(
+            4,
+            1,
+            "s0",
+            EvidenceSource::Review,
+            EvidenceVerdict::Again,
+            40,
+        );
+        for r in [&later, &first, &neutral, &review] {
+            f.evidence.insert(ALICE, r).await.unwrap();
+        }
+        let listed = f
+            .evidence
+            .list_for_skill(ALICE, topic_id(1), &key("s0"))
+            .await
+            .unwrap();
+        assert_eq!(listed, vec![first.clone(), later.clone(), neutral, review]);
+        assert_eq!(later.evidence.result, EvidenceResult::Fail);
+        assert!(
+            f.evidence
+                .list_for_skill(ALICE, topic_id(1), &key("s1"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Neutral and review evidence do not count as a check: the latest
+        // pass/fail is the surprise check.
+        let skills = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        assert_eq!(
+            skills[0].skills[0].last_checked_at,
+            Some(later.evidence.created_at)
+        );
+        assert_eq!(skills[0].skills[1].last_checked_at, None);
+    }
+
+    #[tokio::test]
+    async fn the_database_rejects_out_of_range_values() {
+        let f = fixture().await;
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &flat())
+            .await
+            .unwrap();
+        let t = topic_id(1).to_string();
+        let attempts = [
+            (
+                "UPDATE topics SET target_level = 3 WHERE id = ?",
+                "target_level",
+            ),
+            (
+                "UPDATE topics SET tutoring_mode = 'strict' WHERE id = ?",
+                "tutoring_mode",
+            ),
+            ("UPDATE skills SET level = 6 WHERE topic_id = ?", "level"),
+        ];
+        for (sql, what) in attempts {
+            let r = sqlx::query(sql).bind(&t).execute(&f.pool).await;
+            assert!(r.is_err(), "{what} accepted");
+        }
+        // A review-kind evidence row must have no session.
+        let r = sqlx::query(
+            "INSERT INTO skill_evidence (id, topic_id, user_id, skill_key, source, verdict, \
+             result, recall, exercise_class, probe, session_kind, session_id, level_before, \
+             level_after, created_at) VALUES ('e1', ?, ?, 's0', 'review', 'again', 'fail', \
+             'unprompted', 'open', 'standard', 'review', 'sess', 1, 0, '2026-11-09T10:00:00.000Z')",
+        )
+        .bind(&t)
+        .bind(ALICE.to_string())
+        .execute(&f.pool)
+        .await;
+        assert!(r.is_err(), "review evidence with a session accepted");
+    }
+
+    #[tokio::test]
+    async fn evidence_rejects_duplicates_and_reviews_with_a_session() {
+        let f = fixture().await;
+        let r = record(
+            1,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        f.evidence.insert(ALICE, &r).await.unwrap();
+        assert!(matches!(
+            f.evidence.insert(ALICE, &r).await,
+            Err(RepositoryError::Duplicate)
+        ));
+        let mut bad = record(
+            2,
+            1,
+            "s0",
+            EvidenceSource::Review,
+            EvidenceVerdict::Again,
+            1,
+        );
+        bad.evidence.session = Some(SessionRef {
+            kind: SessionKind::Review,
+            id: Uuid::from_u128(5),
+        });
+        assert!(matches!(
+            f.evidence.insert(ALICE, &bad).await,
+            Err(RepositoryError::RuleViolated)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_stored_result_that_disagrees_with_the_rule_is_corrupt() {
+        let f = fixture().await;
+        let r = record(
+            1,
+            1,
+            "s0",
+            EvidenceSource::SurpriseCheck,
+            EvidenceVerdict::Incorrect,
+            0,
+        );
+        f.evidence.insert(ALICE, &r).await.unwrap();
+        sqlx::query("UPDATE skill_evidence SET result = 'pass'")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            f.evidence
+                .list_for_skill(ALICE, topic_id(1), &key("s0"))
+                .await,
+            Err(RepositoryError::Storage(_))
+        ));
+    }
+}

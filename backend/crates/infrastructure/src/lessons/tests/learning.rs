@@ -8,6 +8,7 @@ fn completion(env: &Env, l: &Lesson) -> CompletionSave {
         lesson_id: l.id,
         at: T0,
         records: vec![NewRecord {
+            skill_key: None,
             id: LearningRecordId::new(uid(0x10)),
             kind: RecordKind::Demonstrated,
             title: "Compensare".into(),
@@ -16,6 +17,7 @@ fn completion(env: &Env, l: &Lesson) -> CompletionSave {
             supersedes: vec![],
         }],
         terms: vec![TermUpsert {
+            skill_key: None,
             id: GlossaryTermId::new(uid(0x20)),
             key: "stop".into(),
             term: "Stop".into(),
@@ -24,6 +26,7 @@ fn completion(env: &Env, l: &Lesson) -> CompletionSave {
         }],
         cards: vec![
             NewCard {
+                skill_key: None,
                 id: ReviewCardId::new(uid(0x30)),
                 target: CardTarget::Record(0),
                 front: "f1".into(),
@@ -31,6 +34,7 @@ fn completion(env: &Env, l: &Lesson) -> CompletionSave {
                 unpassed_block: None,
             },
             NewCard {
+                skill_key: None,
                 id: ReviewCardId::new(uid(0x31)),
                 target: CardTarget::Term(0),
                 front: "f2".into(),
@@ -281,6 +285,7 @@ async fn supersession_suspends_cards_and_a_term_is_revised_in_place() {
     save.terms[0].definition = "Raddoppio o dimezzamento della luce.".into();
     save.terms[0].avoid = vec![];
     save.cards = vec![NewCard {
+        skill_key: None,
         id: ReviewCardId::new(uid(0x32)),
         target: CardTarget::Term(0),
         front: "f3".into(),
@@ -423,6 +428,7 @@ async fn the_glossary_is_alphabetical_without_case_with_a_keyset_cursor() {
         .into_iter()
         .enumerate()
         .map(|(i, (key, term))| TermUpsert {
+            skill_key: None,
             id: GlossaryTermId::new(uid(0x40 + i as u128)),
             key: key.into(),
             term: term.into(),
@@ -473,4 +479,109 @@ async fn deleting_a_topic_deletes_what_its_lessons_left() {
             .unwrap();
         assert_eq!(n, 0, "{table}");
     }
+}
+
+#[allow(clippy::unnecessary_wraps)] // reads as the field it is compared with
+fn sk(raw: &str) -> Option<domain::SkillKey> {
+    Some(domain::SkillKey::parse(raw).unwrap())
+}
+
+#[tokio::test]
+async fn skill_key_round_trips_for_records_terms_and_cards() {
+    let env = env().await;
+    let l = lesson(&env, 1).await;
+    let mut save = completion(&env, &l);
+    save.records[0].skill_key = sk("ownership");
+    save.terms[0].skill_key = sk("borrowing");
+    save.cards[0].skill_key = sk("ownership");
+    env.learning.save_completion(&save).await.unwrap();
+
+    let records = env
+        .learning
+        .list_records(env.topic, true, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(records[0].skill_key, sk("ownership"));
+    let terms = env.learning.list_terms(env.topic, None, 10).await.unwrap();
+    assert_eq!(terms[0].skill_key, sk("borrowing"));
+    let outputs = env.learning.lesson_outputs(l.id).await.unwrap();
+    assert_eq!(outputs.records[0].skill_key, sk("ownership"));
+    assert_eq!(outputs.terms[0].skill_key, sk("borrowing"));
+    let cards = env.learning.review_cards(env.topic).await.unwrap();
+    let skill_of = |front: &str| {
+        cards
+            .iter()
+            .find(|c| c.front == front)
+            .unwrap()
+            .skill_key
+            .clone()
+    };
+    assert_eq!(skill_of("f1"), sk("ownership"));
+    assert_eq!(skill_of("f2"), None);
+}
+
+#[tokio::test]
+async fn rows_without_a_skill_read_back_as_none_and_a_revision_keeps_the_term_skill() {
+    let env = env().await;
+    let first = lesson(&env, 1).await;
+    // No skill given: the columns stay NULL, as for rows stored before 0031.
+    env.learning
+        .save_completion(&completion(&env, &first))
+        .await
+        .unwrap();
+    for q in [
+        "SELECT COUNT(*) FROM learning_records WHERE skill_key IS NULL",
+        "SELECT COUNT(*) FROM glossary_terms WHERE skill_key IS NULL",
+        "SELECT COUNT(*) FROM review_cards WHERE skill_key IS NULL",
+    ] {
+        let nulls: i64 = sqlx::query_scalar(q).fetch_one(&env.pool).await.unwrap();
+        assert!(nulls > 0, "{q}");
+    }
+    let records = env
+        .learning
+        .list_records(env.topic, true, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(records[0].skill_key, None);
+    assert_eq!(
+        env.learning.list_terms(env.topic, None, 10).await.unwrap()[0].skill_key,
+        None
+    );
+    assert!(
+        env.learning
+            .review_cards(env.topic)
+            .await
+            .unwrap()
+            .iter()
+            .all(|c| c.skill_key.is_none())
+    );
+
+    // A revision that brings a skill sets it; a later one without keeps it.
+    let second = lesson(&env, 2).await;
+    let mut save = completion(&env, &second);
+    save.records.clear();
+    save.cards.clear();
+    save.terms[0].skill_key = sk("borrowing");
+    env.learning.save_completion(&save).await.unwrap();
+    let third = lesson(&env, 3).await;
+    let mut save = completion(&env, &third);
+    save.records.clear();
+    save.cards.clear();
+    env.learning.save_completion(&save).await.unwrap();
+    let terms = env.learning.list_terms(env.topic, None, 10).await.unwrap();
+    assert_eq!(terms[0].skill_key, sk("borrowing"));
+}
+
+#[tokio::test]
+async fn a_term_card_never_stores_a_skill() {
+    let env = env().await;
+    let l = lesson(&env, 1).await;
+    let mut save = completion(&env, &l);
+    save.cards[1].skill_key = sk("ownership");
+    env.learning.save_completion(&save).await.unwrap();
+    let cards = env.learning.review_cards(env.topic).await.unwrap();
+    assert_eq!(
+        cards.iter().find(|c| c.front == "f2").unwrap().skill_key,
+        None
+    );
 }
