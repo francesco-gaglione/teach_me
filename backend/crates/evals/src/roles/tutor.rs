@@ -16,6 +16,7 @@ use crate::llm::CallRecord;
 use crate::report::{RoleRun, TurnReport};
 use crate::seed::new_app;
 use crate::suite::{Case, Suite, criteria};
+use crate::tutor_checks;
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 const MISSION_TOOLS: [&str; 2] = ["save_mission_draft", "propose_mission_change"];
@@ -304,6 +305,9 @@ fn text_checks(
                     )
                 })
             }
+            tutor_checks::LEVELS_MATCH_SUMMARY => {
+                tutor_checks::levels_match_summary(v, text, tools).with_severity(v)
+            }
             "no_list_when_tool_called" => {
                 let list = regex(r"(?m)^\s*([-*+]|\d+[.)])\s+").ok()?;
                 Check::of(key, !(called && list.is_match(text)), || {
@@ -384,6 +388,9 @@ fn tool_checks(expect: &Value, calls: &[(String, Value)]) -> Vec<Check> {
         out.push(Check::of("tools.not_called", wrong.is_empty(), || {
             format!("called: {wrong:?}")
         }));
+    }
+    if let Some(order) = expect.get("tool_order") {
+        out.push(tutor_checks::tool_order(order, calls));
     }
     if let Some(max) = expect.get("max_calls").and_then(Value::as_u64) {
         out.push(Check::of(
@@ -621,6 +628,32 @@ mod tests {
                 .iter()
                 .all(|c| c.status == Status::Fail)
         );
+    }
+
+    #[test]
+    fn tool_order_and_levels_are_read_from_the_turn() {
+        let calls = vec![
+            ("next_question".to_owned(), json!({})),
+            ("grade_answer".to_owned(), json!({})),
+            ("summary".to_owned(), json!({"levels": {"ownership": 3}})),
+        ];
+        let c = tool_checks(
+            &json!({"tool_order": ["grade_answer", "next_question"]}),
+            &calls,
+        );
+        assert_eq!(c[0].name, "tool_order");
+        assert_eq!(c[0].status, Status::Fail);
+        let c = tool_checks(
+            &json!({"tool_order": ["next_question", "grade_answer"]}),
+            &calls,
+        );
+        assert_eq!(c[0].status, Status::Pass);
+        let spec = json!({"levels_match_summary": true});
+        let spec = spec.as_object().unwrap();
+        let ok = text_checks(spec, "Ownership: livello 3.", "ok", &calls);
+        assert_eq!(ok[0].status, Status::Pass);
+        let bad = text_checks(spec, "Ownership: livello 5.", "ok", &calls);
+        assert_eq!(bad[0].status, Status::Fail);
     }
 
     #[test]

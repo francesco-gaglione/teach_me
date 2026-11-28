@@ -27,4 +27,7 @@ pub mod report;
 pub mod roles;
 pub mod runner;
 pub mod seed;
+pub mod socratic;
+pub mod structure;
 pub mod suite;
+pub mod tutor_checks;

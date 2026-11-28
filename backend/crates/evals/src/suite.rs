@@ -181,6 +181,14 @@ impl Suite {
         };
         suite.reject_unknown_checks()?;
         suite.reject_bad_fetch_fields()?;
+        if suite.role == Role::Grader
+            && let Some((id, problem)) = suite
+                .cases
+                .iter()
+                .find_map(|c| crate::roles::grader::case_problem(&c.raw).map(|p| (&c.id, p)))
+        {
+            bail!("case `{id}`: {problem}");
+        }
         Ok(suite)
     }
 
@@ -223,6 +231,8 @@ impl Suite {
                 let problem = match self.role {
                     Role::Planner => crate::roles::planner::value_problem(key, v),
                     Role::Generator => crate::roles::generator::value_problem(key, v),
+                    Role::Grader => crate::roles::grader::value_problem(key, v),
+                    Role::Tutor => crate::tutor_checks::value_problem(key, v),
                     _ => None,
                 };
                 if let Some(problem) = problem {

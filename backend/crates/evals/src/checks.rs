@@ -117,6 +117,7 @@ pub enum Want {
     UInt,
     Int,
     Bool,
+    Str,
     Regex,
     StrList,
     UIntList,
@@ -132,6 +133,7 @@ impl Want {
             Self::UInt => "an unsigned integer",
             Self::Int => "an integer",
             Self::Bool => "a boolean",
+            Self::Str => "a text",
             Self::Regex => "a valid regular expression string",
             Self::StrList => "a list of strings",
             Self::UIntList => "a list of unsigned integers",
@@ -146,6 +148,7 @@ impl Want {
             Self::UInt => v.as_u64().is_some(),
             Self::Int => v.as_i64().is_some(),
             Self::Bool => v.is_boolean(),
+            Self::Str => v.is_string(),
             Self::Regex => v.as_str().is_some_and(|s| Regex::new(s).is_ok()),
             Self::StrList => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
             Self::UIntList => v

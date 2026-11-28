@@ -90,7 +90,19 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
                 + judge(1, 9_000, 1_000)
         }
         Role::Grader => {
-            typical_cost(models.of(LlmRole::Grader), 2_100, 500, 0) + judge(1, 2_000, 400)
+            // A chain (`steps`) is one Grader call per attempt, each with the
+            // earlier attempts in its prompt, and one judge call over all.
+            let calls = case
+                .get("steps")
+                .and_then(Value::as_array)
+                .map_or(1, |s| s.len().max(1));
+            let call = typical_cost(
+                models.of(LlmRole::Grader),
+                2_100 + 250 * calls as u32,
+                500,
+                0,
+            );
+            call * calls as f64 + judge(1, 2_000 + 700 * calls as u32, 400)
         }
         Role::Recorder => {
             let open = case

@@ -757,6 +757,12 @@ pub fn plan_checks(spec: &Map<String, Value>, plan: &Value, world: &World) -> Ve
                     format!("exercise purposes about pages or titles: {bad:?}")
                 })
             }
+            crate::structure::SKILL_KEYS_VALID_UNIQUE => {
+                crate::structure::skill_keys_valid_unique(v, plan).with_severity(v)
+            }
+            crate::structure::SKILL_COUNTS => {
+                crate::structure::skill_counts(v, plan).with_severity(v)
+            }
             _ => return richness_check(key, v, plan),
         })
     })
@@ -801,7 +807,7 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
         "record_numbers_subset_of" => top(key, v, Want::UIntList),
         "estimated_minutes_formula" => object_problem(key, v, &[("tolerance", Want::Int, false)]),
         "estimated_minutes_range" => top(key, v, Want::RangeOrWrapped),
-        _ => None,
+        _ => crate::structure::value_problem(key, v),
     }
 }
 
@@ -837,6 +843,8 @@ pub const KNOWN_KEYS: &[&str] = &[
     "exercises_at_least_one_per_concept",
     "estimated_minutes_formula",
     "estimated_minutes_range",
+    crate::structure::SKILL_KEYS_VALID_UNIQUE,
+    crate::structure::SKILL_COUNTS,
 ];
 
 #[cfg(test)]
@@ -959,6 +967,17 @@ mod tests {
                 {"type": "open_answer", "purpose": "spiegare cosa si sposta", "verifies_objective": false},
                 {"type": "quiz_single", "purpose": "scegliere la formula giusta", "verifies_objective": false}]
         })
+    }
+
+    #[test]
+    fn skill_checks_read_the_decomposition_where_the_suite_says() {
+        let spec = json!({"skill_keys_valid_unique": {"at": "/skills"}, "skill_counts": {"at": "/skills"}});
+        let skills = |keys: &[&str]| json!({"skills": {"skills": keys.iter().map(|k| json!({"key": k})).collect::<Vec<_>>()}});
+        let ok = run_checks(&spec, &skills(&["a", "b", "c", "d"]));
+        assert!(ok.iter().all(|c| c.status == Status::Pass), "{ok:?}");
+        let bad = run_checks(&spec, &skills(&["a", "a", "C"]));
+        assert_eq!(status_of(&bad, "skill_keys_valid_unique"), Status::Fail);
+        assert_eq!(status_of(&bad, "skill_counts"), Status::Fail);
     }
 
     fn run_checks(spec: &Value, plan: &Value) -> Vec<Check> {

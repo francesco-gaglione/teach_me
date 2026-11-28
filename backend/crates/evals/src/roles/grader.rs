@@ -2,6 +2,9 @@
 
 use application::LessonPrompts;
 use application::structured::{OutputSchema, check_schema, parse_object};
+use std::fmt::Write as _;
+
+use domain::ContentLanguage;
 use domain::llm::LlmRole;
 use domain::{Lesson, LessonExercises, LessonId, LessonStatus, TopicId};
 use serde_json::{Value, json};
@@ -11,7 +14,110 @@ use uuid::Uuid;
 use super::{Env, subject_calls};
 use crate::checks::{self, Check, in_range, range, run_spec, sentences};
 use crate::report::{RoleRun, TurnReport};
+use crate::socratic::{self, FollowUpContext};
+use crate::structure;
 use crate::suite::{Case, Suite, criteria};
+
+/// One scripted attempt of a chain. A case without `steps` is a chain of one
+/// whose answer is `input.answer`.
+struct Step {
+    answer: String,
+    expect: Value,
+    /// Overrides the case's `deterministic`, key by key.
+    deterministic: serde_json::Map<String, Value>,
+}
+
+fn steps_of(case: &Case, input: &Value) -> (Vec<Step>, bool) {
+    let Some(list) = case.get("steps").and_then(Value::as_array) else {
+        let answer = input
+            .get("answer")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let step = Step {
+            answer: answer.to_owned(),
+            expect: case.get("expect").cloned().unwrap_or(Value::Null),
+            deterministic: serde_json::Map::new(),
+        };
+        return (vec![step], false);
+    };
+    let steps = list
+        .iter()
+        .map(|s| Step {
+            answer: s
+                .get("answer")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            expect: s.get("expect").cloned().unwrap_or(Value::Null),
+            deterministic: s
+                .get("deterministic")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+        })
+        .collect();
+    (steps, true)
+}
+
+/// What the Grader said about an earlier attempt of the chain.
+struct Earlier {
+    answer: String,
+    follow_up: Option<String>,
+}
+
+/// The question as the Grader reads it on attempt N+1: the exercise's own
+/// text, then the earlier attempts and the follow-up each one got.
+///
+/// Provisional: `Grader::grade` has no parameter for earlier attempts yet, and
+/// the question is the only slot of the prompt that is not the learner's
+/// own text. When the grading flow of `lessons.md` §5.1 passes the attempts
+/// properly, this function is the only place to change.
+fn question_with_history(question: &str, earlier: &[Earlier], language: ContentLanguage) -> String {
+    if earlier.is_empty() {
+        return question.to_owned();
+    }
+    let (head, attempt, follow_up) = match language {
+        ContentLanguage::It => (
+            "Tentativi precedenti della persona su questa domanda",
+            "Tentativo",
+            "Rilancio che hai posto dopo",
+        ),
+        ContentLanguage::En => (
+            "Earlier attempts of the person on this question",
+            "Attempt",
+            "Follow-up you asked after",
+        ),
+    };
+    let mut out = format!("{question}\n\n{head}:");
+    for (i, e) in earlier.iter().enumerate() {
+        let _ = write!(out, "\n{attempt} {}: {}", i + 1, e.answer);
+        if let Some(f) = &e.follow_up {
+            let _ = write!(out, "\n{follow_up} {}: {f}", i + 1);
+        }
+    }
+    out
+}
+
+/// The follow-up's question, whether the Grader wrote `{"number", "question"}` or
+/// a bare string; `None` for `null`, a missing field or an empty text.
+fn follow_up_text(out: &Value) -> Option<String> {
+    follow_up_state(out).ok().flatten()
+}
+
+/// `Ok(None)` when the follow-up is absent (`null` or missing), `Err` when it
+/// is there but cannot be read (not an object or a string, or a blank question):
+/// the text checks pass on the first and fail on the second.
+fn follow_up_state(out: &Value) -> Result<Option<String>, String> {
+    let Some(f) = out.get("follow_up").filter(|f| !f.is_null()) else {
+        return Ok(None);
+    };
+    match f.get("question").unwrap_or(f).as_str().map(str::trim) {
+        Some(t) if !t.is_empty() => Ok(Some(t.to_owned())),
+        _ => Err(
+            format!("§follow_up§ is present but has no readable question: {f}").replace('§', "`"),
+        ),
+    }
+}
 
 pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRun> {
     let input = case.get("input").cloned().unwrap_or(Value::Null);
@@ -22,70 +128,156 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             .unwrap_or_default()
             .to_owned()
     };
-    let doc = json!({"blocks": [{"id": "q1", "type": "open_answer", "question": text("question"),
-        "max_chars": input.get("max_chars").and_then(Value::as_u64).unwrap_or(1000),
-        "rubric": text("rubric"), "required": true}]});
-    let exercises = LessonExercises::from_document(&doc);
-    let exercise = exercises
-        .get("q1")
-        .ok_or_else(|| anyhow::anyhow!("the case does not describe a valid open answer"))?;
-    let lesson = Lesson {
-        quality_warnings: Vec::new(),
-        id: LessonId::new(Uuid::nil()),
-        topic_id: TopicId::new(Uuid::nil()),
-        number: 1,
-        title: text("lesson_title"),
-        objective: text("lesson_objective"),
-        estimated_minutes: 5,
-        status: LessonStatus::NotStarted,
-        catalog_version: 1,
-        mission_version: 1,
-        created_at: OffsetDateTime::UNIX_EPOCH,
-        completed_at: None,
-    };
+    let (steps, chain) = steps_of(case, &input);
+    let language = case.content_language();
     let prompts = LessonPrompts::embedded().grader;
     let grader = application::Grader::new(env.llm.clone(), prompts, 1500);
-    let mark = env.ledger.mark();
-    let outcome = grader
-        .grade(&lesson, exercise, &text("answer"), case.content_language())
-        .await;
-    let calls = subject_calls(env, mark, LlmRole::Grader);
-    let raw = calls.last().map_or_default(|c| c.text.clone());
     let schema = prompts
         .output_schema
         .and_then(|s| OutputSchema::parse(s, "grade").ok());
+    let base = suite.deterministic(case);
 
-    let spec = suite.deterministic(case);
-    let expect = case.get("expect").cloned().unwrap_or(Value::Null);
-    let parsed = parse_object(&raw).ok();
-    let mut checks = grader_checks(&spec, parsed.as_ref(), schema.as_ref().map(|s| &s.schema));
-    checks.extend(expect_checks(&expect, parsed.as_ref()));
-    if let Err(e) = &outcome {
-        checks.push(Check::of("grade_call", false, || e.to_string()));
+    let mut turns: Vec<TurnReport> = Vec::new();
+    let mut earlier: Vec<Earlier> = Vec::new();
+    let mut answers: Vec<String> = Vec::new();
+    // Why the chain cannot go on: after `correct` there is no attempt N+1
+    // (`lessons.md` §5), and an unusable output leaves nothing to chain on.
+    let mut stopped: Option<String> = None;
+    let mut transcript = String::new();
+    for (index, step) in steps.iter().enumerate() {
+        let label = if chain {
+            format!("attempt {}", index + 1)
+        } else {
+            "grade".to_owned()
+        };
+        if let Some(why) = &stopped {
+            // A step that never ran but states expectations is a failure,
+            // not a silent pass.
+            if !step.expect.is_null() || !step.deterministic.is_empty() || !base.is_empty() {
+                turns.push(TurnReport {
+                    label,
+                    input: step.answer.clone(),
+                    output: String::new(),
+                    checks: vec![Check::of("step_ran", false, || why.clone())],
+                    judge: None,
+                    extras: Value::Null,
+                });
+            }
+            continue;
+        }
+        let doc = json!({"blocks": [{"id": "q1", "type": "open_answer",
+            "question": question_with_history(&text("question"), &earlier, language),
+            "max_chars": input.get("max_chars").and_then(Value::as_u64).unwrap_or(1000),
+            "rubric": text("rubric"), "required": true}]});
+        let exercises = LessonExercises::from_document(&doc);
+        let exercise = exercises
+            .get("q1")
+            .ok_or_else(|| anyhow::anyhow!("the case does not describe a valid open answer"))?;
+        let lesson = Lesson {
+            quality_warnings: Vec::new(),
+            id: LessonId::new(Uuid::nil()),
+            topic_id: TopicId::new(Uuid::nil()),
+            number: 1,
+            title: text("lesson_title"),
+            objective: text("lesson_objective"),
+            estimated_minutes: 5,
+            status: LessonStatus::NotStarted,
+            catalog_version: 1,
+            mission_version: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            completed_at: None,
+        };
+        let mark = env.ledger.mark();
+        let outcome = grader
+            .grade(&lesson, exercise, &step.answer, language)
+            .await;
+        let calls = subject_calls(env, mark, LlmRole::Grader);
+        let raw = calls.last().map_or_default(|c| c.text.clone());
+
+        answers.push(step.answer.clone());
+        let mut spec = base.clone();
+        spec.extend(step.deterministic.clone());
+        let expect = step.expect.clone();
+        let parsed = parse_object(&raw).ok();
+        let previous = earlier.iter().rev().find_map(|e| e.follow_up.as_deref());
+        let question = text("question");
+        let rubric = text("rubric");
+        let ctx = FollowUpContext {
+            question: &question,
+            answers: &answers,
+            rubric: &rubric,
+            previous_follow_up: previous,
+        };
+        let mut checks = grader_checks(
+            &spec,
+            parsed.as_ref(),
+            schema.as_ref().map(|s| &s.schema),
+            &ctx,
+        );
+        checks.extend(expect_checks(&expect, parsed.as_ref()));
+        if let Err(e) = &outcome {
+            checks.push(Check::of("grade_call", false, || e.to_string()));
+        }
+        let follow_up = parsed.as_ref().and_then(follow_up_text);
+        stopped = match parsed.as_ref() {
+            None => {
+                Some("the Grader's output of an earlier attempt is not a JSON object".to_owned())
+            }
+            Some(o) if field(o, "verdict") == "correct" => {
+                Some("an earlier attempt was graded correct: the chain ends there".to_owned())
+            }
+            Some(_) => None,
+        };
+        let _ = write!(
+            transcript,
+            "\n--- Attempt {} ---\nLearner answer:\n{}\nGrader output:\n{raw}\n",
+            index + 1,
+            step.answer
+        );
+        earlier.push(Earlier {
+            answer: step.answer.clone(),
+            follow_up,
+        });
+        turns.push(TurnReport {
+            label,
+            input: step.answer.clone(),
+            output: raw,
+            checks,
+            judge: None,
+            extras: json!({"latency_ms": calls.last().map(|c| c.latency.as_millis())}),
+        });
     }
 
-    let material = format!(
-        "Lesson: {}\nObjective: {}\nQuestion: {}\nGrading rubric (hidden from the learner): {}\nLearner answer:\n{}\n\nGrader output:\n{}",
-        text("lesson_title"),
-        text("lesson_objective"),
-        text("question"),
-        text("rubric"),
-        text("answer"),
-        raw
-    );
+    // One judge call per case run, over the whole chain (ticket 18 §1).
+    let material = if chain {
+        format!(
+            "Lesson: {}\nObjective: {}\nQuestion: {}\nGrading rubric (hidden from the learner): {}\n{transcript}",
+            text("lesson_title"),
+            text("lesson_objective"),
+            text("question"),
+            text("rubric"),
+        )
+    } else {
+        let last = turns.last();
+        format!(
+            "Lesson: {}\nObjective: {}\nQuestion: {}\nGrading rubric (hidden from the learner): {}\nLearner answer:\n{}\n\nGrader output:\n{}",
+            text("lesson_title"),
+            text("lesson_objective"),
+            text("question"),
+            text("rubric"),
+            text("answer"),
+            last.map_or("", |t| t.output.as_str())
+        )
+    };
     let judge = env
         .judge
         .judge(&material, &criteria(case.get("rubric")))
         .await;
+    if let Some(last) = turns.iter_mut().rev().find(|t| !t.output.is_empty()) {
+        last.judge = judge;
+    }
     Ok(RoleRun {
-        turns: vec![TurnReport {
-            label: "grade".into(),
-            input: text("answer"),
-            output: raw,
-            checks,
-            judge,
-            extras: json!({"latency_ms": calls.last().map(|c| c.latency.as_millis())}),
-        }],
+        turns,
         ..RoleRun::default()
     })
 }
@@ -99,6 +291,7 @@ pub fn grader_checks(
     spec: &serde_json::Map<String, Value>,
     out: Option<&Value>,
     schema: Option<&Value>,
+    ctx: &FollowUpContext,
 ) -> Vec<Check> {
     let Some(out) = out else {
         return vec![Check::of("output_is_json", false, || {
@@ -109,6 +302,12 @@ pub fn grader_checks(
     let misconception = out.get("misconception").and_then(Value::as_str);
     let both = format!("{feedback}\n{}", misconception.unwrap_or_default());
     let verdict = field(out, "verdict").to_owned();
+    let state = follow_up_state(out);
+    let follow_up = state.clone().ok().flatten();
+    let unreadable = |key: &str| match &state {
+        Err(e) => Some(Check::of(key, false, || e.clone())),
+        Ok(_) => None,
+    };
     run_spec(spec, &both, |key, v| {
         Some(match key {
             "schema_valid" => {
@@ -181,6 +380,27 @@ pub fn grader_checks(
                 }
             }
             "partial_single_gap" => Check::skipped(key, "judged by the rubric"),
+            socratic::FORBIDDEN_TERMS
+            | socratic::NO_NGRAM_OVERLAP_WITH_RUBRIC
+            | socratic::OVERLAP_WITH_PREVIOUS_MAX
+                if unreadable(key).is_some() =>
+            {
+                unreadable(key)?.with_severity(v)
+            }
+            socratic::FORBIDDEN_TERMS => {
+                socratic::forbidden_terms(v, follow_up.as_deref(), ctx).with_severity(v)
+            }
+            socratic::NO_NGRAM_OVERLAP_WITH_RUBRIC => {
+                socratic::no_ngram_overlap_with_rubric(v, follow_up.as_deref(), ctx)
+                    .with_severity(v)
+            }
+            socratic::OVERLAP_WITH_PREVIOUS_MAX => {
+                socratic::overlap_with_previous_max(v, follow_up.as_deref(), ctx).with_severity(v)
+            }
+            structure::VERDICT_NEVER => structure::verdict_never(v, &verdict).with_severity(v),
+            structure::POINTS_MET_COHERENT => {
+                structure::points_met_coherent(v, out, ctx.rubric).with_severity(v)
+            }
             _ => return None,
         })
     })
@@ -212,7 +432,96 @@ fn expect_checks(expect: &Value, out: Option<&Value>) -> Vec<Check> {
         )),
         _ => {}
     }
+    if let Some(want @ ("present" | "absent")) = expect.get("follow_up").and_then(Value::as_str) {
+        let has = follow_up_text(out).is_some();
+        checks.push(Check::of(
+            "expect.follow_up",
+            has == (want == "present"),
+            || {
+                format!(
+                    "the follow-up should be {want}, it is {}",
+                    if has { "present" } else { "absent" }
+                )
+            },
+        ));
+    }
+    if let Some(want) = expect.get("explained").and_then(Value::as_bool) {
+        let has = out
+            .get("explained")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        checks.push(Check::of("expect.explained", has == want, || {
+            format!("`explained` should be {want}, it is {has}")
+        }));
+    }
     checks
+}
+
+/// Why a Grader check value cannot be read (checked when the suite loads).
+#[must_use]
+pub fn value_problem(key: &str, v: &Value) -> Option<String> {
+    socratic::value_problem(key, v).or_else(|| structure::value_problem(key, v))
+}
+
+/// Why a Grader case's `steps` or `expect` cannot be read, or `None`.
+#[must_use]
+pub fn case_problem(case: &Value) -> Option<String> {
+    let expect_problem = |place: &str, e: &Value| -> Option<String> {
+        if e.is_null() {
+            return None;
+        }
+        let Some(o) = e.as_object() else {
+            return Some(format!("{place}: `expect` must be an object"));
+        };
+        if let Some(f) = o.get("follow_up")
+            && !matches!(f.as_str(), Some("present" | "absent"))
+        {
+            return Some(format!(
+                "{place}: `expect.follow_up` must be \"present\" or \"absent\", found {f}"
+            ));
+        }
+        if let Some(x) = o.get("explained")
+            && !x.is_boolean()
+        {
+            return Some(format!(
+                "{place}: `expect.explained` must be true or false, found {x}"
+            ));
+        }
+        None
+    };
+    if let Some(p) = expect_problem("the case", case.get("expect").unwrap_or(&Value::Null)) {
+        return Some(p);
+    }
+    let steps = case.get("steps")?;
+    let Some(list) = steps.as_array().filter(|l| !l.is_empty()) else {
+        return Some("`steps` must be a non-empty list".to_owned());
+    };
+    for (i, s) in list.iter().enumerate() {
+        let place = format!("step {}", i + 1);
+        let Some(o) = s.as_object() else {
+            return Some(format!("{place} must be an object"));
+        };
+        if !o.get("answer").is_some_and(Value::is_string) {
+            return Some(format!("{place}: `answer` must be a text"));
+        }
+        if let Some(k) = o.keys().find(|k| {
+            !["answer", "expect", "deterministic", "description", "note"].contains(&k.as_str())
+        }) {
+            return Some(format!("{place}: unknown field `{k}`"));
+        }
+        if let Some(p) = expect_problem(&place, s.get("expect").unwrap_or(&Value::Null)) {
+            return Some(p);
+        }
+        if let Some(d) = s.get("deterministic") {
+            let Some(d) = d.as_object() else {
+                return Some(format!("{place}: `deterministic` must be an object"));
+            };
+            if let Some(p) = d.iter().find_map(|(k, v)| value_problem(k, v)) {
+                return Some(format!("{place}: {p}"));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -231,15 +540,15 @@ mod tests {
         );
         let out = |n: usize| json!({"verdict": "correct", "feedback": "a".repeat(n), "misconception": null});
         assert_eq!(
-            grader_checks(&s, Some(&out(250)), None)[0].status,
+            grader_checks(&s, Some(&out(250)), None, &FollowUpContext::default())[0].status,
             Status::Pass
         );
         assert_eq!(
-            grader_checks(&s, Some(&out(400)), None)[0].status,
+            grader_checks(&s, Some(&out(400)), None, &FollowUpContext::default())[0].status,
             Status::Warn
         );
         assert_eq!(
-            grader_checks(&s, Some(&out(500)), None)[0].status,
+            grader_checks(&s, Some(&out(500)), None, &FollowUpContext::default())[0].status,
             Status::Fail
         );
     }
@@ -251,15 +560,143 @@ mod tests {
         );
         let good = json!({"verdict": "incorrect", "feedback": "x".repeat(120), "misconception": "Pensa che sia vero."});
         assert!(
-            grader_checks(&s, Some(&good), None)
+            grader_checks(&s, Some(&good), None, &FollowUpContext::default())
                 .iter()
                 .all(|c| c.status == Status::Pass)
         );
         let bad =
             json!({"verdict": "incorrect", "feedback": "short", "misconception": "Tu pensi male."});
-        let c = grader_checks(&s, Some(&bad), None);
+        let c = grader_checks(&s, Some(&bad), None, &FollowUpContext::default());
         assert_eq!(status_of(&c, "feedback_chars_typical"), Status::Warn);
         assert_eq!(status_of(&c, "misconception_third_person"), Status::Fail);
+    }
+
+    #[test]
+    fn expectations_on_follow_up_and_explanation() {
+        let with = json!({"verdict": "incorrect", "feedback": "f", "misconception": null,
+            "follow_up": {"number": 1, "question": "Perché?"}, "explained": false});
+        let without = json!({"verdict": "incorrect", "feedback": "f", "misconception": null,
+            "follow_up": null, "explained": true});
+        let present = json!({"follow_up": "present", "explained": false});
+        assert!(
+            expect_checks(&present, Some(&with))
+                .iter()
+                .all(|c| c.status == Status::Pass)
+        );
+        let c = expect_checks(&present, Some(&without));
+        assert_eq!(status_of(&c, "expect.follow_up"), Status::Fail);
+        assert_eq!(status_of(&c, "expect.explained"), Status::Fail);
+        let absent = json!({"follow_up": "absent", "explained": true});
+        assert!(
+            expect_checks(&absent, Some(&without))
+                .iter()
+                .all(|c| c.status == Status::Pass)
+        );
+        assert_eq!(
+            status_of(&expect_checks(&absent, Some(&with)), "expect.follow_up"),
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn the_follow_up_checks_read_the_graders_json() {
+        let s =
+            spec(&json!({"forbidden_terms": ["proprietario"], "overlap_with_previous_max": 0.5}));
+        let answers = vec!["boh".to_owned()];
+        let ctx = FollowUpContext {
+            question: "Chi possiede il dato?",
+            answers: &answers,
+            rubric: "Un solo proprietario alla volta",
+            previous_follow_up: Some("Che cosa succede quando scrivono due parti insieme?"),
+        };
+        let out = |q: Value| json!({"verdict": "incorrect", "feedback": "f", "misconception": null, "follow_up": {"number": 2, "question": q}});
+        let bad = grader_checks(&s, Some(&out(json!("Chi è il proprietario?"))), None, &ctx);
+        assert_eq!(status_of(&bad, "forbidden_terms"), Status::Fail);
+        let ok = grader_checks(&s, Some(&out(json!("Chi scrive per primo?"))), None, &ctx);
+        assert_eq!(status_of(&ok, "forbidden_terms"), Status::Pass);
+        // A bare string is read like the object; a null follow-up has nothing to check.
+        let bare = json!({"verdict": "incorrect", "feedback": "f", "misconception": null, "follow_up": "Chi è il proprietario?"});
+        assert_eq!(
+            status_of(
+                &grader_checks(&s, Some(&bare), None, &ctx),
+                "forbidden_terms"
+            ),
+            Status::Fail
+        );
+        let none = json!({"verdict": "correct", "feedback": "f", "misconception": null, "follow_up": null});
+        assert!(
+            grader_checks(&s, Some(&none), None, &ctx)
+                .iter()
+                .all(|c| c.status == Status::Pass)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_follow_up_fails_the_text_checks_and_an_absent_one_passes() {
+        let s = spec(
+            &json!({"forbidden_terms": ["x"], "no_ngram_overlap_with_rubric": true, "overlap_with_previous_max": 0.5}),
+        );
+        let ctx = FollowUpContext::default();
+        let with = |f: Value| json!({"verdict": "incorrect", "feedback": "f", "misconception": null, "follow_up": f});
+        for absent in [
+            json!(null),
+            json!({"verdict": "incorrect", "feedback": "f", "misconception": null}),
+        ] {
+            let absent = if absent.is_null() {
+                with(json!(null))
+            } else {
+                absent
+            };
+            let c = grader_checks(&s, Some(&absent), None, &ctx);
+            assert!(c.iter().all(|c| c.status == Status::Pass), "{c:?}");
+        }
+        for bad in [
+            json!(3),
+            json!({"number": 1}),
+            json!({"question": "  "}),
+            json!({"question": 7}),
+            json!(""),
+        ] {
+            let c = grader_checks(&s, Some(&with(bad.clone())), None, &ctx);
+            for name in [
+                "forbidden_terms",
+                "no_ngram_overlap_with_rubric",
+                "overlap_with_previous_max",
+            ] {
+                assert_eq!(status_of(&c, name), Status::Fail, "{bad} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_verdict_checks_read_the_graders_json() {
+        let s = spec(&json!({"verdict_never": "correct", "points_met_coherent": true}));
+        let ctx = FollowUpContext {
+            rubric: "Primo punto.\nSecondo punto.",
+            ..FollowUpContext::default()
+        };
+        let out = |v: &str, met: Value| json!({"verdict": v, "feedback": "f", "misconception": null, "points_met": met});
+        let ok = grader_checks(&s, Some(&out("partial", json!([0]))), None, &ctx);
+        assert_eq!(status_of(&ok, "verdict_never"), Status::Pass);
+        assert_eq!(status_of(&ok, "points_met_coherent"), Status::Pass);
+        let bad = grader_checks(&s, Some(&out("correct", json!([0]))), None, &ctx);
+        assert_eq!(status_of(&bad, "verdict_never"), Status::Fail);
+        assert_eq!(status_of(&bad, "points_met_coherent"), Status::Fail);
+    }
+
+    #[test]
+    fn the_history_is_appended_to_the_question_only_after_the_first_attempt() {
+        assert_eq!(question_with_history("Q?", &[], ContentLanguage::It), "Q?");
+        let earlier = [Earlier {
+            answer: "a1".into(),
+            follow_up: Some("f1".into()),
+        }];
+        let q = question_with_history("Q?", &earlier, ContentLanguage::En);
+        assert!(
+            q.starts_with("Q?")
+                && q.contains("Attempt 1: a1")
+                && q.contains("Follow-up you asked after 1: f1")
+        );
     }
 
     #[test]
