@@ -4,7 +4,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 
 ## Radice di `contracts/`
 
-- [`api-conventions.md`](api-conventions.md) · 14.6 KB — Convenzioni API comuni: trasporto e compatibilità, auth, identificatori, date, errori, paginazione, job, SSE, limiti.
+- [`api-conventions.md`](api-conventions.md) · 16.3 KB — Convenzioni API comuni: trasporto e compatibilità, auth, identificatori, date, errori, paginazione, job, SSE, limiti.
   - Titoli: §1 Trasporto, versionamento e compatibilità · §2 Autenticazione · §3 Endpoint di servizio · §4 Identificatori · §5 Date e ore · §6 Metodi e codici di stato · §7 Errori · §8 Paginazione · §9 Job (operazioni lunghe) · §10 Eventi SSE · §11 Header · §12 Limiti e timeout
 - [`audio.md`](audio.md) · 8.2 KB — Contratto audio: blocchi leggibili, manifest per lezione, voci, clip, regole per l'app.
   - Titoli: §1 Concetti · §2 Blocchi leggibili e testo parlato · §3 Manifest dell'audio di una lezione · §4 Voci · §5 Clip · §6 Regole per l'app
@@ -28,6 +28,8 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`sdui-schema-v1.json`](sdui-schema-v1.json) · 30.4 KB — JSON Schema del documento SDUI v1.
 - [`sdui.md`](sdui.md) · 22.9 KB — Contratto SDUI: documento, blocchi, catalogo v1, validator, fixture, diagrammi.
   - Titoli: §1 Principi · §2 Documento · §3 Blocchi · §4 Catalogo v1 · §5 Correzione locale (app) · §6 Validator (backend) · §7 Cosa riceve l'app · §8 Fixture · §9 Precisazioni (v1.1, dopo la stesura… · §10 Diagrammi (v1.3)
+- [`skills.md`](skills.md) · 14.9 KB — Skill della modalità socratica: mappa (SkillMap), rami, abilità, prove interne, regole dei livelli, completamento, prossimo passo, endpoint, errori.
+  - Titoli: §1 Purpose and scope · §2 Identity (keys) · §3 SkillMap · §4 SkillBranch · §5 Skill · §6 Evidence (internal model) · §7 Level rules · §8 Topic completion · §9 NextStep · §10 Endpoints · §11 Errors
 - [`users.md`](users.md) · 8.6 KB — Utenti: risorsa User, endpoint, operazioni che usano l'LLM, isolamento, gestione dal server.
   - Titoli: §1 Risorsa User · §2 Endpoint · §3 Operazioni che usano l'LLM · §4 Isolamento · §5 Gestione dal server · §6 Passaggio dalla versione a utente si…
 

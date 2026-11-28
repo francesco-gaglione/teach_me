@@ -1,0 +1,228 @@
+# Contract: Skills (Socratic mode)
+
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.0** (2026-11-28).
+> Decision record: `docs/adr/0022-socratic-tutoring-mode.md`. All rules of `api-conventions.md` apply (prefix `/api/v1`, errors, pagination, dates, ids). Paths below omit the prefix.
+
+## 1. Purpose and scope
+
+- Defines the **skills** of a Topic: their levels, the evidence that moves them, the path imposed in socratic mode, and the single next step the app shows.
+- Skills are generated at the end of the research, in a decomposition step that comes before the diagnosis. In socratic mode the user confirms the decomposition before the diagnosis. In standard mode the decomposition is generated **without confirmation**, only to record evidence; the user confirms it if they switch to socratic mode.
+- Out of scope in this version: an endpoint for evidence (§6 has none); the mission change tool (`propose_mission_change`, owned by `mission.md`); the Topic fields listed in §3 (owned by `folders-topics.md`).
+
+## 2. Identity (keys)
+
+- `key`: `[a-z0-9_]{1,40}`, unique within the Topic. Same rules as the glossary terms.
+- Skills and branches both have a `key`. In the API and in the tools the **key** identifies them, never an internal id.
+- Levels and evidence are attached to the `skill_key`: renaming a skill (`name`) loses no level and no evidence.
+- Each lesson concept, exercise and evidence record points to **one** skill. Only exception: the integrated problem of the final assessment (§7.8), which does not change levels.
+- Flat structure (§3): the single branch has `key = "main"`.
+
+## 3. SkillMap
+
+Response of `GET /topics/{id}/skills` (§10).
+
+| Field | Type |
+|---|---|
+| `topic_id` | uuid |
+| `version` | int ≥ 1, or `null` while `status = generating` |
+| `status` | `generating` \| `proposed` \| `confirmed` |
+| `structure` | `flat` \| `tree` |
+| `tutoring_mode`, `target_level`, `completion` | copied from the Topic, defined in `folders-topics.md` |
+| `branches` | `[SkillBranch]`, in `position` order |
+| `final_assessment` | `{status: locked\|available\|cooldown\|passed, available_at: datetime\|null}` |
+| `job_id` | uuid of the decomposition job if `status = generating`, otherwise `null` |
+| `proposed_at`, `confirmed_at` | datetime \| `null` |
+
+- `structure = flat`: one branch with `key = "main"` and `name` = the Topic title truncated to 80 characters. The app does not show the branch header.
+- A new `version` is created only by a confirmed mission change. Removed skills get `status = retired` and keep their level and evidence.
+
+## 4. SkillBranch
+
+| Field | Type |
+|---|---|
+| `key` | key |
+| `name` | string, 1–80 |
+| `position` | int ≥ 0 |
+| `status` | `not_started` \| `diagnosing` \| `learning` \| `assessment_ready` \| `passed` |
+| `average_percent` | int, 0–100 |
+| `weakest_skill_key` | key \| `null` |
+| `skills` | `[Skill]` |
+
+- `average_percent` = average of the `percent` of the `active` skills of the branch.
+- `weakest_skill_key` = the `active` skill with the lowest `level`; on a tie, the lowest `position`.
+
+## 5. Skill
+
+| Field | Type |
+|---|---|
+| `key`, `branch_key` | key |
+| `name` | string, 1–80 |
+| `description` | string, 1–300 |
+| `position` | int ≥ 0, order within the branch |
+| `status` | `active` \| `retired` |
+| `level` | int, 0–5 |
+| `peak_level` | int, 0–5: the highest level ever gained (not estimated) |
+| `estimated` | bool: `true` while the level comes from the estimate of existing topics (§7.5) |
+| `percent` | int, 0–100 = `round(100 × min(level, target_level) / target_level)` |
+| `below_target` | bool |
+| `last_checked_at` | datetime \| `null`: last evidence with `result` `pass` or `fail` (evidence with `source = review` excluded) |
+| `level_changed_at` | datetime \| `null` |
+| `recheck_due_at` | datetime \| `null`: recheck after an explanation (§7.6) |
+
+- Internal field, not exposed: `last_demoted_at` (used by §7.3).
+
+## 6. Evidence (internal model)
+
+No endpoint in this version. Evidence is the input of the level rules (§7).
+
+| Field | Values |
+|---|---|
+| `id`, `topic_id`, `skill_key`, `created_at` | |
+| `source` | `diagnostic` \| `exercise` \| `follow_up` \| `surprise_check` \| `branch_assessment` \| `final_assessment` \| `review` |
+| `verdict` | `correct` \| `partial` \| `incorrect` \| `again` (only `review`) |
+| `result` | `pass` \| `fail` \| `neutral`: the effect on the levels |
+| `recall` | `unprompted` \| `guided` |
+| `exercise_class` | `open` \| `closed` |
+| `probe` | `standard` \| `edge_case` \| `teach_back` |
+| `session_kind` | `lesson` \| `chat` \| `review` |
+| `session_id` | id of the lesson or of the `TutorSession` (defined in `chat.md`); `null` for reviews |
+| `lesson_id`, `block_id`, `attempt_id`, `slot_id`, `card_id` | references \| `null` |
+| `level_before`, `level_after` | int, 0–5 |
+
+- **Session:** the lesson for lesson attempts; the `TutorSession` for chat. This is the identity used by "different sessions" (§7.1) and "explanation in the same session" (below).
+- **From `source` and `verdict` to `result`:**
+  - `exercise` and `follow_up`: `correct` → `pass`; `partial` and `incorrect` → `neutral` (teaching phase, no demotion).
+  - `surprise_check`, `branch_assessment`, `final_assessment`: `correct` → `pass`; `partial` and `incorrect` → `fail`.
+  - `diagnostic`: `correct` → `pass`, anything else → `neutral`. The level is set by the placement (§7.4).
+  - `review`: only `again` on a record card creates evidence, with `result = fail`. Other grades, and the term cards, create no evidence.
+- **No evidence** for `flashcard`, `checklist`, `prediction`, and for the integrated problem (it has no skill; its outcome lives only in the result of the final assessment, §7.8).
+- **`recall = guided`** if the answer comes after a re-prompt (`attempt_number` ≥ 2), or if the same session already contained an explanation of that skill (the explanation at the fourth error in a lesson, or an explanation by the Tutor in chat). Otherwise `unprompted`.
+- **`exercise_class`:** `closed` for `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`; `open` for `open_answer` and for answers in chat.
+- **`probe`:** `edge_case` and `teach_back` are the two proofs needed for level 5 (§7.2). They are produced by `open_answer` exercises with that `probe`, and by surprise checks.
+
+## 7. Level rules
+
+### 7.1 Promotion
+
+- Promotion from level L to L+1 (with L+1 ≤ `target_level`) needs **two** `pass` evidences created after `level_changed_at`, in **different sessions**, with `created_at` at least **24 hours** apart, at least one of them `unprompted`.
+- To reach level 4 or 5, `closed` evidence and `guided` evidence do not count.
+
+### 7.2 Level 5
+
+- Level 5 is reached from 4 only if `target_level = 5`, with the same two independent evidences; one of them with `probe = edge_case` and the other with `probe = teach_back`.
+- `level` never exceeds `target_level`. If the target drops from 5 to 4, a level 5 already gained stays.
+
+### 7.3 Demotion
+
+- A `fail` evidence lowers the level by 1 if `level > 0` and `last_demoted_at` is empty or older than 24 hours.
+- "Per day" means **24 hours rolling**, with no time zone.
+- No minimum beyond 0. Exhausting the 3 re-prompts does not lower the level.
+- Applies whatever the source: `again` on a review, a wrong surprise check, a wrong answer in a branch or final assessment.
+
+### 7.4 Diagnosis
+
+- **Placement in chat** (adaptive, the Tutor chooses the next question):
+  - medium question right → hard question: right **3**, wrong **2**;
+  - medium question wrong → easy question: right **1**, wrong **0**.
+- **Placement as a lesson** (fixed set: one medium and one hard question per skill):
+  - both right **3**; only one right **2**; none right **0**.
+- `partial` counts as wrong for placement.
+- Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate).
+- Otherwise: `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
+- `pass` evidences of the diagnosis count as **one** evidence toward the level after the placement.
+- Lesson form: 2 questions per skill, at most **12 questions per branch**. With more than 6 skills in a branch, the **2n − 12** skills with the highest `position` (n = number of skills in the branch) get only the medium question (7 skills → 2, 10 skills → 8); for them the placement is medium right → **2**, wrong → **0**.
+- Diagnosis is mandatory as the first step of every branch in socratic mode. It can be repeated, under the rule above. No explanation before the diagnosis is finished.
+
+### 7.5 Estimate for existing topics
+
+Applies to Topics that were `ready` before skills existed, when their decomposition is generated by the `skill_backfill` job (§10), in any mode. Set `estimated = true` and `peak_level = 0`.
+
+- no record → level 0;
+- at least one record `demonstrated` or `misconception_corrected` → level 2;
+- two or more records with successful FSRS reviews and no `again` in the last **30 days** → level 3.
+
+The estimate is capped at level 3. The confirmation diagnosis (§7.4) follows as a normal diagnosis.
+
+### 7.6 Recheck after an explanation
+
+- When a lesson explains a skill (fourth error on an `open_answer`), `recheck_due_at = now + 24 h`.
+- `recheck_due_at` is cleared by the first `surprise_check` recorded on that skill, passed or not.
+
+### 7.7 Choice of the skill for a surprise check
+
+Surprise checks exist only in socratic mode. Order of choice:
+
+1. first the skills with `recheck_due_at` set, from the oldest due date;
+2. then, among the `active` skills with `level` ≥ 2 and `last_checked_at` empty or older than **48 hours**: the highest `level`; on a tie, the one checked longest ago; then the lowest `position`.
+
+- For a skill at level 4 with target 5, the surprise check uses the `probe` (`edge_case` or `teach_back`) still missing.
+- If no skill is a candidate, there is no surprise check.
+
+### 7.8 Branch and final assessments
+
+- **Unlock:** all `active` skills of the branch (or of the topic, for the final assessment) are at `target_level`.
+- **Outcome:** passed if all answers are `correct` and, in the final assessment, the integrated problem has all the points of its rubric.
+- Each wrong answer creates its `fail` evidence immediately, so the demotion happens at evaluation time, even if the assessment is abandoned.
+- Correct answers in an assessment count as spontaneous recall (`unprompted`) for their skill, even when the assessment as a whole is not passed.
+- After a failed assessment: `cooldown` of 24 hours from its end; it is repeated when the skills are at `target_level` again.
+- The integrated problem is graded with a points rubric generated with the problem. Partial = not passed. It does not change levels.
+
+## 8. Topic completion
+
+- `completion`: `in_progress` \| `completed` \| `needs_recheck`.
+- The Topic becomes `completed` when the final assessment is passed. In standard mode the final assessment is optional: if it is not taken, the Topic stays `in_progress`.
+- From `completed` the Topic becomes `needs_recheck` when 2 or more `active` skills fall below `target_level`. It returns to `completed` when the final assessment is passed again.
+- Branches already `passed` stay `passed`.
+
+## 9. NextStep
+
+Response of `GET /topics/{id}/next-step` (§10).
+
+| Field | Type |
+|---|---|
+| `kind` | `confirm_skills` \| `reviews` \| `recheck` \| `diagnostic` \| `lesson` \| `branch_assessment` \| `final_assessment` \| `wait` \| `completed` \| `unguided` |
+| `reason` | `skills_to_confirm` \| `skills_generating` \| `reviews_due` \| `recheck_due` \| `branch_start` \| `skills_below_target` \| `branch_ready` \| `topic_ready` \| `lesson_generating` \| `assessment_cooldown` \| `needs_recheck` \| `all_done` \| `standard_mode` |
+| `branch_key` | key \| `null` |
+| `skill_key` | key \| `null` (for `recheck`) |
+| `lesson_id` | uuid \| `null`: lesson already generated and not completed, to continue |
+| `job_id` | uuid \| `null`: job to wait for when `kind = wait` |
+| `available_at` | datetime \| `null`: end of the cooldown when `kind = wait` |
+| `due_count` | int \| `null`: reviews due when `kind = reviews` |
+| `via` | subset of `["chat","lesson"]`: the possible modes |
+| `default_via` | `chat` \| `lesson` \| `null`: the last choice (`Topic.last_check_via`, defined in `folders-topics.md`) |
+
+- `reason` is a code; the app translates it.
+- `via` is `["chat","lesson"]` for `diagnostic`, `branch_assessment` and `final_assessment`; `["chat"]` for `recheck` (one question in chat, mode `surprise`); `["lesson"]` for `lesson`; `[]` for the others.
+
+**Algorithm.** The first rule that applies wins:
+
+1. decomposition being generated → `wait` / `skills_generating`; proposed and not confirmed → `confirm_skills` / `skills_to_confirm`;
+2. reviews of the Topic due (`GET /reviews/due?topic_id=`) → `reviews` / `reviews_due`;
+3. a `recheck_due_at` already past → `recheck` / `recheck_due`;
+4. a `lesson_generation` in progress → `wait` / `lesson_generating`;
+5. `completion = completed` → `completed` / `all_done`;
+6. **current branch** = the first by `position` with an `active` skill below target, or not yet `passed`:
+   - if it has no finished diagnosis, or has `estimated` skills, and is not `passed` → `diagnostic` / `branch_start`;
+   - with skills below target → `lesson` / `skills_below_target`;
+   - all skills at target but branch not `passed` → `branch_assessment` / `branch_ready`, or `wait` / `assessment_cooldown`;
+7. all branches `passed` and all skills at target → `final_assessment` (reason `topic_ready` or `needs_recheck`), or `wait` / `assessment_cooldown`.
+
+- In standard mode the endpoint answers `kind = unguided`, `reason = standard_mode`, and no action is blocked.
+
+## 10. Endpoints
+
+| Method and path | Effect |
+|---|---|
+| `GET /topics/{id}/skills` | `200 SkillMap`. On a `ready` Topic without decomposition, starts the job `skill_backfill` once and answers with `status = generating`. This side effect of a `GET` is intended and idempotent: the job is started once. |
+| `POST /topics/{id}/skills/confirm` | Body `{"version": n}` → `200 SkillMap`. A version not open gives `409 conflict`, as `mission/confirm`. |
+| `GET /topics/{id}/next-step` | `200 NextStep`. Also starts `skill_backfill` if needed (same rule as above). |
+| `POST /topics/{id}/next-step/start` | Body `{"kind", "branch_key", "via"}`. The backend recalculates the next step; if it does not match, answers `409 not_next_step`. Result: `202 {"via": "lesson", "job": Job}` (job `lesson_generation` of the lesson of the right type), or `201 {"via": "chat", "session": TutorSession}`. Saves `via` in `Topic.last_check_via`. A `kind` that cannot be started (`confirm_skills`, `reviews`, `wait`, `completed`, `unguided`) gives `422 validation_failed` with `issue: invalid`. |
+
+- In standard mode `start` accepts only `final_assessment`, when it is unlocked; otherwise `409 assessment_locked`.
+
+## 11. Errors
+
+Error bodies and the code table are defined in `api-conventions.md` §7. The codes added by this contract:
+
+- `409 not_next_step`, `409 skills_not_confirmed`, `409 assessment_locked`, `409 attempt_pending`, `409 session_active`;
+- `422 validation_failed` with issues `attempt_limit` and `out_of_order` (`api-conventions.md` §7).

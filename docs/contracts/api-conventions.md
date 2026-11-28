@@ -1,7 +1,7 @@
 # Convenzioni delle API
 
 > Contratto condiviso tra backend (`backend/`) e app (`android/`). Proprietario: tech lead.
-> Versione: **v1.7** (2026-11-22, §12: conteggio dei token del budget LLM `TEACH_ME_USER_DAILY_LLM_TOKENS` e tolleranza di concorrenza su budget e quota; v1.6 2026-11-22, audit C8: chiarimento di `429 llm_budget_exceeded` in §7 e §12, in rapporto a `jobs.md` §2; `429 rate_limited` con `Retry-After: 5` per l'apertura di uno stream SSE oltre `TEACH_ME_MAX_SSE_PER_USER`; audit M9: compatibilità e supporto, §1; v1.4 2026-11-22, audit C8/M1: `GET /ready`, `409 storage_quota_exceeded`, `429 llm_budget_exceeded`, limiti configurabili; v1.3 2026-11-11: `502 llm_credit_exhausted`; v1.2 2026-11-10: accesso con nome utente e password, isolamento per utente; v1.1: `415`, limite di upload). Ogni endpoint specifico (cartelle, topic, chat...) ha il suo file in `docs/contracts/` e rispetta queste regole.
+> Versione: **v1.8** (2026-11-28, §7: codici di errore della modalità socratica (`skills.md` §11) e issue `attempt_limit` e `out_of_order`; v1.7 2026-11-22, §12: conteggio dei token del budget LLM `TEACH_ME_USER_DAILY_LLM_TOKENS` e tolleranza di concorrenza su budget e quota; v1.6 2026-11-22, audit C8: chiarimento di `429 llm_budget_exceeded` in §7 e §12, in rapporto a `jobs.md` §2; `429 rate_limited` con `Retry-After: 5` per l'apertura di uno stream SSE oltre `TEACH_ME_MAX_SSE_PER_USER`; audit M9: compatibilità e supporto, §1; v1.4 2026-11-22, audit C8/M1: `GET /ready`, `409 storage_quota_exceeded`, `429 llm_budget_exceeded`, limiti configurabili; v1.3 2026-11-11: `502 llm_credit_exhausted`; v1.2 2026-11-10: accesso con nome utente e password, isolamento per utente; v1.1: `415`, limite di upload). Ogni endpoint specifico (cartelle, topic, chat...) ha il suo file in `docs/contracts/` e rispetta queste regole.
 
 ## 1. Trasporto e versionamento
 
@@ -126,6 +126,11 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 | 409 | `nothing_to_undo` | annullamento senza un voto da annullare (`reviews.md` §5) |
 | 409 | `undo_expired` | annullamento di un voto oltre i 10 minuti o di un modello precedente (`reviews.md` §5) |
 | 409 | `card_superseded` | riattivazione di una scheda superata da un record nuovo (`reviews.md` §3.2) |
+| 409 | `not_next_step` | Socratic mode: an action outside the imposed path, i.e. `start` with a kind other than the next step, or `POST /topics/{id}/lessons` when the next step is not `lesson` (`skills.md` §9, §10) |
+| 409 | `skills_not_confirmed` | Socratic mode: an action that needs the confirmed decomposition, i.e. generating a lesson or starting a diagnosis. Specific code, next to `409 conflict` for the unconfirmed mission (`skills.md` §10) |
+| 409 | `assessment_locked` | Branch or final assessment not unlocked, or in cooldown. Also applies in standard mode (`skills.md` §7.8, §10) |
+| 409 | `attempt_pending` | Attempt N+1 while attempt N is still `pending` (`lessons.md` §5) |
+| 409 | `session_active` | Start of an assessment or diagnosis in chat while another examination session is already active on the Topic (`skills.md` §10) |
 | 413 | `payload_too_large` | corpo oltre il limite (default 1 MiB; 4 MiB per le note a mano, `lessons.md` §11; 50 MiB per l'upload dei documenti, `documents.md`) |
 | 415 | `unsupported_media_type` | il file caricato non è del tipo atteso (es. non è un PDF, `documents.md`) |
 | 416 | `range_not_satisfiable` | `Range` oltre la fine di una clip audio (`audio.md` §5, header `Content-Range: bytes */<dimensione>`) |
@@ -139,6 +144,11 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 | 503 | `unavailable` | backend in avvio o in manutenzione, oppure richiesta oltre il timeout del §12 |
 
 Nuovi `code` si aggiungono a questa tabella. L'app tratta un `code` sconosciuto in base alla sola classe HTTP.
+
+Issue of `422 validation_failed` on `attempts[i].attempt_number` (lessons, `lessons.md` §5), valid for all block types:
+
+- `attempt_limit`: over the maximum number of attempts allowed;
+- `out_of_order`: the previous attempt is missing, or the previous attempt is `correct`.
 
 ## 8. Paginazione
 
