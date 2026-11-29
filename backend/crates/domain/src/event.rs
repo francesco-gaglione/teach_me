@@ -33,6 +33,10 @@ pub enum TopicEventPayload {
         id: PreferenceId,
         scope: PreferenceScope,
     },
+    /// A decomposition waiting for the person's confirmation was saved.
+    SkillsProposed,
+    /// Skills changed in a way the app should re-read (`mission.md` §5).
+    SkillsUpdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -52,6 +52,7 @@ fn result_to_json(result: JobResult) -> String {
             "page_count": page_count,
             "section_count": section_count,
         }),
+        JobResult::Empty => json!({}),
     }
     .to_string()
 }
@@ -95,6 +96,7 @@ fn result_from_json(kind: JobKind, raw: &str, row_id: &str) -> Result<JobResult,
             lesson_id: lesson_id()?,
             lesson_number: count("lesson_number")?,
         }),
+        JobKind::SkillDecomposition => Ok(JobResult::Empty),
         JobKind::LessonCompletion => Ok(JobResult::LessonCompletion {
             lesson_id: lesson_id()?,
             record_count: count("record_count")?,
@@ -541,6 +543,26 @@ mod tests {
                 gap_count: 2
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_job_without_a_result_to_report_round_trips_as_empty() {
+        let env = env().await;
+        let mut j = job(&env, 1, 0);
+        j.kind = JobKind::SkillDecomposition;
+        env.jobs.insert(&j).await.unwrap();
+        j.start(T0).unwrap();
+        env.jobs.update(&j, JobStatus::Queued).await.unwrap();
+        j.succeed(JobResult::Empty, T0).unwrap();
+        env.jobs.update(&j, JobStatus::Running).await.unwrap();
+        let stored = env
+            .jobs
+            .get(domain::UserId::OWNER, env.topic, j.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.kind, JobKind::SkillDecomposition);
+        assert_eq!(stored.result, Some(JobResult::Empty));
     }
 
     /// Walks a stored queued job through running to succeeded.

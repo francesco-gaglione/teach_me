@@ -208,7 +208,18 @@ fn drafts(skills: Option<&Value>) -> Vec<SkillDraft> {
 
 /// The case's `current_skills` (variant c) as the tree the backend would hold.
 fn current_of(case: &Case, title: &TopicTitle) -> anyhow::Result<Option<SkillTree>> {
-    let Some(c) = case.get("current_skills").filter(|c| !c.is_null()) else {
+    tree_of(case, "current_skills", title)
+}
+
+/// The decomposition a case field describes (`{structure, skills | branches}`)
+/// as the tree the backend would hold; `None` when the field is absent or null.
+/// The Planner suites seed their `skills` field with it.
+pub(super) fn tree_of(
+    case: &Case,
+    field: &str,
+    title: &TopicTitle,
+) -> anyhow::Result<Option<SkillTree>> {
+    let Some(c) = case.get(field).filter(|c| !c.is_null()) else {
         return Ok(None);
     };
     let tree = match c.get("structure").and_then(Value::as_str) {
@@ -225,10 +236,10 @@ fn current_of(case: &Case, title: &TopicTitle) -> anyhow::Result<Option<SkillTre
                 })
                 .collect(),
         ),
-        other => bail!("`current_skills.structure` must be \"flat\" or \"tree\", found {other:?}"),
+        other => bail!("`{field}.structure` must be \"flat\" or \"tree\", found {other:?}"),
     };
     tree.map(Some)
-        .map_err(|e| anyhow!("the `current_skills` of the case are not a valid map: {e:?}"))
+        .map_err(|e| anyhow!("the `{field}` of the case are not a valid map: {e:?}"))
 }
 
 /// The decomposition as the JSON of the schema's own shape: `skills` for a

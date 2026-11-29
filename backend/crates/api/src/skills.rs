@@ -31,7 +31,6 @@ struct SkillMapDto {
     completion: &'static str,
     branches: Vec<BranchDto>,
     final_assessment: FinalAssessmentDto,
-    /// No job exists yet to point at (the decomposition is not built).
     job_id: Option<String>,
     proposed_at: Option<String>,
     confirmed_at: Option<String>,
@@ -124,9 +123,9 @@ impl From<&SkillMapView> for SkillMapDto {
                 status: m.final_assessment.as_str(),
                 available_at: None,
             },
-            job_id: None,
-            proposed_at: None,
-            confirmed_at: None,
+            job_id: m.job_id.map(|j| j.to_string()),
+            proposed_at: m.proposed_at.map(format_instant),
+            confirmed_at: m.confirmed_at.map(format_instant),
         }
     }
 }

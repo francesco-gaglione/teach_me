@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::ContentLanguage;
+
+use crate::grader::GraderMode;
 use domain::llm::{LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, SystemBlock};
 use domain::{
     Answer, Attempt, AttemptRepository, CardDraft, CardTarget, Clock, CompletionSave,
@@ -226,8 +228,13 @@ impl RunLessonCompletion {
                 continue;
             };
             for try_number in 1..=2 {
-                match self.grader.grade(lesson, exercise, text, language).await {
-                    Ok(grade) => {
+                match self
+                    .grader
+                    .grade(lesson, exercise, text, language, &GraderMode::Standard)
+                    .await
+                {
+                    Ok(graded) => {
+                        let grade = graded.grade;
                         self.attempts
                             .set_grade(a.id, &grade)
                             .await

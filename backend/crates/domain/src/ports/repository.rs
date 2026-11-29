@@ -22,7 +22,9 @@ use crate::lesson::{Highlight, Stroke};
 use crate::mission::{Mission, MissionContent, MissionCursor};
 use crate::preference::{Preference, PreferenceCursor, PreferenceScope};
 use crate::resource::{ResearchOutcome, TopicResources};
-use crate::topic::{CheckVia, SkillsState, StateChange, Topic, TopicCursor, TopicState};
+use crate::topic::{
+    CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicState,
+};
 use crate::user::{
     NewUser, SealedSecret, Session, StoredPasswordHash, TokenDigest, User, UserCredentials,
     Username,
@@ -114,14 +116,31 @@ pub trait TopicRepository: Send + Sync {
         completion: TopicCompletion,
         completed_at: Option<OffsetDateTime>,
     ) -> Result<(), RepositoryError>;
-    /// Writes the decomposition state (not part of `update`, like completion).
-    /// [`RepositoryError::NotFound`] when the topic is not the user's.
-    async fn update_skills_state(
+    /// Moves the decomposition state from `from` to `to` only if it is still
+    /// `from` (not part of `update`, like completion), writes the `stamps` that
+    /// are `Some` and sets `updated_at` to `at`, as `transition_state` does.
+    /// Returns whether it was applied; a topic that is not the user's is
+    /// never applied.
+    async fn transition_skills_state(
         &self,
         user: UserId,
         id: TopicId,
-        state: SkillsState,
-    ) -> Result<(), RepositoryError>;
+        from: SkillsState,
+        to: SkillsState,
+        stamps: SkillsStamps,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
+    /// Confirms the open decomposition: `proposed` -> `confirmed` with
+    /// `skills_confirmed_at = at`, only if the state is still `proposed` AND
+    /// `skills_version` is `version` (a confirmation aimed at an older version
+    /// does not apply). Returns whether it was applied.
+    async fn confirm_skills(
+        &self,
+        user: UserId,
+        id: TopicId,
+        version: u32,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
     /// Writes the channel the learner last chose; same ownership rule.
     async fn update_last_check_via(
         &self,

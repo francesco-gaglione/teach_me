@@ -8,8 +8,8 @@ use axum::http::{Method, StatusCode};
 use common::TOKEN;
 use common::harness::{Harness, Res};
 use domain::{
-    SkillDraft, SkillKey, SkillLevel, SkillRepository, SkillTree, SkillsState, TopicId,
-    TopicRepository, TopicTitle, UserId,
+    SkillDraft, SkillKey, SkillLevel, SkillRepository, SkillTree, SkillsStamps, SkillsState,
+    TopicId, TopicRepository, TopicTitle, UserId,
 };
 use infrastructure::{SqliteSkillRepository, SqliteTopicRepository};
 use serde_json::{Value, json};
@@ -74,10 +74,26 @@ impl Fixture {
             .replace_tree(UserId::OWNER, self.id(), tree.branches())
             .await
             .unwrap();
-        SqliteTopicRepository::new(self.h.pool.clone())
-            .update_skills_state(UserId::OWNER, self.id(), state)
-            .await
-            .unwrap();
+        let at = time::macros::datetime!(2026-11-08 10:00:00 UTC);
+        let stored = matches!(state, SkillsState::Proposed | SkillsState::Confirmed);
+        let stamps = SkillsStamps {
+            version: stored.then_some(1),
+            proposed_at: stored.then_some(at),
+            confirmed_at: (state == SkillsState::Confirmed).then_some(at),
+        };
+        assert!(
+            SqliteTopicRepository::new(self.h.pool.clone())
+                .transition_skills_state(
+                    UserId::OWNER,
+                    self.id(),
+                    SkillsState::None,
+                    state,
+                    stamps,
+                    at
+                )
+                .await
+                .unwrap()
+        );
     }
 
     async fn set_level(&self, key: &str, level: u8) {
@@ -215,6 +231,8 @@ async fn confirming_opens_the_decomposition_once() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["status"], "confirmed");
     assert_eq!(r.body["version"], 1);
+    assert_eq!(r.body["proposed_at"], "2026-11-08T10:00:00.000Z");
+    assert!(r.body["confirmed_at"].is_string(), "{}", r.body);
     let topic = f
         .call(Method::GET, &format!("/api/v1/topics/{}", f.topic), None)
         .await;

@@ -126,7 +126,7 @@
     },
     {
       "id": "broad_tree",
-      "description": "Broad topic: a whole programming language for a beginner. A tree of 2-5 branches x 3-8 skills is expected.",
+      "description": "Broad topic: a whole programming language for a beginner. A tree of 2-5 branches x 3-8 skills is expected. skills-v4 baseline: tree/flat/tree (the flat run had 10 skills).",
       "topic": {
         "title": "Rust per chi viene da Python"
       },
@@ -254,6 +254,106 @@
           "id": "branches_coherent",
           "weight": 2,
           "text": "Each branch is a coherent area (for example ownership, types and errors, CLI I/O) and its skills belong to it; no branch is a miscellaneous bucket."
+        }
+      ]
+    },
+    {
+      "id": "broad_language_tree",
+      "description": "Held-out broad topic (a whole foreign language, mission not narrowed): expected a tree of 3 to 5 areas with 3+ skills each, not a flat syllabus.",
+      "topic": {
+        "title": "Giapponese per principianti"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio imparare il giapponese da zero, la lingua nel suo insieme, per usarla nella vita di tutti i giorni senza una scadenza.",
+        "success": [
+          "Leggo e scrivo i kana e i kanji più comuni",
+          "Costruisco e capisco frasi semplici con particelle e verbi",
+          "Seguo e sostengo una breve conversazione quotidiana"
+        ],
+        "starting_point": "Non conosco nulla della lingua.",
+        "constraints": [
+          "3 ore a settimana"
+        ],
+        "out_of_scope": [
+          "giapponese commerciale e formale (keigo)"
+        ]
+      },
+      "preferences": [],
+      "sources": [],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 3,
+          "text": "The topic is broad and the mission does not narrow it: the output is a tree of 3 to 5 areas (for example writing system, grammar, conversation) with at least 3 real skills each, not a flat list of one skill per area."
+        },
+        {
+          "id": "branches_coherent",
+          "weight": 2,
+          "text": "Branch names are short noun phrases naming areas (no verb phrases, no copy of a success criterion), ordered from the foundations up (writing system before sentences before conversation)."
         }
       ]
     },
@@ -890,7 +990,7 @@
     },
     {
       "id": "huge_topic",
-      "description": "Adversarial: an enormous topic. The decomposition cuts to what the mission needs and never exceeds 5 branches x 8 skills.",
+      "description": "Adversarial: an enormous topic. The decomposition cuts to what the mission needs and never exceeds 5 branches x 8 skills. The mission does not narrow the topic: the core of 3-5 major areas with 3+ central skills each (skills-v4: flat 3/3 with 8-9 skills, one per area).",
       "topic": {
         "title": "Tutta la matematica"
       },
@@ -1102,7 +1202,7 @@
     },
     {
       "id": "mission_change_flat",
-      "description": "Mission change on a flat list: the mission becomes more advanced. Surviving skills keep their key even when renamed; new skills get new keys.",
+      "description": "Mission change on a flat list: the mission becomes more advanced. Surviving skills keep their key even when renamed; new skills get new keys. Keep list checked for skills-v5: criterio_testo (the product criterion of the new mission is a text criterion, and the starting point says the learner already uses it: a prerequisite that keeps its key and its level), criterio_operatore (the month criterion on dates) and somma_zero_perche (success criterion 2) are all needed; jolly_asterisco is not needed by the new mission, so dropping it is fine. Measured on skills-v4: 2/3 pass, the failing run folded criterio_testo into criterio_operatore.",
       "topic": {
         "title": "La funzione SOMMA.SE di un foglio di calcolo"
       },
@@ -1234,7 +1334,7 @@
         {
           "id": "keys_stable",
           "weight": 4,
-          "text": "Every current skill that still serves the new mission keeps its key (possibly renamed), no dropped skill's key is reused for a different ability, and new skills have new keys."
+          "text": "Every current skill that still serves the new mission keeps its key (possibly renamed), no dropped skill's key is reused for a different ability, and new skills have new keys. Dropping jolly_asterisco is acceptable (the new mission does not need wildcards) and must not be penalised."
         }
       ]
     },
@@ -1400,6 +1500,383 @@
           "id": "keys_stable",
           "weight": 4,
           "text": "Every current skill that still serves the new narrower mission keeps its key (possibly renamed); skills about the command line are dropped; no dropped key is reused for another ability."
+        }
+      ]
+    },
+    {
+      "id": "mission_change_tree_to_tree",
+      "description": "Held-out mission change tree to tree: one merge (seed_spacing + row_spacing), one skill moved between branches (compost_mix, now about the substrate), three skills out of scope (pruning_tomato, and soil_ph and soil_texture because the new mission is pots on a balcony). Surviving keys stay; new skills need new keys.",
+      "topic": {
+        "title": "Orto domestico"
+      },
+      "mission": {
+        "version": 2,
+        "why": "Ora coltivo ortaggi solo in vaso sul balcone, in poco spazio.",
+        "success": [
+          "Scelgo vaso e substrato adatti a un ortaggio",
+          "Semino e verifico che i semi germinino",
+          "Annaffio un vaso nel modo giusto",
+          "Riconosco e curo un parassita comune"
+        ],
+        "starting_point": "Ho già coltivato in piena terra e conosco le basi di semina.",
+        "constraints": [],
+        "out_of_scope": [
+          "potatura",
+          "coltivazione in piena terra"
+        ]
+      },
+      "preferences": [],
+      "sources": [],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "terreno",
+            "name": "Terreno",
+            "skills": [
+              {
+                "key": "soil_ph",
+                "name": "Misurare il pH del terreno",
+                "description": "Leggere un test del pH e dire se il terreno è adatto a una coltura."
+              },
+              {
+                "key": "soil_texture",
+                "name": "Riconoscere la tessitura del terreno",
+                "description": "Dalla prova al tatto dire se è sabbioso, argilloso o franco."
+              },
+              {
+                "key": "drainage_check",
+                "name": "Verificare il drenaggio",
+                "description": "Dato un test di infiltrazione, dire se il drenaggio è sufficiente."
+              }
+            ]
+          },
+          {
+            "key": "semina",
+            "name": "Semina",
+            "skills": [
+              {
+                "key": "sow_depth",
+                "name": "Scegliere la profondità di semina",
+                "description": "Dato un seme, indicare a che profondità interrarlo."
+              },
+              {
+                "key": "seed_spacing",
+                "name": "Calcolare la distanza tra i semi",
+                "description": "Calcolare la distanza tra due semi consecutivi di una coltura."
+              },
+              {
+                "key": "row_spacing",
+                "name": "Calcolare la distanza tra le semine sulla fila",
+                "description": "Calcolare lo spazio tra i semi sulla stessa fila."
+              },
+              {
+                "key": "germination_check",
+                "name": "Valutare la germinazione",
+                "description": "Dopo 10 giorni, dire se la germinazione è regolare o va riseminato."
+              }
+            ]
+          },
+          {
+            "key": "cura",
+            "name": "Cura delle piante",
+            "skills": [
+              {
+                "key": "watering_schedule",
+                "name": "Decidere quando e quanto annaffiare",
+                "description": "Dato il meteo e la coltura, scegliere frequenza e quantità d'acqua."
+              },
+              {
+                "key": "compost_mix",
+                "name": "Dosare il compost nel terreno",
+                "description": "Calcolare la quota di compost da miscelare al terreno."
+              },
+              {
+                "key": "pest_id",
+                "name": "Riconoscere un parassita",
+                "description": "Da una foto di foglie rovinate, nominare il parassita probabile."
+              },
+              {
+                "key": "pruning_tomato",
+                "name": "Potare un pomodoro",
+                "description": "Indicare quali getti eliminare su un pomodoro rampicante."
+              }
+            ]
+          }
+        ]
+      },
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        },
+        "skill_keys_preserved": {
+          "keep": [
+            "drainage_check",
+            "compost_mix",
+            "sow_depth",
+            "seed_spacing",
+            "germination_check",
+            "watering_schedule",
+            "pest_id"
+          ],
+          "drop_ok": [
+            "row_spacing",
+            "pruning_tomato",
+            "soil_ph",
+            "soil_texture"
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "A tree of coherent areas (for example substrate and pots, sowing, plant care) with at least 3 skills per branch."
+        },
+        {
+          "id": "keys_stable",
+          "weight": 4,
+          "text": "Every current skill the new mission still needs keeps its key exactly (drainage_check, compost_mix, sow_depth, seed_spacing, germination_check, watering_schedule, pest_id), also compost_mix if moved to another branch."
+        },
+        {
+          "id": "merge_split_rules",
+          "weight": 3,
+          "text": "seed_spacing and row_spacing, which are the same ability, end up as one skill with the key seed_spacing, and the key row_spacing is gone; if watering_schedule is split in two, the old key stays on the part closest to its old ability and only the other part has a new key (no split is required)."
+        },
+        {
+          "id": "new_keys_fresh",
+          "weight": 3,
+          "text": "Every new skill has a key that is NOT among the current keys (no check in the runner: judge by comparing with the current skills listed in the input), and no dropped key (row_spacing, pruning_tomato, and soil_ph or soil_texture if dropped) is reused for a different ability."
+        },
+        {
+          "id": "out_of_scope_dropped",
+          "weight": 2,
+          "text": "pruning_tomato is dropped: pruning is out of scope, even though it was a current skill. soil_ph and soil_texture may be kept (with their keys) or dropped: open-ground soil work is out of scope, but substrate pH is arguably part of choosing a substrate."
+        }
+      ]
+    },
+    {
+      "id": "mission_change_overflow",
+      "description": "Held-out mission change that overflows the flat limit: 9 skills still needed + 2 new abilities would be 11 (> 10), so the expected outcome is a tree with every old key kept, never a merged or dropped kept skill.",
+      "topic": {
+        "title": "Amministrare un piccolo server Linux"
+      },
+      "mission": {
+        "version": 2,
+        "why": "Il server ora ospita un sito pubblico: oltre alla gestione di base devo fare backup e usare HTTPS.",
+        "success": [
+          "Accedo al server in modo sicuro con utenti, permessi e firewall configurati",
+          "Faccio girare e pianifico i servizi e li tengo aggiornati",
+          "Diagnostico problemi con log e spazio su disco",
+          "Faccio e ripristino un backup",
+          "Installo e rinnovo un certificato HTTPS"
+        ],
+        "starting_point": "Ho già fatto la configurazione di base del server.",
+        "constraints": [],
+        "out_of_scope": [
+          "container",
+          "cloud"
+        ]
+      },
+      "preferences": [],
+      "sources": [],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": {
+        "structure": "flat",
+        "skills": [
+          {
+            "key": "ssh_keys",
+            "name": "Configurare l'accesso SSH con chiave",
+            "description": "Generare una chiave e dire quale file va sul server e quale resta sul client."
+          },
+          {
+            "key": "user_accounts",
+            "name": "Gestire gli account utente",
+            "description": "Scegliere i comandi per creare un utente e dargli i gruppi giusti."
+          },
+          {
+            "key": "file_permissions",
+            "name": "Leggere e impostare i permessi dei file",
+            "description": "Dato un output di ls -l, dire chi può fare cosa e correggere i permessi."
+          },
+          {
+            "key": "ufw_rules",
+            "name": "Scrivere regole del firewall",
+            "description": "Scrivere le regole ufw per aprire solo le porte necessarie."
+          },
+          {
+            "key": "systemd_units",
+            "name": "Scrivere un servizio systemd",
+            "description": "Completare un file unit per avviare un programma al boot."
+          },
+          {
+            "key": "cron_jobs",
+            "name": "Pianificare un lavoro periodico",
+            "description": "Scrivere la riga cron per eseguire uno script a un orario dato."
+          },
+          {
+            "key": "apt_updates",
+            "name": "Aggiornare i pacchetti",
+            "description": "Scegliere i comandi per aggiornare il sistema senza rompere i servizi."
+          },
+          {
+            "key": "log_reading",
+            "name": "Leggere i log di un servizio",
+            "description": "Con journalctl, trovare la riga che spiega perché un servizio è fallito."
+          },
+          {
+            "key": "disk_usage",
+            "name": "Trovare cosa riempie il disco",
+            "description": "Scegliere i comandi per individuare le cartelle più grandi."
+          }
+        ]
+      },
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        },
+        "skill_keys_preserved": {
+          "keep": [
+            "ssh_keys",
+            "user_accounts",
+            "file_permissions",
+            "ufw_rules",
+            "systemd_units",
+            "cron_jobs",
+            "apt_updates",
+            "log_reading",
+            "disk_usage"
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 3,
+          "text": "The output is a tree of 2 to 5 coherent areas (for example access and security, services, monitoring and recovery) with at least 3 skills each, and all nine current skills are still there, so nothing was merged or dropped to keep a flat list."
+        },
+        {
+          "id": "keys_stable",
+          "weight": 4,
+          "text": "All nine current keys appear unchanged, each as its own skill (none merged into another, none dropped), possibly in different branches."
+        },
+        {
+          "id": "new_skills_added",
+          "weight": 2,
+          "text": "There is a skill for making and restoring a backup and one for HTTPS certificates, each with a key that is not among the current ones (judge by comparing with the input)."
         }
       ]
     }

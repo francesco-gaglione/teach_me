@@ -27,6 +27,9 @@ Fuori scope:
 ## Glossario dell'argomento (termini già capiti)
 {{glossary_section}}
 
+## Abilità dell'argomento (ogni concetto ne allena una: copia la chiave tra parentesi quadre)
+{{skills_section}}
+
 ## Lezioni già generate
 {{lessons_section}}
 

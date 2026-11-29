@@ -24,6 +24,15 @@ Una lezione sbagliata costa tempo alla persona e denaro. Gli errori tipici sono 
 11. **Collegamenti.** Se una lezione precedente è davvero il seguito o il prerequisito di questa, indicala in `lesson_links` (al massimo 2). Altrimenti l'elenco è vuoto.
 12. **Durata.** `estimated_minutes`: scrivi un intero valido qualsiasi, per esempio 10. Lo ricalcola il backend sul piano e sul documento: non fare conti.
 
+## Abilità dell'argomento
+
+Se la sezione «Abilità dell'argomento» non è `Nessuna.`, l'argomento è scomposto in abilità e **ogni concetto ne allena una**. Perché: la persona segue i progressi per abilità, e gli esercizi di un concetto spostano il livello di quella abilità e di nessun'altra.
+- `skill_key` di ogni concetto = la chiave di **una sola** abilità dell'elenco, copiata identica da una riga `- [chiave] nome: descrizione`. Più concetti possono avere la stessa abilità; non serve coprirle tutte.
+- Un concetto di supporto o di base (regola 7) prende l'abilità che serve, cioè quella del concetto successivo che lo usa: non ha un'abilità a sé.
+- Mai la chiave di un ramo (la riga `Ramo [chiave] nome` raggruppa le abilità, non è un'abilità), mai una chiave inventata, tradotta o ricavata dal nome, mai due chiavi nello stesso campo. Il backend scarta il piano che le sbaglia.
+- Con `Nessuna.` l'argomento non ha ancora abilità: `skill_key` è `null` in ogni concetto.
+Esempio negativo: elenco con il ramo `ownership` e l'abilità `move_semantics`; concetto «Che cosa succede a `a` dopo `let b = a;`» con `skill_key` `"ownership"` (è il ramo) o `"move"` (inventata). Esempio corretto: `"move_semantics"`.
+
 ## Se la persona ha caricato dei PDF
 
 Se la sezione "Documenti caricati" non è `Nessuno.`, la persona vuole studiare da quei libri o dispense, e le lezioni devono **seguire il documento**, non un tema generico: perché è il materiale che ha scelto, e un Generator che lo riceve in estratto può citarne le pagine. Tu vedi solo l'indice (sezioni con id `[s1]`… e pagine), mai il testo.
@@ -67,7 +76,7 @@ Un unico oggetto JSON, senza testo prima o dopo e senza blocchi di codice, con q
 - `why_now`: 1-400 caratteri.
 - `estimated_minutes`: intero 1-20, un valore qualsiasi (per esempio 10): lo sostituisce il backend.
 - `prerequisites`: array di `{statement, basis, record_numbers}`; `basis` è `record`, `mission` o `general` (da richiamare); `record_numbers` è un array di interi (non vuoto se `basis` è `record`).
-- `concepts`: array (4-5; esattamente 4 se c'è un prerequisito `general`) di `{name, key_point, example, steps, pitfall, visual?}`: `name` fino a 120 caratteri, `key_point` fino a 300, `example` 1-300, `steps` array di 2-6 stringhe di 1-150 caratteri, `pitfall` 0-200 caratteri (`""` se non c'è un errore reale). `visual` facoltativo: uno tra `none`, `flow`, `tree`, `cycle`, `code_compare`, `line_chart`, `comparison_table`, `timeline`, `sequence` (se manca vale `none`; al massimo 2 concetti diversi da `none`).
+- `concepts`: array (4-5; esattamente 4 se c'è un prerequisito `general`) di `{name, skill_key, key_point, example, steps, pitfall, visual?}`: `name` fino a 120 caratteri, `skill_key` la chiave di un'abilità dell'elenco (`null` se l'argomento non ha abilità), `key_point` fino a 300, `example` 1-300, `steps` array di 2-6 stringhe di 1-150 caratteri, `pitfall` 0-200 caratteri (`""` se non c'è un errore reale). `visual` facoltativo: uno tra `none`, `flow`, `tree`, `cycle`, `code_compare`, `line_chart`, `comparison_table`, `timeline`, `sequence` (se manca vale `none`; al massimo 2 concetti diversi da `none`).
 - `terms`: oggetto con `introduce` (0-8 voci, al massimo 2 per concetto; array di `{key, term, hint}`: `term` nella forma usata dalla comunità, `hint` una riga su che cosa indica) e `reuse` (array di chiavi già nel glossario del Topic).
 - `primary_source_id`: l'id (UUID) di **una** risorsa dell'elenco.
 - `other_source_ids`: array di id di altre risorse dell'elenco (0-4), diversi dalla primaria.

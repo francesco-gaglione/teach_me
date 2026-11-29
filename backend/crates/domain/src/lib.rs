@@ -111,8 +111,8 @@ pub use skill::{
     SkillStructure, SkillTree, TargetLevel,
 };
 pub use topic::{
-    CheckVia, SkillsState, StateChange, Topic, TopicCursor, TopicMode, TopicRuleError, TopicState,
-    TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,
+    CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicMode,
+    TopicRuleError, TopicState, TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,
 };
 pub use user::{
     DisplayName, NewUser, Password, SealedSecret, Session, StoredPasswordHash, TokenDigest, User,

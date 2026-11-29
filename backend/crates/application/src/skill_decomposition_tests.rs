@@ -151,7 +151,7 @@ impl Fx {
                 records: &self.records,
             }),
             current: self.current.as_ref().map(|t| CurrentSkills {
-                structure: SkillStructure::Tree,
+                structure: t.structure(),
                 branches: t.branches(),
             }),
             retired_keys: &self.retired,
@@ -610,6 +610,31 @@ async fn a_mission_change_keeps_current_keys_and_avoids_retired_ones() {
     // Dropping a skill or renaming the structure is fine: only reuse is not.
     let flat = flat_output();
     assert!(run(&fx, &[&flat]).await.0.is_ok());
+}
+
+/// A flat map is stored under the branch `main`: a tree that reuses that key
+/// for a skill (or any key the flat map holds under another role) is a
+/// validation problem for the repair, never a database error.
+#[tokio::test]
+async fn a_stored_flat_map_keys_clash_with_a_new_tree_goes_to_the_repair() {
+    let mut fx = Fx::new();
+    let skills = (0..6)
+        .map(|i| SkillDraft {
+            key: format!("k{i}"),
+            name: format!("Skill {i}"),
+            description: "d".into(),
+        })
+        .collect();
+    fx.current = Some(SkillTree::flat(&fx.title, skills).unwrap());
+    let good = tree_output();
+    let mut bad = good.clone();
+    bad["branches"][0]["skills"][0]["key"] = json!("main");
+    assert_repaired(&fx, &bad, &good, "«main»").await;
+    // The stored branch key `main` cannot come back as a skill, nor a stored
+    // skill key as a branch.
+    let mut bad = good.clone();
+    bad["branches"][0]["key"] = json!("k3");
+    assert_repaired(&fx, &bad, &good, "la chiave «k3» era un skill").await;
 }
 
 #[tokio::test]

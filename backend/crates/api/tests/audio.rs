@@ -325,7 +325,7 @@ fn plan() -> String {
     json!({
         "title": "Gli stop", "objective": "Saper compensare uno stop.", "why_now": "La mission lo chiede.",
         "estimated_minutes": 8, "prerequisites": [],
-        "concepts": [{"name": "Stop", "key_point": "Uno stop raddoppia la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Compensazione", "key_point": "Uno stop si ridà.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Tempo", "key_point": "Il tempo dimezza la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Diaframma", "key_point": "Il diaframma regola la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
+        "concepts": [{"name": "Stop", "skill_key": null, "key_point": "Uno stop raddoppia la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Compensazione", "skill_key": null, "key_point": "Uno stop si ridà.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Tempo", "skill_key": null, "key_point": "Il tempo dimezza la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Diaframma", "skill_key": null, "key_point": "Il diaframma regola la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
         "terms": {"introduce": [], "reuse": []},
         "primary_source_id": Uuid::from_u128(RESOURCE).to_string(),
         "other_source_ids": [],

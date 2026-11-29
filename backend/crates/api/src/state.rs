@@ -8,8 +8,8 @@ use application::{
     FolderService, GenerateLesson, Grader, HighlightService, ImportDocument, JobHandler, JobRunner,
     JobService, JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget,
     LlmKeys, MissionService, PreferenceService, ResearchSettings, ResearcherPrompts,
-    ResourceService, ReviewService, RunLessonCompletion, RunResearch, SkillService, StrokeService,
-    TopicService, TutorPrompts,
+    ResourceService, ReviewService, RunLessonCompletion, RunResearch, RunSkillDecomposition,
+    SkillDecomposer, SkillService, StrokeService, TopicService, TutorPrompts,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -171,6 +171,7 @@ pub struct AppState {
     pub ready: Arc<crate::ready::Readiness>,
     import: Arc<ImportDocument>,
     research: Arc<RunResearch>,
+    skill_decomposition: Arc<RunSkillDecomposition>,
     generation: Arc<GenerateLesson>,
     completion: Arc<RunLessonCompletion>,
     job_settings: JobSettings,
@@ -330,12 +331,6 @@ impl AppState {
             ids.clone(),
             events.clone(),
         ));
-        let skills = Arc::new(SkillService::new(
-            topic_repo.clone(),
-            Arc::new(SqliteSkillRepository::new(pool.clone())),
-            events.clone(),
-            clock.clone(),
-        ));
         let jobs = Arc::new(JobService::new(
             job_repo,
             topic_repo.clone(),
@@ -343,6 +338,25 @@ impl AppState {
             clock.clone(),
             ids.clone(),
             keys.clone(),
+        ));
+        let skill_repo = Arc::new(SqliteSkillRepository::new(pool.clone()));
+        let skills = Arc::new(
+            SkillService::new(
+                topic_repo.clone(),
+                skill_repo.clone(),
+                events.clone(),
+                clock.clone(),
+            )
+            .with_jobs(jobs.clone()),
+        );
+        let skill_decomposition = Arc::new(RunSkillDecomposition::new(
+            topic_repo.clone(),
+            mission_repo.clone(),
+            resource_repo.clone(),
+            skill_repo,
+            events.clone(),
+            SkillDecomposer::new(llm.clone(), application::prompts::skill_prompts()),
+            clock.clone(),
         ));
         let documents = Arc::new(
             DocumentService::new(
@@ -389,7 +403,8 @@ impl AppState {
                 ids.clone(),
                 options.research,
             )
-            .with_documents(document_repo.clone()),
+            .with_documents(document_repo.clone())
+            .with_skill_decomposition(jobs.clone()),
         );
         let lesson_prompts = LessonPrompts::embedded();
         let grader = Arc::new(Grader::new(
@@ -445,7 +460,8 @@ impl AppState {
             ids.clone(),
             options.lessons,
         )
-        .with_documents(document_repo.clone());
+        .with_documents(document_repo.clone())
+        .with_skills(Arc::new(SqliteSkillRepository::new(pool.clone())));
         let generation = Arc::new(match &audio {
             Some(audio) => generation.with_audio(audio.clone()),
             None => generation,
@@ -515,6 +531,7 @@ impl AppState {
             heartbeat,
             import,
             research,
+            skill_decomposition,
             generation,
             completion,
             job_settings: options.jobs,
@@ -535,6 +552,12 @@ impl AppState {
     #[must_use]
     pub fn research_handler(&self) -> Arc<dyn JobHandler> {
         self.research.clone()
+    }
+
+    /// The handler of `skill_decomposition` jobs.
+    #[must_use]
+    pub fn skill_decomposition_handler(&self) -> Arc<dyn JobHandler> {
+        self.skill_decomposition.clone()
     }
 
     /// The handler of `document_import` jobs.

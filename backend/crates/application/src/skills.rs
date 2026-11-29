@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use domain::skill::FLAT_BRANCH_KEY;
 use domain::{
     BranchStatus, IssueKind, Skill, SkillBranch, SkillKey, SkillRepository, SkillStatus,
     SkillStructure, SkillsState, TargetLevel, Topic, TopicCompletion, TopicEvent,
@@ -14,9 +13,10 @@ use domain::{
 use crate::error::{AppError, ConflictReason};
 use crate::time_util::now_millis;
 use domain::Clock;
+use time::OffsetDateTime;
 
-/// The only version the decomposition has for now: a new one comes with a
-/// confirmed mission change, which is not built yet.
+/// The version of a first decomposition; a confirmed mission change saves the
+/// previous version + 1 (`skill_job`).
 pub const FIRST_VERSION: u32 = 1;
 
 /// What the map says about the decomposition (`SkillMap.status`).
@@ -91,6 +91,11 @@ pub struct SkillMapView {
     pub completion: TopicCompletion,
     pub branches: Vec<BranchView>,
     pub final_assessment: FinalAssessmentStatus,
+    /// The latest `skill_decomposition` job while `status` is `generating`
+    /// (a failed one too, so the app can offer the retry), else `None`.
+    pub job_id: Option<domain::JobId>,
+    pub proposed_at: Option<OffsetDateTime>,
+    pub confirmed_at: Option<OffsetDateTime>,
 }
 
 /// Skill map use cases.
@@ -99,6 +104,7 @@ pub struct SkillService {
     skills: Arc<dyn SkillRepository>,
     events: Arc<dyn TopicEventPublisher>,
     clock: Arc<dyn Clock>,
+    jobs: Option<Arc<crate::JobService>>,
 }
 
 impl SkillService {
@@ -114,7 +120,15 @@ impl SkillService {
             skills,
             events,
             clock,
+            jobs: None,
         }
+    }
+
+    /// Lets the map say which job is generating the decomposition.
+    #[must_use]
+    pub fn with_jobs(mut self, jobs: Arc<crate::JobService>) -> Self {
+        self.jobs = Some(jobs);
+        self
     }
 
     /// A pure read: it never starts the decomposition. A topic without one
@@ -138,12 +152,21 @@ impl SkillService {
         })?;
         // Nothing to confirm (none, generating, already confirmed) and a
         // version that is not the open one are the same answer.
-        if topic.skills_state != SkillsState::Proposed || version != FIRST_VERSION {
+        if topic.skills_state != SkillsState::Proposed || topic.skills_version != Some(version) {
             return Err(AppError::Conflict(ConflictReason::SkillsNotOpen));
         }
-        self.topics
-            .update_skills_state(user, topic_id, SkillsState::Confirmed)
+        // The check above can be stale: the write applies only if the map is
+        // still `proposed`, so a concurrent confirmation gets the same 409.
+        let now = self.clock.now();
+        // The write checks the version too: a newer one may have replaced the
+        // open version since the read.
+        let applied = self
+            .topics
+            .confirm_skills(user, topic_id, version, now)
             .await?;
+        if !applied {
+            return Err(AppError::Conflict(ConflictReason::SkillsNotOpen));
+        }
         let fresh = self.topic(user, topic_id).await?;
         self.events.publish(TopicEvent {
             topic_id,
@@ -159,7 +182,16 @@ impl SkillService {
 
     async fn view(&self, topic: &Topic) -> Result<SkillMapView, AppError> {
         let branches = self.skills.branches(topic.user_id, topic.id).await?;
-        Ok(build_map(topic, &branches))
+        let mut view = build_map(topic, &branches);
+        if view.status == MapStatus::Generating
+            && let Some(jobs) = &self.jobs
+        {
+            view.job_id = jobs
+                .latest(topic.id, domain::JobKind::SkillDecomposition)
+                .await?
+                .map(|j| j.id);
+        }
+        Ok(view)
     }
 }
 
@@ -167,14 +199,15 @@ fn build_map(topic: &Topic, branches: &[SkillBranch]) -> SkillMapView {
     let target = topic.target_level;
     let (status, version) = match topic.skills_state {
         SkillsState::None | SkillsState::Generating => (MapStatus::Generating, None),
-        SkillsState::Proposed => (MapStatus::Proposed, Some(FIRST_VERSION)),
-        SkillsState::Confirmed => (MapStatus::Confirmed, Some(FIRST_VERSION)),
+        SkillsState::Proposed => (MapStatus::Proposed, topic.skills_version),
+        SkillsState::Confirmed => (MapStatus::Confirmed, topic.skills_version),
     };
-    let structure = match branches {
-        [only] if only.key.as_str() == FLAT_BRANCH_KEY => SkillStructure::Flat,
-        [] => SkillStructure::Flat,
-        _ => SkillStructure::Tree,
-    };
+    // History branches (every skill retired) are stored but not returned.
+    let shown: Vec<&SkillBranch> = branches
+        .iter()
+        .filter(|b| b.skills.iter().any(|s| s.status == SkillStatus::Active))
+        .collect();
+    let structure = crate::plan_skills::structure_of(branches);
     let all_skills: Vec<Skill> = branches.iter().flat_map(|b| b.skills.clone()).collect();
     let final_assessment = if all_at_target(&all_skills, target.level()) {
         FinalAssessmentStatus::Available
@@ -189,17 +222,33 @@ fn build_map(topic: &Topic, branches: &[SkillBranch]) -> SkillMapView {
         tutoring_mode: topic.tutoring_mode,
         target_level: target,
         completion: topic.completion,
-        branches: branches.iter().map(|b| branch_view(b, target)).collect(),
+        branches: shown.into_iter().map(|b| branch_view(b, target)).collect(),
         final_assessment,
+        job_id: None,
+        // The stored stamps belong to the previous version while a new one is
+        // generated; the read model hides them (`skills.md` §3).
+        proposed_at: stamp(status, topic.skills_proposed_at),
+        confirmed_at: stamp(status, topic.skills_confirmed_at),
+    }
+}
+
+fn stamp(status: MapStatus, at: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
+    if status == MapStatus::Generating {
+        None
+    } else {
+        at
     }
 }
 
 fn branch_view(branch: &SkillBranch, target: TargetLevel) -> BranchView {
-    let skills: Vec<SkillView> = branch
+    let mut skills: Vec<SkillView> = branch
         .skills
         .iter()
         .map(|s| skill_view(s, target))
         .collect();
+    // Retired skills come after the active ones; the sort is stable, so each
+    // group keeps its `position` order.
+    skills.sort_by_key(|s| s.skill.status == SkillStatus::Retired);
     let active: Vec<&SkillView> = skills
         .iter()
         .filter(|s| s.skill.status == SkillStatus::Active)

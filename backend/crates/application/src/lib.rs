@@ -24,6 +24,7 @@ pub mod lessons;
 pub mod llm_keys;
 pub mod mission;
 pub mod paging;
+pub mod plan_skills;
 pub mod planned_visual;
 pub mod preferences;
 pub mod prompts;
@@ -34,6 +35,8 @@ pub mod review_migration;
 pub mod review_optimization;
 pub mod reviews;
 pub mod skill_decomposition;
+pub mod skill_job;
+mod skill_version;
 pub mod skills;
 pub mod strokes;
 pub mod structured;
@@ -94,7 +97,7 @@ pub use documents::{DocumentService, ImportDocument, NewUpload};
 pub use error::{AppError, ConflictReason};
 pub use folders::FolderService;
 pub use generation::{GenerateLesson, LessonSettings};
-pub use grader::Grader;
+pub use grader::{EarlierAttempt, FollowUp, Grader, GraderMode, GraderOutput};
 pub use highlights::HighlightService;
 pub use jobs::{
     Heartbeat, JobContext, JobFailure, JobHandler, JobRunner, JobService, JobSettings,
@@ -105,6 +108,7 @@ pub use lessons::{CompletionView, InProgressItem, LessonItem, LessonService, Les
 pub use llm_keys::{KeyError, KeyScopedLlm, LlmKeys, key_context, with_key};
 pub use mission::MissionService;
 pub use paging::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, clamp_limit};
+pub use plan_skills::{active_skill_keys, skills_section as planner_skills_section};
 pub use preferences::PreferenceService;
 pub use prompts::{LessonPrompts, ResearcherPrompts, RolePrompts, TutorPrompts};
 pub use research::{ResearchSettings, ResourceService, ResourcesView, RunResearch};
@@ -116,6 +120,7 @@ pub use skill_decomposition::{
     CurrentSkills, Decomposition, DecompositionError, DecompositionInput, ExistingTopic,
     RecordAssignment, SkillDecomposer, VAGUE_NAME_VERBS, normalise_skill_name,
 };
+pub use skill_job::RunSkillDecomposition;
 pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,

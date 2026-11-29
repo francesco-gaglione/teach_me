@@ -37,6 +37,19 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     .await?;
     let mission = case.get("mission").cloned().unwrap_or(Value::Null);
     app.mission("confirmed", &mission).await?;
+    // The topic's decomposition, if the case has one: the Planner is shown it
+    // and its concepts must point to its skills.
+    let topic_title = domain::TopicTitle::parse(title)
+        .map_err(|e| anyhow!("the case's topic title is not valid: {e:?}"))?;
+    let mut skills_text = String::from("none (the section said `Nessuna.`)");
+    if let Some(tree) = super::skills::tree_of(case, "skills", &topic_title)? {
+        use domain::SkillRepository;
+        skills_text = application::plan_skills::skills_section(tree.branches());
+        infrastructure::SqliteSkillRepository::new(app.pool.clone())
+            .replace_tree(UserId::OWNER, app.topic, tree.branches())
+            .await
+            .map_err(|e| anyhow!("seed the case's skills: {e:?}"))?;
+    }
     app.preferences(&case.array("preferences")).await?;
     let sources = case.array("sources");
     app.resources(&sources).await?;
@@ -186,7 +199,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     }
     let plan_text = last.as_ref().map_or_default(Value::to_string);
     let material = format!(
-        "Topic: {title}\nMission: {mission}\nDocuments (index given to the Planner; `resource_id` is the id the plan must use as a source for that document): {}\nWeb sources: {}\nPrevious lessons: {}\nActive learning records: {}\nPlan written by the Planner (JSON):\n{plan_text}",
+        "Topic: {title}\nMission: {mission}\nDocuments (index given to the Planner; `resource_id` is the id the plan must use as a source for that document): {}\nWeb sources: {}\nPrevious lessons: {}\nActive learning records: {}\nSkills of the topic (the section given to the Planner):\n{skills_text}\nPlan written by the Planner (JSON):\n{plan_text}",
         Value::Array(documents.iter().map(index_of).collect()),
         Value::Array(sources.clone()),
         Value::Array(lessons.clone()),
@@ -233,6 +246,8 @@ pub struct World {
     lesson_ids: HashSet<Uuid>,
     record_numbers: HashSet<u32>,
     glossary_keys: HashSet<String>,
+    /// Keys of the skills the case gives the topic; `None` when it has none.
+    skill_keys: Option<HashSet<String>>,
     plan_documents: Vec<PlanDocument>,
     /// Resource id of each document, by document id.
     documents: HashMap<String, DocInfo>,
@@ -303,6 +318,7 @@ impl World {
                 .iter()
                 .map(|t| s(t, "key"))
                 .collect(),
+            skill_keys: case_skill_keys(case),
             plan_documents,
             documents: docs,
         }
@@ -322,6 +338,7 @@ impl World {
             lesson_ids: &self.lesson_ids,
             active_record_numbers: &self.record_numbers,
             glossary_keys: &self.glossary_keys,
+            skill_keys: self.skill_keys.as_ref(),
             documents: &self.plan_documents,
         };
         validate_plan(text, None, &facts).err().unwrap_or_default()
@@ -335,6 +352,7 @@ impl World {
             lesson_ids: &self.lesson_ids,
             active_record_numbers: &self.record_numbers,
             glossary_keys: &self.glossary_keys,
+            skill_keys: self.skill_keys.as_ref(),
             documents: &self.plan_documents,
         };
         validate_plan(&plan.to_string(), None, &facts)
@@ -369,6 +387,23 @@ impl World {
             .map(|d| d.resource_id.as_str())
             .collect()
     }
+}
+
+/// The skill keys of the case's `skills` field (flat or tree; branch keys are
+/// not skills), `None` when the case gives the topic no skills.
+fn case_skill_keys(case: &Case) -> Option<HashSet<String>> {
+    let skills = case.get("skills").filter(|s| !s.is_null())?;
+    let flat = list(skills, "skills");
+    let nested = list(skills, "branches")
+        .iter()
+        .flat_map(|b| list(b, "skills"));
+    let keys: HashSet<String> = flat
+        .iter()
+        .chain(nested)
+        .filter_map(|s| s.get("key").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    (!keys.is_empty()).then_some(keys)
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -641,6 +676,25 @@ pub fn plan_checks(spec: &Map<String, Value>, plan: &Value, world: &World) -> Ve
     let chosen_ids: Vec<&str> = chosen.iter().map(|(id, ..)| id.as_str()).collect();
     run_spec(spec, "", |key, v| {
         Some(match key {
+            // Also shows the wrong keys the repair corrected: `plan_valid` only
+            // sees the plan that was kept.
+            "concept_skill_keys_valid" => {
+                v.as_bool()?;
+                let wrong: Vec<String> = list(plan, "concepts")
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| {
+                        let key = c.get("skill_key").and_then(Value::as_str);
+                        let ok = match (&world.skill_keys, key) {
+                            (Some(keys), Some(k)) => keys.contains(k),
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        (!ok).then(|| format!("concepts[{i}].skill_key = {key:?}"))
+                    })
+                    .collect();
+                Check::of(key, wrong.is_empty(), || format!("{wrong:?}"))
+            }
             "document_sections_include_one_of" => {
                 let want = ids(v);
                 Check::of(
@@ -780,7 +834,9 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
         | "general_prerequisites_max"
         | "document_sections_max"
         | "document_sections_max_pages" => top(key, v, Want::UInt),
-        "document_sections_empty" | "primary_is_document" => top(key, v, Want::Bool),
+        "document_sections_empty" | "primary_is_document" | "concept_skill_keys_valid" => {
+            top(key, v, Want::Bool)
+        }
         "document_sections_include_one_of"
         | "document_sections_exclude"
         | "document_sections_only_from" => top(key, v, Want::StrList),
@@ -828,6 +884,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "primary_is_document",
     "document_resource_in_sources_when_chosen",
     "title_not_a_chapter_number",
+    "concept_skill_keys_valid",
     "exercises_not_about_layout",
     "concepts_count",
     "concepts_max_when_general",
@@ -1179,5 +1236,84 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    fn skills_case(skills: Value) -> Case {
+        Case {
+            id: "c".into(),
+            raw: json!({"skills": skills}),
+        }
+    }
+
+    fn world_of(case: &Case) -> World {
+        World::new(&[], &[], &[], case)
+    }
+
+    #[test]
+    fn the_skills_of_a_case_are_leaf_keys_never_branch_keys() {
+        let tree = skills_case(json!({"structure": "tree", "branches": [
+            {"key": "own", "name": "n", "skills": [{"key": "own_move"}, {"key": "own_borrow"}]}]}));
+        let keys = world_of(&tree).skill_keys.unwrap();
+        assert!(keys.contains("own_move") && keys.contains("own_borrow") && !keys.contains("own"));
+        let flat = skills_case(json!({"structure": "flat", "skills": [{"key": "a"}]}));
+        assert_eq!(world_of(&flat).skill_keys.unwrap().len(), 1);
+        assert!(world_of(&skills_case(Value::Null)).skill_keys.is_none());
+        assert!(world().skill_keys.is_none());
+    }
+
+    #[test]
+    fn concept_skill_keys_valid_flags_branch_keys_and_keys_without_skills() {
+        let spec = json!({"concept_skill_keys_valid": true});
+        let plan_with = |key: Value| {
+            let mut p = good_plan();
+            for c in p["concepts"].as_array_mut().unwrap() {
+                c["skill_key"] = key.clone();
+            }
+            p
+        };
+        let tree = skills_case(json!({"structure": "tree", "branches": [
+            {"key": "own", "name": "n", "skills": [{"key": "own_move"}]}]}));
+        let w = world_of(&tree);
+        let run = |p: &Value, w: &World| plan_checks(spec.as_object().unwrap(), p, w);
+        assert_eq!(
+            status_of(
+                &run(&plan_with(json!("own_move")), &w),
+                "concept_skill_keys_valid"
+            ),
+            Status::Pass
+        );
+        assert_eq!(
+            status_of(
+                &run(&plan_with(json!("own")), &w),
+                "concept_skill_keys_valid"
+            ),
+            Status::Fail
+        );
+        assert_eq!(
+            status_of(
+                &run(&plan_with(Value::Null), &w),
+                "concept_skill_keys_valid"
+            ),
+            Status::Fail
+        );
+        // Without skills every key is null (or missing).
+        assert_eq!(
+            status_of(
+                &run(&plan_with(Value::Null), &world()),
+                "concept_skill_keys_valid"
+            ),
+            Status::Pass
+        );
+        assert_eq!(
+            status_of(&run(&good_plan(), &world()), "concept_skill_keys_valid"),
+            Status::Pass
+        );
+        assert_eq!(
+            status_of(
+                &run(&plan_with(json!("own_move")), &world()),
+                "concept_skill_keys_valid"
+            ),
+            Status::Fail
+        );
     }
 }

@@ -65,6 +65,8 @@ pub struct RunResearch {
     ids: Arc<dyn IdGenerator>,
     settings: ResearchSettings,
     documents: Option<Arc<dyn DocumentRepository>>,
+    /// Where the `skill_decomposition` job is queued when the research ends.
+    follow_up: Option<Arc<JobService>>,
 }
 
 impl RunResearch {
@@ -94,7 +96,16 @@ impl RunResearch {
             ids,
             settings,
             documents: None,
+            follow_up: None,
         }
+    }
+
+    /// Queues the `skill_decomposition` job of the topic when a research
+    /// ends (`jobs.md` §1).
+    #[must_use]
+    pub fn with_skill_decomposition(mut self, jobs: Arc<JobService>) -> Self {
+        self.follow_up = Some(jobs);
+        self
     }
 
     /// Lets the Researcher see the topic's uploaded documents, to look for
@@ -443,7 +454,34 @@ impl RunResearch {
                 }
             };
         }
+        self.start_decomposition(job).await;
         Ok(())
+    }
+}
+
+impl RunResearch {
+    /// The sources are saved: the decomposition goes on as its own job, so
+    /// that its failure can neither fail nor undo the research.
+    async fn start_decomposition(&self, job: &Job) {
+        let Some(jobs) = &self.follow_up else {
+            return;
+        };
+        match self.topics.get_system(job.topic_id).await {
+            Ok(Some(topic)) => {
+                crate::skill_job::start_after_research(
+                    jobs,
+                    self.topics.as_ref(),
+                    self.events.as_ref(),
+                    self.clock.as_ref(),
+                    &topic,
+                )
+                .await;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the topic to start the decomposition");
+            }
+        }
     }
 }
 

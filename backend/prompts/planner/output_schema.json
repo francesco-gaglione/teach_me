@@ -1,5 +1,5 @@
 {
-  "version": "planner-v2",
+  "version": "planner-v3",
   "name": "lesson_plan",
   "schema": {
     "type": "object",
@@ -69,6 +69,7 @@
           "additionalProperties": false,
           "required": [
             "name",
+            "skill_key",
             "key_point",
             "example",
             "steps",
@@ -77,6 +78,12 @@
           "properties": {
             "name": {
               "type": "string"
+            },
+            "skill_key": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "key_point": {
               "type": "string"

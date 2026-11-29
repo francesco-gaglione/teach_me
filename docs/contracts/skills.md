@@ -1,6 +1,7 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.2** (2026-11-28).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.3** (2026-11-29).
+> **v1.3:** generation state and `job_id` rules, `proposed_at`/`confirmed_at` rules (§3), atomic confirmation (§10), branches with only retired skills (§3), `version`/`proposed_at`/`confirmed_at` null while generating (§3).
 > **v1.2:** completion rules by tutoring mode (§8).
 > Decision record: `docs/adr/0022-socratic-tutoring-mode.md`. All rules of `api-conventions.md` apply (prefix `/api/v1`, errors, pagination, dates, ids). Paths below omit the prefix.
 
@@ -36,6 +37,10 @@ Response of `GET /topics/{id}/skills` (§10).
 
 - `structure = flat`: one branch with `key = "main"` and `name` = the Topic title truncated to 80 characters. The app does not show the branch header.
 - A new `version` is created only by a confirmed mission change. Removed skills get `status = retired` and keep their level and evidence.
+A branch left with no `active` skill (every skill retired by a mission change) is not returned in `branches`; its skills stay stored with their level and evidence. A returned branch lists its retired skills with `status = retired`, after the active ones. So a `flat` map is always the single branch `main`.
+- While `status = generating`, `job_id` is the latest `skill_decomposition` job of the Topic, also when that job failed. There is no failed map state: the app reads the job (`jobs.md` §3–4) and offers its retry. `job_id` is `null` only for a Topic whose job has not been started (existing topics, until `skill_backfill` starts from the `GET`).
+- While `status = generating` after a mission change, `version`, `proposed_at` and `confirmed_at` are `null`; `branches` still lists the last saved map, which lessons keep using until the new version is saved. The confirmation is not available (409 `conflict`).
+- `proposed_at` is set when a version is saved as `proposed`; `confirmed_at` when it is confirmed (`POST /topics/{id}/skills/confirm`). Each stays `null` until then. The first decomposition of a Topic is `version = 1`.
 
 ## 4. SkillBranch
 
@@ -224,7 +229,7 @@ Response of `GET /topics/{id}/next-step` (§10).
 | Method and path | Effect |
 |---|---|
 | `GET /topics/{id}/skills` | `200 SkillMap`. On a `ready` Topic without decomposition, starts the job `skill_backfill` once and answers with `status = generating`. This side effect of a `GET` is intended and idempotent: the job is started once. |
-| `POST /topics/{id}/skills/confirm` | Body `{"version": n}` → `200 SkillMap`. A version not open gives `409 conflict`, as `mission/confirm`. |
+| `POST /topics/{id}/skills/confirm` | Body `{"version": n}` → `200 SkillMap`. A version not open gives `409 conflict`, as `mission/confirm`. The confirmation is atomic: it applies only if the map is still `proposed` at write time; a concurrent second confirmation gets the same `409 conflict`. |
 | `GET /topics/{id}/next-step` | `200 NextStep`. Also starts `skill_backfill` if needed (same rule as above). |
 | `POST /topics/{id}/next-step/start` | Body `{"kind", "branch_key", "via"}`. The backend recalculates the next step; if it does not match, answers `409 not_next_step`. Result: `202 {"via": "lesson", "job": Job}` (job `lesson_generation` of the lesson of the right type), or `201 {"via": "chat", "session": TutorSession}`. Saves `via` in `Topic.last_check_via`. A `kind` that cannot be started (`confirm_skills`, `reviews`, `wait`, `completed`, `unguided`) gives `422 validation_failed` with `issue: invalid`. |
 

@@ -107,7 +107,7 @@ impl LlmProvider for Scripted {
 fn grade(verdict: &str, follow_up: Option<&str>, explained: bool) -> String {
     json!({"verdict": verdict, "feedback": "Ci sei quasi.", "misconception": null,
         "follow_up": follow_up.map(|q| json!({"number": 1, "question": q})),
-        "explained": explained})
+        "explained": explained, "points_met": null})
     .to_string()
 }
 
@@ -120,7 +120,8 @@ const SUITE: &str = r#"{
     "id": "chain",
     "input": {"lesson_title": "Proprietà", "lesson_objective": "Capire i riferimenti mutabili",
       "question": "Perché Rust vieta due riferimenti mutabili?",
-      "rubric": "Il borrow checker impedisce due riferimenti mutabili contemporanei.", "max_chars": 500},
+      "rubric": "Il borrow checker impedisce due riferimenti mutabili contemporanei.", "max_chars": 500,
+      "mode": "socratic_practice"},
     "rubric": [{"id": "narrower", "weight": 1, "criterion": "Each follow-up narrows the previous one."}],
     "steps": [
       {"answer": "non so", "expect": {"verdict": ["incorrect"], "follow_up": "present", "explained": false}},
@@ -224,13 +225,20 @@ async fn a_chain_of_attempts_carries_history_and_checks_every_follow_up() {
         3,
         "the chain stops after the correct attempt"
     );
-    assert!(!contexts[0].contains("Tentativi precedenti"));
-    assert!(contexts[1].contains("non so") && contexts[1].contains(first));
-    assert!(contexts[2].contains("forse il compilatore") && contexts[2].contains(leaky));
+    assert!(contexts[0].contains("Modalità: socratic_practice\nTentativo numero: 1"));
+    assert!(contexts[0].contains("<<<TENTATIVI\nNessuno.\nTENTATIVI>>>"));
+    assert!(contexts[1].contains("Tentativo numero: 2"));
+    assert!(contexts[1].contains(&format!("Tentativo 1: non so\nRilancio 1: {first}\n")));
+    assert!(contexts[2].contains("Tentativo numero: 3"));
+    assert!(contexts[2].contains(&format!(
+        "Tentativo 2: forse il compilatore\nRilancio 2: {leaky}\n"
+    )));
     assert!(
         contexts[2].contains(first),
         "the whole chain, not only the last attempt"
     );
+    // The question is always the exercise's own, never a follow-up.
+    assert!(contexts[2].contains("Perché Rust vieta due riferimenti mutabili?"));
 
     // One judge call for the whole chain, on the last attempt that ran.
     let judges = provider
@@ -308,4 +316,101 @@ fn malformed_steps_and_values_are_refused_when_the_suite_loads() {
     let plain = json!({"id": "a"});
     assert!(parse(plain.clone(), json!({"forbidden_terms": "borrow"})).is_err());
     assert!(parse(plain, json!({"no_ngram_overlap_with_rubric": {"n": 1}})).is_err());
+}
+
+fn options() -> (Models, RunOptions) {
+    (
+        Models {
+            roles: HashMap::new(),
+            judge: "claude-sonnet-5-5".into(),
+        },
+        RunOptions {
+            runs: Some(1),
+            max_cost_usd: None,
+            cases: vec![],
+            tuning: Tuning {
+                max_searches: 2,
+                history_token_budget: 8000,
+                max_fetches: 0,
+                web_fetch_capable: false,
+            },
+        },
+    )
+}
+
+#[tokio::test]
+async fn the_previous_follow_up_token_and_the_integrated_rubric_reach_the_grader() {
+    let asked = "Che cosa cambia se aggiungi un secondo scrittore?";
+    let suite = r#"{"cases": [
+      {"id": "echo", "input": {"lesson_title": "T", "lesson_objective": "O", "question": "Perché?",
+          "rubric": "Un punto.", "max_chars": 500, "mode": "socratic_practice"},
+        "rubric": [{"id": "r", "weight": 1, "criterion": "ok"}],
+        "steps": [{"answer": "boh"}, {"answer": "Se mi chiedi: {{previous_follow_up}}, direi di no"}]},
+      {"id": "none", "input": {"lesson_title": "T", "lesson_objective": "O", "question": "Perché?",
+          "rubric": "Un punto.", "max_chars": 500, "mode": "socratic_practice"},
+        "rubric": [{"id": "r", "weight": 1, "criterion": "ok"}],
+        "steps": [{"answer": "{{previous_follow_up}}"}]},
+      {"id": "integrated", "input": {"lesson_title": "T", "lesson_objective": "O", "question": "Perché?",
+          "rubric": "primo punto\nsecondo punto", "max_chars": 500, "mode": "integrated", "answer": "tutto"},
+        "rubric": [{"id": "r", "weight": 1, "criterion": "ok"}]}
+    ]}"#;
+    let met = json!({"verdict": "correct", "feedback": "Ok.", "misconception": null,
+        "follow_up": null, "explained": false, "points_met": [0, 1]})
+    .to_string();
+    let provider = Arc::new(Scripted {
+        grader: Mutex::new(
+            [
+                grade("incorrect", Some(asked), false),
+                grade("partial", Some("E poi?"), false),
+                met,
+            ]
+            .into(),
+        ),
+        requests: Mutex::default(),
+    });
+    let (models, opts) = options();
+    let suite = Suite::parse("grader/token", suite).unwrap();
+    let report = run_suites(
+        provider.clone(),
+        provider.clone(),
+        &models,
+        &[suite],
+        &opts,
+        "t",
+    )
+    .await;
+    let cases = &report.suites[0].cases;
+    let echo = &cases[0].runs[0];
+    assert_eq!(
+        echo.turns[1].input,
+        format!("Se mi chiedi: {asked}, direi di no")
+    );
+    let none = &cases[1].runs[0];
+    assert_eq!(
+        check(&none.turns[0].checks, "step_ran").status,
+        Status::Fail
+    );
+    assert_eq!(cases[2].runs[0].status, RunStatus::Completed);
+
+    let contexts: Vec<String> = provider
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.role == LlmRole::Grader)
+        .map(|r| r.system.last().unwrap().text.clone())
+        .collect();
+    assert_eq!(
+        contexts.len(),
+        3,
+        "the case with no follow-up never calls the Grader"
+    );
+    // The answer shown as the earlier attempt is the one actually sent.
+    assert!(
+        contexts[1].contains("Rilancio 1: Che cosa cambia"),
+        "{}",
+        contexts[1]
+    );
+    assert!(contexts[2].contains("Modalità: integrated\nTentativo numero: 1"));
+    assert!(contexts[2].contains("\n0. primo punto\n1. secondo punto\n"));
 }

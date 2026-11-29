@@ -10,6 +10,8 @@ use domain::{
     RepositoryError, Secret, TopicRepository, UserId, derive_flashcard_outcome,
 };
 use serde_json::Value;
+
+use crate::grader::GraderMode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -248,12 +250,13 @@ impl AttemptService {
             with_key(
                 user,
                 key,
-                self.grader.grade(lesson, exercise, text, language),
+                self.grader
+                    .grade(lesson, exercise, text, language, &GraderMode::Standard),
             ),
         )
         .await
         {
-            Ok(Ok(grade)) => Some(grade),
+            Ok(Ok(graded)) => Some(graded.grade),
             Ok(Err(e)) => {
                 tracing::warn!(lesson = %lesson.id, block = exercise.id, error = %grade_error_kind(&e), "grading failed; the answer stays pending");
                 None
@@ -397,6 +400,7 @@ fn grade_error_kind(error: &crate::grader::GradeError) -> &'static str {
         GradeError::CallFailed(code) => code,
         GradeError::Unusable(_) => "unusable answer",
         GradeError::NoRubric => "no rubric",
+        GradeError::InvalidMode(_) => "invalid mode",
         GradeError::Prompt(_) => "prompt template",
     }
 }

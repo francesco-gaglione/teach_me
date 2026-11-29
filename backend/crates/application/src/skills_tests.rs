@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use domain::{
     BranchDraft, BranchStatus, SkillDraft, SkillKey, SkillLevel, SkillRepository, SkillStatus,
-    SkillStructure, SkillTree, SkillsState, TargetLevel, Topic, TopicCompletion, TopicEventPayload,
-    TopicId, TopicMode, TopicRepository, TopicTitle, UserId,
+    SkillStructure, SkillTree, SkillsStamps, SkillsState, TargetLevel, Topic, TopicCompletion,
+    TopicEventPayload, TopicId, TopicMode, TopicRepository, TopicTitle, UserId,
 };
 use time::macros::datetime;
 
@@ -80,10 +80,26 @@ impl Fixture {
             .replace_tree(USER, self.topic, tree.branches())
             .await
             .unwrap();
-        self.repo
-            .update_skills_state(USER, self.topic, state)
-            .await
-            .unwrap();
+        self.set_state(state).await;
+    }
+
+    /// Writes the state the way the flows would, with a version and the
+    /// timestamps that go with it.
+    async fn set_state(&self, state: SkillsState) {
+        let at = datetime!(2026-11-08 10:00:00 UTC);
+        let stamps = SkillsStamps {
+            version: matches!(state, SkillsState::Proposed | SkillsState::Confirmed).then_some(1),
+            proposed_at: matches!(state, SkillsState::Proposed | SkillsState::Confirmed)
+                .then_some(at),
+            confirmed_at: (state == SkillsState::Confirmed).then_some(at),
+        };
+        let from = self.topic().await.skills_state;
+        assert!(
+            self.repo
+                .transition_skills_state(USER, self.topic, from, state, stamps, at)
+                .await
+                .unwrap()
+        );
     }
 
     async fn set_level(&self, key: &str, n: u8) {
@@ -274,6 +290,37 @@ async fn confirming_works_in_standard_mode_too() {
 }
 
 #[tokio::test]
+async fn confirm_aimed_at_an_older_version_is_a_conflict() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Proposed).await;
+    // Version 2 is the open one now (a mission change regenerated the map).
+    f.set_state(SkillsState::Generating).await;
+    let at = datetime!(2026-11-09 10:00:00 UTC);
+    f.repo
+        .transition_skills_state(
+            USER,
+            f.topic,
+            SkillsState::Generating,
+            SkillsState::Proposed,
+            SkillsStamps {
+                version: Some(2),
+                proposed_at: Some(at),
+                confirmed_at: None,
+            },
+            at,
+        )
+        .await
+        .unwrap();
+    let r = f.skills.confirm(USER, f.topic, Some(1)).await;
+    assert!(
+        matches!(r, Err(AppError::Conflict(ConflictReason::SkillsNotOpen))),
+        "{r:?}"
+    );
+    assert_eq!(f.topic().await.skills_state, SkillsState::Proposed);
+    f.skills.confirm(USER, f.topic, Some(2)).await.unwrap();
+}
+
+#[tokio::test]
 async fn confirm_refuses_what_is_not_open() {
     let f = fixture().await;
     let conflict = |r: Result<_, AppError>| {
@@ -284,10 +331,7 @@ async fn confirm_refuses_what_is_not_open() {
     };
     // Nothing proposed yet, and the decomposition being generated.
     conflict(f.skills.confirm(USER, f.topic, Some(1)).await);
-    f.repo
-        .update_skills_state(USER, f.topic, SkillsState::Generating)
-        .await
-        .unwrap();
+    f.set_state(SkillsState::Generating).await;
     conflict(f.skills.confirm(USER, f.topic, Some(1)).await);
     // A version other than the open one, then a second confirmation.
     f.store(&flat_tree(), SkillsState::Proposed).await;
@@ -417,4 +461,143 @@ async fn tutoring_changes_validate_and_a_same_value_is_a_noop() {
             .iter()
             .all(|e| !matches!(e.payload, TopicEventPayload::TopicUpdated(_)))
     );
+}
+
+#[tokio::test]
+async fn the_map_returns_the_stored_version_and_timestamps_and_confirm_sets_the_time() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Proposed).await;
+    let proposed = f.skills.map(USER, f.topic).await.unwrap();
+    let at = datetime!(2026-11-08 10:00:00 UTC);
+    assert_eq!(
+        (
+            proposed.version,
+            proposed.proposed_at,
+            proposed.confirmed_at
+        ),
+        (Some(1), Some(at), None)
+    );
+    f.skills.confirm(USER, f.topic, Some(1)).await.unwrap();
+    let confirmed = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(
+        (
+            confirmed.version,
+            confirmed.proposed_at,
+            confirmed.confirmed_at
+        ),
+        (Some(1), Some(at), Some(at))
+    );
+    let generating = fixture().await;
+    let map = generating.skills.map(USER, generating.topic).await.unwrap();
+    assert_eq!(
+        (map.version, map.proposed_at, map.confirmed_at),
+        (None, None, None)
+    );
+}
+
+async fn store_branches(f: &Fixture, branches: &[domain::SkillBranch], state: SkillsState) {
+    f.repo.replace_tree(USER, f.topic, branches).await.unwrap();
+    f.set_state(state).await;
+}
+
+#[tokio::test]
+async fn a_branch_whose_skills_all_moved_away_is_not_returned() {
+    let f = fixture().await;
+    let two = |a: [&str; 3], b: [&str; 3]| {
+        SkillTree::tree(vec![
+            BranchDraft {
+                key: "basics".into(),
+                name: "Basics".into(),
+                skills: a.map(draft).to_vec(),
+            },
+            BranchDraft {
+                key: "advanced".into(),
+                name: "Advanced".into(),
+                skills: b.map(draft).to_vec(),
+            },
+        ])
+        .unwrap()
+    };
+    let first = two(["a", "b", "g"], ["c", "d", "h"]);
+    // "c" moves to basics; "d" and "h" are dropped: advanced keeps retired skills only.
+    let second = SkillTree::tree(vec![
+        BranchDraft {
+            key: "basics".into(),
+            name: "Basics".into(),
+            skills: ["a", "b", "g", "c"].map(draft).to_vec(),
+        },
+        BranchDraft {
+            key: "other".into(),
+            name: "Other".into(),
+            skills: ["e", "f", "i"].map(draft).to_vec(),
+        },
+    ])
+    .unwrap();
+    let merged = crate::skill_version::merge(first.branches(), &second);
+    assert!(merged.iter().any(|b| b.key.as_str() == "advanced"));
+    store_branches(&f, &merged, SkillsState::Confirmed).await;
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    let keys: Vec<&str> = map.branches.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, vec!["basics", "other"]);
+    // The skills stay stored.
+    let stored = f.repo.branches(USER, f.topic).await.unwrap();
+    assert!(stored.iter().any(|b| b.key.as_str() == "advanced"));
+}
+
+#[tokio::test]
+async fn a_returned_branch_lists_retired_skills_after_the_active_ones() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    let mut branches = f.repo.branches(USER, f.topic).await.unwrap();
+    // The first skill is retired in place, so it is stored before the rest.
+    let mut retired = branches[0].skills[0].clone();
+    retired.status = SkillStatus::Retired;
+    f.repo.update_skill(USER, f.topic, &retired).await.unwrap();
+    branches.clear();
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    let order: Vec<(&str, SkillStatus)> = map.branches[0]
+        .skills
+        .iter()
+        .map(|s| (s.skill.key.as_str(), s.skill.status))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("b", SkillStatus::Active),
+            ("c", SkillStatus::Active),
+            ("d", SkillStatus::Active),
+            ("a", SkillStatus::Retired),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn while_generating_after_a_change_version_and_stamps_are_null_but_branches_stay() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    let at = datetime!(2026-11-08 10:00:00 UTC);
+    let from = f.topic().await.skills_state;
+    let stamps = SkillsStamps {
+        version: Some(1),
+        proposed_at: Some(at),
+        confirmed_at: Some(at),
+    };
+    assert!(
+        f.repo
+            .transition_skills_state(USER, f.topic, from, SkillsState::Generating, stamps, at)
+            .await
+            .unwrap()
+    );
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.status, MapStatus::Generating);
+    assert_eq!(
+        (map.version, map.proposed_at, map.confirmed_at),
+        (None, None, None)
+    );
+    assert_eq!(map.branches.len(), 1);
+    let r = f.skills.confirm(USER, f.topic, Some(1)).await;
+    assert!(matches!(
+        r,
+        Err(AppError::Conflict(ConflictReason::SkillsNotOpen))
+    ));
 }

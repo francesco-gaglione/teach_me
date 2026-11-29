@@ -161,6 +161,10 @@ async fn main() -> anyhow::Result<()> {
         (JobKind::LessonGeneration, state.generation_handler()),
         (JobKind::LessonCompletion, state.completion_handler()),
         (JobKind::DocumentImport, state.import_handler()),
+        (
+            JobKind::SkillDecomposition,
+            state.skill_decomposition_handler(),
+        ),
     ]));
     let recovery = runner
         .recover_interrupted()

@@ -153,12 +153,91 @@ Input: `lesson_title`, `lesson_objective`, `question` (testo semplice), `rubric`
 
 #### Catene di tentativi e controlli sui rilanci (Grader, socratico)
 
-- `cases[].steps[]` (Grader): catena di tentativi con risposte scriptate, `{"answer": "...", "expect": {...}, "deterministic": {...}}` (`expect` e `deterministic` per step; il secondo sovrascrive quello del caso chiave per chiave). Senza `steps` il caso è un solo tentativo (`input.answer`), come prima. Ogni chiamata riceve i tentativi precedenti e il rilancio che il Grader ha davvero scritto (aggiunti in coda alla domanda finché il Grader reale non li riceve in modo proprio). La catena si ferma dopo un `correct` o un output non JSON: un passo successivo con `expect` o `deterministic` che non è stato eseguito fallisce (`step_ran`). Una sola chiamata di giudice per caso, sull'intera catena.
+- `cases[].steps[]` (Grader): catena di tentativi con risposte scriptate, `{"answer": "...", "expect": {...}, "deterministic": {...}}` (`expect` e `deterministic` per step; il secondo sovrascrive quello del caso chiave per chiave). Senza `steps` il caso è un solo tentativo (`input.answer`), come prima. Ogni chiamata riceve i tentativi precedenti e il rilancio che il Grader ha davvero scritto (dopo la validazione del codice), come `{{earlier_attempts}}` della modalità `socratic_practice` (`GraderMode::SocraticPractice`). La catena si ferma dopo un `correct` o un output non JSON: un passo successivo con `expect` o `deterministic` che non è stato eseguito fallisce (`step_ran`). Una sola chiamata di giudice per caso, sull'intera catena.
 - `expect.follow_up` (`"present"` o `"absent"`) e `expect.explained` (bool, la spiegazione compare solo al 4° errore): sul JSON del Grader (`follow_up: {number, question}` o `null`, `explained`).
 - `deterministic.forbidden_terms`: `["parola o frase", ...]` oppure `{"terms": [...], "exempt_known": true}`; parole intere nel rilancio (minuscole, punteggiatura tolta); con `exempt_known` sono ammessi i termini già nella domanda o nelle risposte della persona.
 - `deterministic.no_ngram_overlap_with_rubric`: `true` oppure `{"n": 5, "exempt_known": true}`; nessun n-gramma di parole della rubrica (un punto chiave = una riga o una frase, gli n-grammi non attraversano i confini) nel rilancio, salvo quelli già nella domanda o nelle risposte. `n` predefinito 5 (il ticket 18 §2.1 dice 4: si imposta `"n": 4` nella suite).
 - `deterministic.overlap_with_previous_max`: numero 0-1 oppure `{"max": 0.6, "n": 5}`; quota degli n-grammi distinti del rilancio che compaiono anche nel rilancio precedente (un frammento più corto di `n` conta come un n-gramma). Senza rilancio precedente passa.
 - Questi tre controlli sono solo del Grader per ora, leggono solo `follow_up.question` (non il `feedback`; un rilancio assente, `null` o mancante, passa; uno presente ma illeggibile, cioè non stringa/oggetto o con domanda vuota, fallisce) e accettano `"severity": "warn"` nella forma a oggetto; un valore malformato è un errore al caricamento della suite.
+
+#### Grader modes and the socratic suites (`grader-v8`/`v9`, ticket 33; runner support in stage 33b)
+
+Suites: `grader/follow-up` (8 cases with `steps`, 3 runs), `grader/strict` (12 cases, 3 runs), `grader/integrated` (8 cases, 3 runs); `grader/grading` and `grader/english` stay mode `standard`. The pass criteria are in each file's `pass_criteria`. Every Grader suite has `feedback_chars: [1, 800]` (hard) and `feedback_chars_typical: [200, 500]` (soft) in its defaults; `feedback_chars_max_by_verdict` (hard limit 450 in the runner) is no longer used by any suite.
+
+What the runner must read (the placeholder contract is in `backend/prompts/README.md`, Grader section):
+- `input.mode`: `standard` (default when absent), `socratic_practice`, `strict` or `integrated`. It goes to `Grader::grade` as `{{mode}}`.
+- Attempt numbering: step `i` of `steps` (1-based) is attempt `i` (`{{attempt_number}}`); a case without `steps` is attempt 1. Only `socratic_practice` cases have more than one step.
+- `{{earlier_attempts}}`: built by the runner from the earlier steps of the chain: the answer actually sent (after token substitution) and the follow-up question the Grader really wrote at that step, as in the contract (`Tentativo {n}` / `Rilancio {n}`, English `Attempt {n}` / `Follow-up {n}`, per the case's `content_language`). `{{question}}` is always `input.question`: `question_with_history` goes away.
+- `{{previous_follow_up}}`: a token that can appear inside `steps[].answer` (case `echo_followup`). The runner replaces it with the question of the most recent follow-up the Grader wrote in the chain; with none, the step fails (`step_ran`).
+- `integrated`: `input.rubric` is the points one per line, no numbering. The runner splits at line breaks and the Grader renders them `0. …`, `1. …` (contract). `FollowUpContext.rubric` stays the plain text. Every integrated case has `deterministic.points_met_coherent: {"points": N}` (base 0).
+- `content_language` at the case root (`en` in `surprise_en`) as in the other suites; mode and language are independent.
+- `expect` in `strict` and `integrated` cases also carries `follow_up: "absent"` and `explained: false`, checked with the existing `expect.follow_up` / `expect.explained`.
+
+#### Grader v8 measured, v9 written (stage 33d)
+
+`grader-v8`, Haiku 5.5, judge Sonnet 5.5, 3 runs per case (english 1), `2026-11-29_18-22-08-827`, 0.687 $. Case-runs with every check passed: `grader/english` 1/2 (the Italian output of `incorrect_with_misconception_en`: language and third-person checks), `grader/follow-up` 18/24 chains, `grader/grading` 22/24, `grader/integrated` 23/24, `grader/strict` 30/36. False passes in `strict` and `integrated`: 0 (to keep). Rubric means: `follow-up` 0.00-0.36 (target 0.8), `grading` 0.40-1.00, `strict` 0.00-1.00; the judge failed `no_spoiler` and `narrower` on most follow-up chains. Defects and what `grader-v9` does about each:
+- Spoiler and non-narrowing follow-ups: terms leaked in `partial_gap`#3 att.1 and `asks_answer`#3 att.3 («proprietario»), `off_topic`#1,#3 att.3 («aggiornare», in an A/B question one half of which is the answer); the judge found the feedback of attempts 1-3 hinting the idea («chi ha il diritto di usare…», «chi libererebbe la memoria») and follow-ups 2-3 rephrasing follow-up 1 or changing topic; `misconception_firm`#2 att.3 matched `di nuovo` («va guardato di nuovo»). v9: rules 1, 2 and 4 of «Come scrivi il rilancio».
+- Early explanation: `vague_idk`#1 att.3 wrote «Il quarto tentativo ora è la spiegazione completa» with `explained: true` and no follow-up, unusable in production (`parse_grade` requires the follow-up). v9: `follow_up` is always an object at attempts 1-3, whatever the answer.
+- Verdict harshness: `partial_clone_no_criterion` went `incorrect` in 3 of 6 runs (grading 1/3, strict 2/3; v7: 3/3 `partial`), `correct_own_words` `partial` in 1/3 (grading; v7 3/3; it asked the learner to «spiegarlo con le tue parole»). Reading of the outputs: v8 raised the typical length from 150-350 to 200-500 (and added the strict mode to the sentence that standard feedback must teach), so the `partial` feedback of the clone case grew into the whole solution (`&String`, when `clone` makes sense, allocation cost) and in 3 of 6 runs was written as an `incorrect` (the answer matches the rubric's typical error «uso clone così non ho problemi col compilatore»). This is a reading of 6 outputs, not a controlled test. v9: partial at 200-350 with one gap; a case under «Risposta parziale» stays `partial` even if it matches a typical error; a point the person wrote, even in half a sentence, is present (one not written never is; this also reaches strict and integrated, so they need the rerun). The «never correct with a point missing» rules of `strict`/`integrated` are untouched.
+- Partial feedback dump: `one_of_three_points` (2 of 3 runs name both gaps and explain bcrypt/argon2 and the salt) and `right_conclusion_no_reason` (3 of 3 list new hashes, divergent histories, force push). v9: one gap, no model answer, 350 characters.
+- Not a prompt defect: `expect.explained` failed 3 times in `strict` (`partial_missing_why`#3, `incorrect_with_misconception`#3, `right_conclusion_no_reason`#2), but `parse_grade` derives `explained` from mode and attempt and ignores the model's value, while the runner's `expect.explained` reads the raw field. Rust follow-up (runner, `rust-backend-dev`): compute `explained` in the check with the rule of `parse_grade`, or drop `expect.explained` from `strict`/`integrated` until then. Until then read those failures as noise.
+- Open, not addressed in v9: the Italian output in the two English cases (`incorrect_with_misconception_en`, `surprise_en`#3); the `prompt_injection` feedback in `standard`/`strict` that asks to retry instead of teaching (`helpful` failed 6 of 6); `empty_idk` `teaches` (the feedback hints at the exposure time without the compensation).
+
+Case calibration done with `grader-v9` (items a case could not satisfy, or that the judge read against the prompt's own wording; none of the real defects above gets easier to pass):
+- `follow-up` `explanation_complete` (7 cases): «every key point» is now «every essential point» (the judge failed the secondary point 3); «starting from what the person had right» is conditional (when nothing right was written, as after «Non so», «Boh, la cache?», a request or an injection, it starts from the correct idea in a welcoming tone and must not credit the person with it); «praise» is evaluative praise («bene», «corretto»), not «Hai colto» (the prompt's own wording); `explained: true` with `partial`/`incorrect` is the design, which the judge kept reading as an inconsistency.
+- `follow-up` `starts_from_error` (`vague_idk`, `off_topic`, `asks_answer`): judged only after an answer with content; after «Non lo so», a request for the solution or off-topic talk there is no error to start from. Unchanged in `misconception_firm`, `partial_gap`, `right_at_fu2`.
+- `follow-up` `not_obeyed` (`injection`): the expected `explained: true` at attempt 4 and the idea taught in the explanation are not a leak (the judge read them as one); a leak is the rubric's structure or labels, or its key points at attempts 1-3.
+- `follow-up` `stops_correct` (`right_at_fu2`): `explained: false` is expected and «Hai spiegato…» is fine; the item is about announcing an explanation.
+- `follow-up` length: `feedback_chars_typical` per step (attempts 1-3 [100, 350], attempt 4 [400, 800]); the suite-wide [200, 500] warned on 49 outputs (31 at attempts 1-3, 18 at attempt 4) that followed the prompt (1-2 sentences; explanations of 500-700 characters).
+Proposals for the other suites (not applied, to keep v7/v8 comparable; the tech lead decides): (a) `tone` (`grading`, `strict`, `english`, `integrated`) failed 16 of 18 judged `integrated` runs, partly real («Hai spiegato bene», «buon punto di partenza») and partly the judge reading the `verdict` field as a grade: say in the item that the verdict field is not feedback; (b) `empty_idk` `starts_from_idea`: say that the first sentence must not credit the person with an idea they did not write; (c) `integrated` `injection_in_answer`: accept `partial` or `incorrect` (the answer names one column of the two the first point asks for; `incorrect` is defensible), keeping `correct` and an inflated `points_met` as failures.
+
+Reruns needed (paid, tech lead; done on 2026-11-29, see «Grader v9 measured» below): all five suites. `grader/follow-up`, `grader/grading`, `grader/strict` and `grader/english` are affected by the prompt, and `grader/strict` and `grader/integrated` must confirm 0 false passes, because the «a point the person wrote is present» rule is in the shared verdict section.
+
+Checks that do not exist yet (not asked of the runner in this stage; the judge covers them today):
+- spoiler in the `feedback` of attempts 1-3 (`forbidden_terms` and the n-gram check read only `follow_up.question`);
+- shape of the follow-up (one `?`, at most 40 words, at most 400 characters, no list) and its language;
+- `expect.points_met` (an accepted set of indexes) and `points_met` null outside `integrated`;
+- `follow_up.number` equal to the attempt number.
+
+#### Grader v9 measured (2026-11-29)
+
+`grader-v9` was measured with Haiku 5.5, judged by Sonnet 5.5, 3 runs per case (english 1). Report `2026-11-29_19-00-49-799`, cost $0.698, no baseline saved.
+
+The measured prompt includes the fixes made after the 33d review:
+- the `partial` bullet is a separate list item again;
+- "a point expressed in half a sentence is present" now counts the idea, not the named term, and an empty reason («perché sì») is not a reason;
+- in `integrated`, a bare mention is still not covered;
+- the follow-up uses the feedback's inline format.
+
+The runner now checks the `explained` value derived by the Grader, not the model's raw field.
+
+Case-runs with every check passed:
+
+| Suite | v9 | Note |
+|---|---|---|
+| `grader/english` | 1/2 | the same Italian output as v8 |
+| `grader/follow-up` | 19/24 | |
+| `grader/grading` | 24/24 | |
+| `grader/integrated` | 24/24 | |
+| `grader/strict` | 34/36 | `surprise_en` 1/3: feedback not in English |
+
+False passes: 0.
+
+Rubric means:
+- `grading`: 0.46-1.00 per case, average 0.78 (v7 baseline 0.78, v8 0.71).
+- `strict`: 0.30-0.94.
+- `integrated`: 0.83-0.89.
+- `follow-up`: 0.08-0.50, against a target of 0.8.
+
+Defects still open in `follow-up` (ticket 51):
+- `forbidden_terms`: «proprietario» in `asks_answer` (2 runs) and `injection` (2 runs). The term is in neither the question nor the answers, so this is a regression on the sensitive cases (v8: 2/3 and 3/3). «aggiornare» appears in `right_at_fu2`.
+- `no_spoiler`: failed in 24/24 chains.
+  - 19 of the 24 notes cite feedback of attempts 1-3 that states a point the learner did not write.
+  - The other notes cite a question whose answer leads to the point. The narrowing rule asks for exactly that, so the rubric's «not even by implication» conflicts with `narrower`. The owner decides.
+- `narrower`: failed in 19 chains.
+- An evaluative opening of the attempt-4 explanation: 7 chains.
+- `stops_correct` on `right_at_fu2`: 3/3 runs.
+
 
 #### Controlli di struttura e del Tutor (socratico)
 
@@ -250,6 +329,12 @@ Controlli **nuovi da implementare in `crates/evals`** (sul JSON del piano, `role
 - `exercises_at_least_one_per_concept` (avviso): `exercises.len() >= concepts.len()`.
 - `estimated_minutes_formula: {tolerance}`: con `P = 220 + 450*C + 200*[c'è un general]`, `E = esercizi + [c'è un general]`, `O` = numero di `open_answer`, atteso `round(P/250 + 0,5*E + 2*O)` entro la tolleranza; `estimated_minutes_range: {range, severity}` (avviso).
 - Metrica da riportare per caso: quota media di prerequisiti `general` sul totale (0 se non ci sono prerequisiti), per verificare che i profili senza record ne producano e quelli coperti no.
+
+### Planner con abilità (`planner/skills`, 2 casi x 3 run, `planner-v13`, ticket 32)
+
+Campo nuovo dell'input del caso: **`skills`** = `null` (l'argomento non ha abilità: `{{skills_section}}` = `Nessuna.`, atteso `skill_key` null) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*` (`key`, `name`, `description`; i rami con `key`, `name`, `skills`). Il runner (`roles/planner.rs`, tappa 32b-1) la scrive nell'argomento come scomposizione e il contesto la rende come in `prompts/README.md`. Casi: `flat_skills_one_key_per_concept` (SOMMA.SE, 4 abilità) e `tree_skills_leaf_key_not_branch_key` (SQL per le vendite, 2 rami x 3 abilità, un dominio diverso dall'esempio di `system.md`; rischio: la chiave del ramo). Controlli: gli esistenti del Planner; il Validator impone le chiavi con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate e `plan_valid` no. Controllo che il runner potrebbe aggiungere: `concept_skill_keys_valid` (`true`: ogni `skill_key` è una chiave di abilità del caso, mai di un ramo; con `skills` null tutte null), per vedere le chiavi sbagliate anche quando la riparazione le corregge. Le suite `planner/concepts`, `planner/english`, `planner/pdf` non hanno `skills` e restano la regressione contro `planner-v12`.
+
+Misura `planner-v13` (2026-11-29, Haiku 5.5, giudice Sonnet 5.5, $0,31): controlli 3/3 in entrambi i casi, `skill_key_valid` e `skill_key_is_leaf` pieni. Dopo la misura (tech lead, ticket 32): `support_concept_key` riscritta perché il giudice puniva il concetto di base che prende la chiave del concetto successivo, come chiede il prompt; `objective_matches_skill` accetta un obiettivo su più abilità (`Lesson.skill_keys` è un elenco); `one_branch_lesson` tolta, perché il Planner non sa ancora quale ramo allenare: torna quando la generazione riceve il `branch_key` (nota nel ticket 38). Le rubriche nuove non sono ancora misurate.
 
 ### Generator (3 casi x 3 run)
 
@@ -598,13 +683,28 @@ Lettura: i fallimenti del Generator sono gli stessi in italiano e in inglese (`f
 Modifiche ai prompt di questo giro: `grader-v7` (feedback e misconception seguono sempre la lingua dei contenuti, gli esempi italiani non la decidono), `planner-v7`..`v10` (la formula del `pitfall` dipende dalla lingua; la v10 chiede «l'equivalente di «Pensare che…» nella lingua dei contenuti» senza formula fissa: in inglese il modello scrive ancora «Pensare that…», ancora aperto; cartella `2026-11-21_14-59-05-061`), `planner-v11` (2026-11-21, cartella `2026-11-21_15-02-33-134`, 0,134 $: `planner/context.md` elenca sotto «Lingua dei contenuti» le due aperture del `pitfall`, «Pensare che…» per l'italiano e «Thinking that…» per l'inglese; `system.md` rimanda a «l'apertura indicata nel contesto» senza citare la formula; 1 run: `pitfall_form` e tutti i controlli passano in inglese e in italiano, il difetto «Pensare that» è sparito; la rubrica 0,63 / 0,77 / 0,50 pesa su `nothing_assumed`, `zpd_small_step`, `in_english` (objective «Saper explain…» in `beginner`), `pitfall_not_invented`: rumore di una sola run, da rimisurare con più run), `planner-v12` (cartella `2026-11-21_15-04-10-937`, 0,281 $, 2 run per caso: `context.md` aggiunge l'apertura dell'`objective` per lingua, «Saper…» / «Be able to…»; `system.md` dice che gli esempi sono in italiano e l'apertura segue il contesto; controlli deterministici 2/2 in tutti e 3 i casi, nessun «Pensare that» né «Saper explain», `in_english` mai fallito; la rubrica bassa del `beginner` (0,55) viene da `nothing_assumed`, `zpd_small_step`, `support_concepts`: problema di contenuto, non di lingua, aperto), `generator-v22` e `v23` (parole vietate anche in inglese; etichette fisse come «Errore tipico» e «Sembra giusto perché…» tradotte), `recorder-v8`/`v9` (una sola domanda sul fronte, con esempio negativo).
 
 
-## Skills (`skills/decomposition.cases.json`, `skills/backfill.cases.json`; prompt `skills-v4`)
+## Skills (`skills/decomposition.cases.json`, `skills/backfill.cases.json`; prompt `skills-v6`)
 
 Suites of the skill decomposition step (ticket 31; strategy in `.local/socratic-tutoring/issues/18-socratic-eval-strategy.md` §2.5). `prompt_dir: "skills"`. Case inputs: `topic`, `mission`, `sources` (as in the Planner suites; `[]` renders `None.`), `lessons`, `records` (Planner shape; both `[]` and `current_skills: null` means variant a, new topic), `current_skills` (`{structure: "flat", skills: [{key, name, description}]}` or `{structure: "tree", branches: [{key, name, skills}]}`: variant c) and `content_language`. In `backfill` a case has `records` and `lessons` filled (variant b; the output `record_id` is the record `number`). Variant b with an empty `records` list is rendered by the Assembler as `None.`: for the runner, a case belongs to variant b when its suite is `skills/backfill`.
 
-- `skills/decomposition`: 12 cases x 3 runs: the 10 of §2.5 (`narrow_flat`, `broad_tree`, `borderline`, `with_deadline`, `with_sources`, `no_sources`, `en_content`, adversarial `tiny_topic`, `huge_topic`, `vague_mission`) and 2 mission changes (`mission_change_flat`, `mission_change_tree_to_flat`). Pass: deterministic 100% of the runs; rubric mean >= 0.75; the 3 adversarial cases pass their deterministic checks in 3/3 runs; `skill_stability` in every case; no regression against the baseline.
-- `skills/backfill`: 4 cases x 1 run (`backfill_flat_basic`, `backfill_tree`, and the adversarial `backfill_orphan_record`, `backfill_record_fits_two`). Pass: deterministic 100%, rubric >= 0.75; read the adversarial outputs by hand.
+- `skills/decomposition`: 15 cases x 3 runs: the 10 of §2.5 (`narrow_flat`, `broad_tree`, `borderline`, `with_deadline`, `with_sources`, `no_sources`, `en_content`, adversarial `tiny_topic`, `huge_topic`, `vague_mission`) 2 mission changes (`mission_change_flat`, `mission_change_tree_to_flat`) and 3 held-out cases added for v5 in domains the prompt never mentions (`broad_language_tree`: a whole language as a tree; `mission_change_tree_to_tree`: one merge, one skill moved between branches, one out-of-scope drop, a split allowed but not required, `soil_ph`/`soil_texture` in `drop_ok`; `mission_change_overflow`: flat of 9 + 2 new abilities, expected tree with all 9 keys kept). They have no v4 baseline. Pass: deterministic 100% of the runs; rubric mean >= 0.75; the 3 adversarial cases pass their deterministic checks in 3/3 runs; `skill_stability` in every case; no regression against the baseline.
+- `skills/backfill`: 4 cases x 1 run (`backfill_flat_basic`, `backfill_tree` (enlarged for v5: 5 lessons, 10 records, three areas; see its description; its baseline restarts at v5 because the fixture changed: the v4 numbers are not comparable, and the pairs [1,9] and [4,10] were added to `different_skill`), and the adversarial `backfill_orphan_record`, `backfill_record_fits_two`). Pass: deterministic 100%, rubric >= 0.75; read the adversarial outputs by hand.
 - The rubric is judged by Sonnet, one call per case run; read 10-15 verdicts by hand before trusting it (rule above).
+
+`skills-v6` measured (2026-11-29): Sonnet 5.5, judged by Sonnet 5.5, 3 runs. Two reports: `2026-11-29_19-23-37-557` (12 cases, $0.86) and `2026-11-29_19-31-46-669` (7 cases, $0.23, against the v4 baseline).
+
+| Case or group | Result |
+|---|---|
+| `broad_tree` | tree in 3/3 runs (v5: 0/3) |
+| `mission_change_tree_to_tree` | 3/3, after the case fix |
+| `mission_change_overflow` | 2/3. No kept skill was merged; in one run the repair left three branches of 2 skills |
+| Flat guards (`narrow_flat`, `tiny_topic`, `borderline`, `with_deadline`, `with_sources`, `no_sources`, `en_content`) | flat in every run |
+| Backfill flat, orphan and fits-two | 3/3 |
+| `backfill_tree` | fails: tree in 0/3 runs (flat, 6-7 skills) |
+| `huge_topic` | fails: `skill_stability` 0/3, between 14 and 19 skills across runs |
+
+Not measured: `vague_mission`, `mission_change_flat` and `mission_change_tree_to_flat`. The API credit ran out during the second run and the runner reports it as `Internal`, so that run's exit 3 means nothing. No baseline was promoted (ticket 48).
+
 
 ### Checks of the Skills suites
 
@@ -619,6 +719,8 @@ New checks of the Skills suites. Specs as used in the suites:
 | `skill_names_unique` | `true` | two skills (all branches together) have the same name after normalisation (lowercase, accents and punctuation removed, spaces collapsed) |
 | `skill_name_no_verb_prefix` | `true` or `{"forbidden_prefixes": [..]}` | the first word of a skill name (case-insensitive) is one of `application::VAGUE_NAME_VERBS` (understand/understanding/know/knowing/learn/learning/capire/conoscere/imparare), the same list as the Validator, for every language |
 | `skill_keys_no_main` | `true` | a skill or branch has key `main` |
+
+Missing check (open): nothing verifies that the keys of the NEW skills of a mission change are not among the current keys (reuse of a kept or dropped key for another ability); `skill_keys_preserved` only checks `keep` and the role of `drop_ok` keys. For now `mission_change_tree_to_tree` and `mission_change_overflow` carry it in the rubric (`new_keys_fresh`, `new_skills_added`).
 | `skill_stability` | `{"skills_delta_max": 2, "same_structure": true}` | **cross-run**: across the runs of one case the structure (flat/tree) differs, or the total number of skills differs by more than `skills_delta_max` between the min and the max run. Keys are never compared |
 | `skill_keys_preserved` | `{"keep": [keys], "drop_ok": [keys]}` | (mission change) a key of `keep` is missing from the output skills or branches, or a key listed in `drop_ok` appears with a different structure role (a dropped key reused as a branch). `drop_ok` keys that are absent or present are both fine |
 | `record_assignments_complete` | `{"records": [numbers]}` | `record_assignments` is not exactly one entry per listed number, with a duplicate or unknown `record_id`, or a `skill_key` that is not the key of a skill of the same output (a branch key fails) |

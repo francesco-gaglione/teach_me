@@ -788,3 +788,941 @@ async fn a_research_never_touches_the_uploaded_documents_and_the_model_sees_thei
     let second = &requests[1].system[1].text;
     assert!(second.contains(BOOK), "the web source is listed for reuse");
 }
+
+// ---- the skill_decomposition job that follows a research ----
+
+fn skills_output(first_name: &str) -> String {
+    let skill = |i: usize, name: &str| json!({"key": format!("k{i}"), "name": name, "description": "Answer one question about it."});
+    let mut skills = vec![skill(0, first_name)];
+    skills.extend((1..6).map(|i| skill(i, &format!("Predict outcome {i}"))));
+    json!({"structure": "flat", "skills": skills, "branches": [], "record_assignments": []})
+        .to_string()
+}
+
+impl Fixture {
+    fn skills_handler(&self) -> Arc<crate::RunSkillDecomposition> {
+        Arc::new(crate::RunSkillDecomposition::new(
+            self.repo.clone(),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            crate::SkillDecomposer::new(self.llm.clone(), crate::prompts::skill_prompts()),
+            self.clock.clone(),
+        ))
+    }
+
+    /// A runner with the research handler (which queues the decomposition)
+    /// and, when `with_skills`, the decomposition handler.
+    fn research_runner(&self, with_skills: bool) -> JobRunner {
+        let research = Arc::new(
+            RunResearch::new(
+                self.repo.clone(),
+                self.repo.clone(),
+                self.repo.clone(),
+                self.repo.clone(),
+                self.events.clone(),
+                self.llm.clone(),
+                ResearcherPrompts::embedded(),
+                self.clock.clone(),
+                Arc::new(crate::fakes::SeqIds::default()),
+                ResearchSettings::default(),
+            )
+            .with_skill_decomposition(self.jobs.clone()),
+        );
+        let runner = JobRunner::new(
+            self.jobs.clone(),
+            JobSettings {
+                max_concurrent: 1,
+                job_timeout: Duration::from_secs(30),
+                max_attempts: 3,
+                store_retry_delay: Duration::from_millis(1),
+            },
+        )
+        .with_handler(JobKind::Research, research);
+        if with_skills {
+            runner.with_handler(JobKind::SkillDecomposition, self.skills_handler())
+        } else {
+            runner
+        }
+    }
+
+    fn jobs_of(&self, kind: JobKind) -> Vec<Job> {
+        let s = self.repo.0.lock().unwrap();
+        let mut jobs: Vec<Job> = s.jobs.iter().filter(|j| j.kind == kind).cloned().collect();
+        jobs.sort_by_key(|j| (j.created_at, j.id));
+        jobs
+    }
+
+    fn skills_state(&self) -> domain::SkillsState {
+        let s = self.repo.0.lock().unwrap();
+        s.topics
+            .iter()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .skills_state
+    }
+
+    fn set_mode(&self, mode: domain::TopicMode) {
+        let mut s = self.repo.0.lock().unwrap();
+        s.topics
+            .iter_mut()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .tutoring_mode = mode;
+    }
+
+    fn stored_skill_count(&self) -> usize {
+        let s = self.repo.0.lock().unwrap();
+        s.skill_trees
+            .iter()
+            .filter(|(t, _)| *t == self.topic)
+            .flat_map(|(_, b)| b.iter())
+            .map(|b| b.skills.len())
+            .sum()
+    }
+
+    fn skill_event_kinds(&self) -> Vec<String> {
+        self.kinds()
+            .into_iter()
+            .filter(|k| k.starts_with("skills_"))
+            .collect()
+    }
+}
+
+fn research_script() -> Vec<Step> {
+    let reply = answer(&[resource("https://DOC.rust-lang.org/book#intro")], false);
+    searched(
+        "rust ownership",
+        &[BOOK, AXUM],
+        format!("```json\n{reply}\n```"),
+    )
+}
+
+#[tokio::test]
+async fn a_finished_research_queues_the_decomposition_and_the_topic_shows_generating() {
+    let f = fixture(vec![research_script()]).await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(false);
+    assert!(runner.run_next().await.unwrap());
+
+    let queued = f.jobs_of(JobKind::SkillDecomposition);
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].status, JobStatus::Queued);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    // The research is done and stays done: only the skills are pending.
+    assert_eq!(f.topic_state(), TopicState::Ready);
+    assert_eq!(f.jobs_of(JobKind::Research)[0].status, JobStatus::Succeeded);
+    assert!(
+        f.kinds()
+            .contains(&"job:skill_decomposition:queued".to_owned())
+    );
+
+    // The map says which job is generating it.
+    let skills = crate::SkillService::new(
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+    )
+    .with_jobs(f.jobs.clone());
+    let map = skills.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    assert_eq!(map.status, crate::MapStatus::Generating);
+    assert_eq!(map.job_id, Some(queued[0].id));
+}
+
+#[tokio::test]
+async fn in_socratic_mode_the_decomposition_is_proposed_and_announced_to_confirm() {
+    let f = fixture(vec![
+        research_script(),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.researching();
+    f.set_mode(domain::TopicMode::Socratic);
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert!(runner.run_next().await.unwrap());
+
+    let job = f.jobs_of(JobKind::SkillDecomposition).remove(0);
+    assert_eq!(job.status, JobStatus::Succeeded);
+    assert_eq!(job.result, Some(JobResult::Empty));
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.stored_skill_count(), 6);
+    assert_eq!(f.skill_event_kinds(), ["skills_proposed"]);
+    // The prompt of the variant for a topic with no skills, from the saved mission.
+    let requests = f.requests();
+    assert_eq!(requests[1].trace_label, "skills.decompose");
+    assert!(
+        requests[1].system[1]
+            .text
+            .contains("Voglio leggere codice axum")
+    );
+    assert!(
+        f.steps()
+            .ends_with(&["decomposing".to_owned(), "saving".to_owned()])
+    );
+    assert!(f.messages().iter().all(|m| m.chars().count() <= 80));
+    // The topic change comes before the event that asks the app to re-read.
+    let kinds = f.kinds();
+    let topic = kinds.iter().rposition(|k| k.starts_with("topic:")).unwrap();
+    let proposed = kinds.iter().position(|k| k == "skills_proposed").unwrap();
+    assert!(topic < proposed, "{kinds:?}");
+}
+
+#[tokio::test]
+async fn in_standard_mode_the_decomposition_is_saved_with_no_one_asked_to_confirm() {
+    let f = fixture(vec![
+        research_script(),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.researching();
+    f.set_mode(domain::TopicMode::Standard);
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert!(runner.run_next().await.unwrap());
+
+    // Stays `proposed` (folders-topics.md section 1): switching to socratic
+    // later goes straight to the confirmation.
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.stored_skill_count(), 6);
+    assert_eq!(f.skill_event_kinds(), ["skills_proposed"]);
+}
+
+#[tokio::test]
+async fn warnings_are_logged_and_counted_in_the_saving_step() {
+    // A name that starts with a vague verb survives the repair: accepted, flagged.
+    let vague = skills_output("Understand lifetimes");
+    let f = fixture(vec![research_script(), text(vague.clone()), text(vague)]).await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert!(runner.run_next().await.unwrap());
+
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    let messages = f.messages();
+    assert!(
+        messages.iter().any(|m| m.contains("1 da rivedere")),
+        "{messages:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_decomposition_leaves_the_research_intact_and_can_be_retried() {
+    let bad = json!({"structure": "flat", "skills": [], "branches": [], "record_assignments": []})
+        .to_string();
+    let f = fixture(vec![
+        research_script(),
+        text(bad.clone()),
+        text(bad),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert!(runner.run_next().await.unwrap());
+
+    let failed = f.jobs_of(JobKind::SkillDecomposition).remove(0);
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert_eq!(
+        failed.error.as_ref().unwrap().code,
+        JobErrorCode::InvalidOutput
+    );
+    // The research was not undone, and the topic still reads "generating".
+    assert_eq!(f.jobs_of(JobKind::Research)[0].status, JobStatus::Succeeded);
+    assert_eq!(f.topic_state(), TopicState::Ready);
+    assert_eq!(f.sources().resources.len(), 1);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    assert_eq!(f.stored_skill_count(), 0);
+
+    // Retry: same job, a fresh run, and now it works.
+    let again = f
+        .jobs
+        .retry(domain::UserId::OWNER, f.topic, failed.id)
+        .await
+        .unwrap();
+    assert_eq!(again.id, failed.id);
+    assert!(runner.run_next().await.unwrap());
+    let done = f.jobs_of(JobKind::SkillDecomposition).remove(0);
+    assert_eq!(done.status, JobStatus::Succeeded);
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+}
+
+#[tokio::test]
+async fn a_provider_error_fails_the_decomposition_with_its_code() {
+    let f = fixture(vec![
+        research_script(),
+        vec![Step::Err(LlmError::Authentication)],
+    ])
+    .await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert!(runner.run_next().await.unwrap());
+
+    let job = f.jobs_of(JobKind::SkillDecomposition).remove(0);
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::LlmKeyRejected);
+    assert_eq!(f.jobs_of(JobKind::Research)[0].status, JobStatus::Succeeded);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+}
+
+#[tokio::test]
+async fn a_second_research_never_duplicates_or_replaces_the_decomposition() {
+    let f = fixture(vec![
+        research_script(),
+        research_script(),
+        text(skills_output("Predict outcome 0")),
+        research_script(),
+    ])
+    .await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(false);
+    assert!(runner.run_next().await.unwrap());
+    // A new research while the decomposition is still queued: one job only.
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::Research)
+        .await
+        .unwrap();
+    assert!(runner.run_next().await.unwrap());
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+
+    // Once the skills exist, a later research leaves them alone.
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::Research)
+        .await
+        .unwrap();
+    assert!(runner.run_next().await.unwrap());
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.requests().len(), 4);
+}
+
+// ---- hardening: conditional transitions, stamps, events ----
+
+impl Fixture {
+    fn topic_row(&self) -> domain::Topic {
+        let s = self.repo.0.lock().unwrap();
+        s.topics
+            .iter()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .clone()
+    }
+
+    /// A job service whose owner has no model key, so queueing a model job fails.
+    fn keyless_jobs(&self) -> Arc<crate::JobService> {
+        let users = crate::fakes::MemUsers::with_owner();
+        let keys = Arc::new(crate::LlmKeys::new(
+            users,
+            Arc::new(crate::fakes::FakeCipher),
+        ));
+        Arc::new(crate::JobService::new(
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            self.clock.clone(),
+            Arc::new(crate::fakes::SeqIds::default()),
+            keys,
+        ))
+    }
+
+    fn runner_for(&self, handlers: Vec<(JobKind, Arc<dyn crate::JobHandler>)>) -> JobRunner {
+        let mut runner = JobRunner::new(
+            self.jobs.clone(),
+            JobSettings {
+                max_concurrent: 1,
+                job_timeout: Duration::from_secs(30),
+                max_attempts: 3,
+                store_retry_delay: Duration::from_millis(1),
+            },
+        );
+        for (kind, handler) in handlers {
+            runner = runner.with_handler(kind, handler);
+        }
+        runner
+    }
+}
+
+#[tokio::test]
+async fn a_failed_enqueue_puts_the_state_back_and_announces_nothing() {
+    let f = fixture(vec![research_script()]).await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let research = Arc::new(
+        RunResearch::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.llm.clone(),
+            ResearcherPrompts::embedded(),
+            f.clock.clone(),
+            Arc::new(crate::fakes::SeqIds::default()),
+            ResearchSettings::default(),
+        )
+        .with_skill_decomposition(f.keyless_jobs()),
+    );
+    let runner = f.runner_for(vec![(JobKind::Research, research)]);
+    assert!(runner.run_next().await.unwrap());
+
+    assert_eq!(f.jobs_of(JobKind::Research)[0].status, JobStatus::Succeeded);
+    assert_eq!(f.topic_state(), TopicState::Ready);
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+    assert_eq!(f.skills_state(), domain::SkillsState::None);
+    assert!(
+        !f.kinds().iter().any(|k| k.starts_with("skills_")),
+        "{:?}",
+        f.kinds()
+    );
+    // Only the research change was announced, none for the skills.
+    assert!(f.events.snapshot().iter().all(|e| !matches!(
+        &e.payload,
+        TopicEventPayload::TopicUpdated(t) if t.skills_state != domain::SkillsState::None
+    )));
+}
+
+#[tokio::test]
+async fn a_conflict_on_enqueue_still_announces_the_state_that_was_written() {
+    let f = fixture(vec![research_script()]).await;
+    f.researching();
+    // A decomposition job already active while the state still says `none`.
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(false);
+    // Runs the research (queued second, but the runner takes the oldest of its kinds).
+    assert!(runner.run_next().await.unwrap());
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    assert!(f.events.snapshot().iter().any(|e| matches!(
+        &e.payload,
+        TopicEventPayload::TopicUpdated(t) if t.skills_state == domain::SkillsState::Generating
+    )));
+}
+
+#[tokio::test]
+async fn the_handler_on_a_confirmed_topic_changes_nothing_and_announces_nothing() {
+    let f = fixture(vec![]).await;
+    f.researching();
+    let confirmed_at = datetime!(2026-11-09 09:00:00 UTC);
+    {
+        let mut s = f.repo.0.lock().unwrap();
+        let t = s.topics.iter_mut().find(|t| t.id == f.topic).unwrap();
+        t.skills_state = domain::SkillsState::Confirmed;
+        t.skills_version = Some(1);
+        t.skills_proposed_at = Some(confirmed_at);
+        t.skills_confirmed_at = Some(confirmed_at);
+    }
+    let before = f.topic_row();
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    let events_before = f.events.snapshot().len();
+    let runner = f.runner_for(vec![(JobKind::SkillDecomposition, f.skills_handler())]);
+    assert!(runner.run_next().await.unwrap());
+
+    assert_eq!(f.topic_row(), before);
+    assert_eq!(f.stored_skill_count(), 0);
+    assert_eq!(f.requests().len(), 0, "no model call");
+    let new_events: Vec<String> = f.kinds().split_off(events_before);
+    assert!(
+        new_events.iter().all(|k| k.starts_with("job:")),
+        "{new_events:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_saved_decomposition_gets_version_one_and_the_proposal_time() {
+    let f = fixture(vec![
+        research_script(),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.researching();
+    f.enqueue(f.topic).await;
+    let runner = f.research_runner(true);
+    assert!(runner.run_next().await.unwrap());
+    let queued_at = f.topic_row().updated_at;
+    assert!(runner.run_next().await.unwrap());
+
+    let t = f.topic_row();
+    assert_eq!(t.skills_state, domain::SkillsState::Proposed);
+    assert_eq!(t.skills_version, Some(1));
+    assert_eq!(
+        t.skills_proposed_at,
+        Some(domain::Clock::now(f.clock.as_ref()))
+    );
+    assert_eq!(t.skills_confirmed_at, None);
+    assert!(t.updated_at >= queued_at);
+}
+
+// ---- a new version after a confirmed mission change ----
+
+fn skill_keys(f: &Fixture) -> Vec<(String, domain::SkillStatus, u8)> {
+    let s = f.repo.0.lock().unwrap();
+    s.skill_trees
+        .iter()
+        .filter(|(t, _)| *t == f.topic)
+        .flat_map(|(_, b)| b.iter())
+        .flat_map(|b| b.skills.iter())
+        .map(|k| (k.key.as_str().to_owned(), k.status, k.level.get()))
+        .collect()
+}
+
+impl Fixture {
+    /// Version 1 stored (keys `k0`..`k5`, level 3 on `k1`, 2 on `k5`) and the
+    /// topic in `state` with the stamps of a confirmed map.
+    fn seed_version_one(&self, state: domain::SkillsState) {
+        let drafts = (0..6)
+            .map(|i| domain::SkillDraft {
+                key: format!("k{i}"),
+                name: format!("Old skill {i}"),
+                description: "Answer one question about it.".into(),
+            })
+            .collect();
+        let title = domain::TopicTitle::parse("Rust").unwrap();
+        let mut branches = domain::SkillTree::flat(&title, drafts)
+            .unwrap()
+            .branches()
+            .to_vec();
+        for (i, n) in [(1, 3), (5, 2)] {
+            branches[0].skills[i].level = domain::SkillLevel::new(n).unwrap();
+            branches[0].skills[i].peak_level = domain::SkillLevel::new(n).unwrap();
+        }
+        let mut s = self.repo.0.lock().unwrap();
+        s.skill_trees.push((self.topic, branches));
+        let t = s.topics.iter_mut().find(|t| t.id == self.topic).unwrap();
+        t.skills_state = state;
+        t.skills_version = Some(1);
+        t.skills_proposed_at = Some(datetime!(2026-11-09 09:00:00 UTC));
+        t.skills_confirmed_at = Some(datetime!(2026-11-09 09:30:00 UTC));
+    }
+
+    /// A confirmed mission (version 2) and an open draft (version 3).
+    async fn with_mission_draft(&self) {
+        self.researching();
+        let content = MissionContent::parse(
+            "Voglio anche scrivere test",
+            "Programmo in Kotlin",
+            &["Scrivo test con tokio".to_owned()],
+            &[],
+            &[],
+        )
+        .unwrap();
+        domain::MissionRepository::insert_draft(
+            self.repo.as_ref(),
+            self.topic,
+            &content,
+            datetime!(2026-11-10 10:00:00 UTC),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    fn missions_with(&self, jobs: Arc<crate::JobService>) -> crate::MissionService {
+        crate::MissionService::new(
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            self.clock.clone(),
+            jobs,
+        )
+    }
+
+    async fn confirm_draft(&self, jobs: Arc<crate::JobService>) {
+        self.missions_with(jobs)
+            .confirm(domain::UserId::OWNER, self.topic, Some(3))
+            .await
+            .unwrap();
+    }
+}
+
+fn changed_skills_output() -> String {
+    let skill = |key: &str, name: &str| json!({"key": key, "name": name, "description": "Answer one question about it."});
+    json!({
+        "structure": "flat",
+        // k1..k4 kept (k1 renamed), n1 new; k0 and k5 dropped.
+        "skills": [
+            skill("k1", "Reword the borrow rule"),
+            skill("k2", "Old skill 2"),
+            skill("k3", "Old skill 3"),
+            skill("k4", "Old skill 4"),
+            skill("n1", "Write a tokio test"),
+        ],
+        "branches": [],
+        "record_assignments": []
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_confirmed_mission_change_regenerates_a_proposed_or_confirmed_map() {
+    for from in [
+        domain::SkillsState::Proposed,
+        domain::SkillsState::Confirmed,
+    ] {
+        let f = fixture(vec![]).await;
+        f.with_mission_draft().await;
+        f.seed_version_one(from);
+        let before = skill_keys(&f);
+        f.confirm_draft(f.jobs.clone()).await;
+
+        assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+        let queued = f.jobs_of(JobKind::SkillDecomposition);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].status, JobStatus::Queued);
+        // The stored skills and version stay until the new version is saved.
+        assert_eq!(skill_keys(&f), before);
+        assert_eq!(f.topic_row().skills_version, Some(1));
+        assert!(f.events.snapshot().iter().any(|e| matches!(
+            &e.payload,
+            TopicEventPayload::TopicUpdated(t) if t.skills_state == domain::SkillsState::Generating
+        )));
+        // The map says so, as the contract does: no version, the job set.
+        let map = crate::SkillService::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.clock.clone(),
+        )
+        .with_jobs(f.jobs.clone())
+        .map(domain::UserId::OWNER, f.topic)
+        .await
+        .unwrap();
+        assert_eq!(map.status, crate::MapStatus::Generating);
+        assert_eq!(map.version, None);
+        assert_eq!(map.job_id, Some(queued[0].id));
+    }
+}
+
+#[tokio::test]
+async fn a_mission_change_starts_nothing_without_a_decomposition_or_with_one_running() {
+    for state in [domain::SkillsState::None, domain::SkillsState::Generating] {
+        let f = fixture(vec![]).await;
+        f.with_mission_draft().await;
+        f.seed_version_one(state);
+        if state == domain::SkillsState::None {
+            f.repo.0.lock().unwrap().skill_trees.clear();
+        }
+        let before = f.topic_row();
+        f.confirm_draft(f.jobs.clone()).await;
+
+        assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+        assert_eq!(f.skills_state(), state);
+        assert_eq!(f.topic_row().skills_version, before.skills_version);
+        assert_eq!(f.kinds(), ["mission_confirmed:3"]);
+    }
+}
+
+#[tokio::test]
+async fn a_mission_change_whose_job_cannot_be_queued_still_confirms_and_restores_the_state() {
+    let f = fixture(vec![]).await;
+    f.with_mission_draft().await;
+    f.seed_version_one(domain::SkillsState::Confirmed);
+    f.confirm_draft(f.keyless_jobs()).await;
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+    assert_eq!(f.skills_state(), domain::SkillsState::Confirmed);
+    assert_eq!(f.kinds(), ["mission_confirmed:3"]);
+}
+
+#[tokio::test]
+async fn a_conflict_on_a_mission_change_job_puts_the_state_back() {
+    let f = fixture(vec![]).await;
+    f.with_mission_draft().await;
+    f.seed_version_one(domain::SkillsState::Proposed);
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    f.confirm_draft(f.jobs.clone()).await;
+
+    // The earlier job may be just finishing and would leave the map in
+    // `generating` for good: the state goes back to where it was.
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert!(!f.events.snapshot().iter().any(|e| matches!(
+        &e.payload,
+        TopicEventPayload::TopicUpdated(t) if t.skills_state == domain::SkillsState::Generating
+    )));
+}
+
+/// The confirmed mission of the topic changes (a new version) after the
+/// first `flips_after` reads, as when a person confirms one while the model works.
+struct ChangingMission {
+    repo: Arc<crate::fakes::MemRepo>,
+    reads: std::sync::atomic::AtomicU32,
+    flips_after: u32,
+    /// A different version on every read after the flip, not just a new one.
+    keeps_changing: bool,
+}
+
+#[async_trait::async_trait]
+impl domain::MissionRepository for ChangingMission {
+    async fn insert_draft(
+        &self,
+        topic_id: TopicId,
+        content: &MissionContent,
+        at: time::OffsetDateTime,
+        topic_change: Option<domain::StateChange>,
+    ) -> Result<Mission, domain::RepositoryError> {
+        self.repo
+            .insert_draft(topic_id, content, at, topic_change)
+            .await
+    }
+
+    async fn current(&self, topic_id: TopicId) -> Result<Option<Mission>, domain::RepositoryError> {
+        let read = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut mission = self.repo.current(topic_id).await?;
+        if read >= self.flips_after
+            && let Some(m) = &mut mission
+        {
+            m.version += if self.keeps_changing {
+                read - self.flips_after + 1
+            } else {
+                1
+            };
+            m.content = MissionContent::parse(
+                "Voglio pubblicare una libreria",
+                "Programmo in Kotlin",
+                &["Pubblico un crate".to_owned()],
+                &[],
+                &[],
+            )
+            .unwrap();
+        }
+        Ok(mission)
+    }
+
+    async fn open_draft(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Option<Mission>, domain::RepositoryError> {
+        self.repo.open_draft(topic_id).await
+    }
+
+    async fn confirm(
+        &self,
+        mission: &Mission,
+        superseded_at: time::OffsetDateTime,
+        topic_change: Option<domain::StateChange>,
+        follow_up: Option<&Job>,
+    ) -> Result<(), domain::RepositoryError> {
+        self.repo
+            .confirm(mission, superseded_at, topic_change, follow_up)
+            .await
+    }
+
+    async fn list_versions(
+        &self,
+        topic_id: TopicId,
+        after: Option<domain::MissionCursor>,
+        limit: u32,
+    ) -> Result<Vec<Mission>, domain::RepositoryError> {
+        self.repo.list_versions(topic_id, after, limit).await
+    }
+}
+
+impl Fixture {
+    /// The first decomposition of a topic whose mission is read as changed
+    /// after `flips_after` reads; returns the prompts sent to the model.
+    async fn decompose_with_changing_mission(
+        &self,
+        flips_after: u32,
+        keeps_changing: bool,
+    ) -> Vec<String> {
+        self.researching();
+        self.repo
+            .0
+            .lock()
+            .unwrap()
+            .topics
+            .iter_mut()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .skills_state = domain::SkillsState::Generating;
+        self.jobs
+            .enqueue(
+                domain::UserId::OWNER,
+                self.topic,
+                JobKind::SkillDecomposition,
+            )
+            .await
+            .unwrap();
+        let handler = Arc::new(crate::RunSkillDecomposition::new(
+            self.repo.clone(),
+            Arc::new(ChangingMission {
+                repo: self.repo.clone(),
+                reads: std::sync::atomic::AtomicU32::new(0),
+                flips_after,
+                keeps_changing,
+            }),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            crate::SkillDecomposer::new(self.llm.clone(), crate::prompts::skill_prompts()),
+            self.clock.clone(),
+        ));
+        let runner = self.runner_for(vec![(JobKind::SkillDecomposition, handler)]);
+        assert!(runner.run_next().await.unwrap());
+        self.llm
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.system[1].text.clone())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_mission_confirmed_while_the_job_runs_is_decomposed_again() {
+    // Read 0 starts the run, read 1 (before saving) sees the new version, read
+    // 2 (after the second round) sees the same new version: two rounds.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    let prompts = f.decompose_with_changing_mission(1, false).await;
+
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("Voglio leggere codice axum"));
+    assert!(prompts[1].contains("Voglio pubblicare una libreria"));
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.stored_skill_count(), 6);
+}
+
+#[tokio::test]
+async fn a_mission_that_keeps_changing_stops_after_two_extra_rounds() {
+    // A different version on every read: one round plus two extra, then it saves.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    let prompts = f.decompose_with_changing_mission(0, true).await;
+
+    assert_eq!(prompts.len(), 3);
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+}
+
+#[tokio::test]
+async fn the_new_version_keeps_levels_retires_what_was_dropped_and_adds_what_is_new() {
+    use domain::SkillStatus::{Active, Retired};
+    let f = fixture(vec![text(changed_skills_output())]).await;
+    f.with_mission_draft().await;
+    f.seed_version_one(domain::SkillsState::Confirmed);
+    f.confirm_draft(f.jobs.clone()).await;
+    let runner = f.runner_for(vec![(JobKind::SkillDecomposition, f.skills_handler())]);
+    assert!(runner.run_next().await.unwrap());
+
+    let job = f.jobs_of(JobKind::SkillDecomposition).remove(0);
+    assert_eq!(job.status, JobStatus::Succeeded);
+    let t = f.topic_row();
+    assert_eq!(t.skills_state, domain::SkillsState::Proposed);
+    assert_eq!(t.skills_version, Some(2));
+    assert_eq!(
+        t.skills_proposed_at,
+        Some(domain::Clock::now(f.clock.as_ref()))
+    );
+    assert_eq!(t.skills_confirmed_at, None);
+
+    let mut got = skill_keys(&f);
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let expected = [
+        ("k0", Retired, 0),
+        ("k1", Active, 3), // kept, level and renamed
+        ("k2", Active, 0),
+        ("k3", Active, 0),
+        ("k4", Active, 0),
+        ("k5", Retired, 2), // dropped, level kept
+        ("n1", Active, 0),  // new
+    ]
+    .map(|(k, s, l)| (k.to_owned(), s, l));
+    assert_eq!(got, expected);
+    let kept_name = {
+        let s = f.repo.0.lock().unwrap();
+        s.skill_trees[0]
+            .1
+            .iter()
+            .flat_map(|b| &b.skills)
+            .find(|k| k.key.as_str() == "k1")
+            .unwrap()
+            .name
+            .clone()
+    };
+    assert_eq!(kept_name, "Reword the borrow rule");
+    assert_eq!(f.skill_event_kinds(), ["skills_proposed"]);
+    // The model saw the mission change variant: the current skills, not none.
+    let request = f.requests().remove(0);
+    let prompt = request
+        .system
+        .iter()
+        .map(|p| p.text.clone())
+        .collect::<String>();
+    assert!(prompt.contains("[k1] Old skill 1"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_save_for_a_map_that_is_not_generating_writes_nothing() {
+    let f = fixture(vec![]).await;
+    f.researching();
+    f.seed_version_one(domain::SkillsState::Confirmed);
+    let before = (skill_keys(&f), f.topic_row());
+    let title = domain::TopicTitle::parse("Rust").unwrap();
+    let drafts = (0..4)
+        .map(|i| domain::SkillDraft {
+            key: format!("z{i}"),
+            name: format!("Other {i}"),
+            description: "d".into(),
+        })
+        .collect();
+    let tree = domain::SkillTree::flat(&title, drafts).unwrap();
+    let applied = domain::SkillRepository::save_version(
+        f.repo.as_ref(),
+        domain::UserId::OWNER,
+        f.topic,
+        tree.branches(),
+        2,
+        datetime!(2026-11-11 10:00:00 UTC),
+    )
+    .await
+    .unwrap();
+
+    assert!(!applied);
+    assert_eq!((skill_keys(&f), f.topic_row()), before);
+}

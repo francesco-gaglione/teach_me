@@ -199,6 +199,98 @@ impl SkillRepository for SqliteSkillRepository {
         tx.commit().await.map_err(storage)
     }
 
+    async fn save_version(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[SkillBranch],
+        version: u32,
+        proposed_at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let owned: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM topics WHERE id = ? AND user_id = ?")
+                .bind(topic.to_string())
+                .bind(user.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+        if owned.is_none() {
+            return Err(RepositoryError::MissingParent);
+        }
+        // The transition comes first and decides: no row moved, nothing is
+        // written (the transaction is dropped, i.e. rolled back). `confirmed_at`
+        // is cleared here, which `transition_skills_state` cannot do.
+        let moved = sqlx::query(
+            "UPDATE topics SET skills_state = 'proposed', updated_at = ?, skills_version = ?, \
+             skills_proposed_at = ?, skills_confirmed_at = NULL \
+             WHERE id = ? AND user_id = ? AND skills_state = 'generating'",
+        )
+        .bind(format_ts(proposed_at))
+        .bind(i64::from(version))
+        .bind(format_ts(proposed_at))
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        if moved.rows_affected() == 0 {
+            return Ok(false);
+        }
+        // Branches first: a skill may move to a branch that is new.
+        for branch in branches {
+            sqlx::query(
+                "INSERT INTO skill_branches (topic_id, user_id, key, name, position, status) \
+                 VALUES (?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (topic_id, key) DO UPDATE SET name = excluded.name, \
+                 position = excluded.position",
+            )
+            .bind(topic.to_string())
+            .bind(user.to_string())
+            .bind(branch.key.as_str())
+            .bind(&branch.name)
+            .bind(i64::from(branch.position))
+            .bind(branch_status_str(branch.status))
+            .execute(&mut *tx)
+            .await
+            .map_err(write_error)?;
+        }
+        for branch in branches {
+            for skill in &branch.skills {
+                // The level columns are not in the `DO UPDATE`: a kept skill
+                // keeps what it has stored now, not what the job read earlier.
+                sqlx::query(
+                    "INSERT INTO skills (topic_id, user_id, key, branch_key, name, description, \
+                     position, status, level, peak_level, estimated, level_changed_at, \
+                     recheck_due_at, last_demoted_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                     ON CONFLICT (topic_id, key) DO UPDATE SET branch_key = excluded.branch_key, \
+                     name = excluded.name, description = excluded.description, \
+                     position = excluded.position, status = excluded.status",
+                )
+                .bind(topic.to_string())
+                .bind(user.to_string())
+                .bind(skill.key.as_str())
+                .bind(branch.key.as_str())
+                .bind(&skill.name)
+                .bind(&skill.description)
+                .bind(i64::from(skill.position))
+                .bind(skill_status_str(skill.status))
+                .bind(i64::from(skill.level.get()))
+                .bind(i64::from(skill.peak_level.get()))
+                .bind(i64::from(skill.estimated))
+                .bind(skill.level_changed_at.map(format_ts))
+                .bind(skill.recheck_due_at.map(format_ts))
+                .bind(skill.last_demoted_at.map(format_ts))
+                .execute(&mut *tx)
+                .await
+                .map_err(write_error)?;
+            }
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(true)
+    }
+
     async fn branches(
         &self,
         user: UserId,
@@ -676,6 +768,203 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    /// Topic 1 with the flat tree stored and the topic in `state`.
+    async fn seeded(f: &Fixture, state: domain::SkillsState) {
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &flat())
+            .await
+            .unwrap();
+        let at = datetime!(2026-11-09 09:00 UTC);
+        assert!(
+            f.topics
+                .transition_skills_state(
+                    ALICE,
+                    topic_id(1),
+                    domain::SkillsState::None,
+                    state,
+                    domain::SkillsStamps {
+                        version: Some(1),
+                        proposed_at: Some(at),
+                        confirmed_at: Some(at),
+                    },
+                    at,
+                )
+                .await
+                .unwrap()
+        );
+    }
+
+    /// The version 2 a mission change would save: `s0` dropped (retired, after
+    /// the active ones), `s1` kept under a new name, `n0` new.
+    fn version_two() -> Vec<SkillBranch> {
+        let mut branches = flat();
+        let skills = &mut branches[0].skills;
+        let mut dropped = skills.remove(0);
+        dropped.status = SkillStatus::Retired;
+        skills[0].name = "Renamed".into();
+        // A stale level in the list: the stored one must win.
+        skills[0].level = SkillLevel::new(0).unwrap();
+        let mut new = skills[2].clone();
+        new.key = key("n0");
+        skills.push(new);
+        for (i, s) in skills.iter_mut().enumerate() {
+            s.position = u32::try_from(i).unwrap();
+        }
+        dropped.position = u32::try_from(skills.len()).unwrap();
+        skills.push(dropped);
+        branches
+    }
+
+    #[tokio::test]
+    async fn saving_a_version_is_one_transaction_that_keeps_level_and_evidence() {
+        let f = fixture().await;
+        // `generating` with the stamps of the confirmed v1 still on the row.
+        seeded(&f, domain::SkillsState::Generating).await;
+        let mut kept = flat()[0].skills[1].clone();
+        kept.level = SkillLevel::new(3).unwrap();
+        kept.peak_level = SkillLevel::new(3).unwrap();
+        f.skills
+            .update_skill(ALICE, topic_id(1), &kept)
+            .await
+            .unwrap();
+        // Evidence on the skill about to be retired.
+        f.evidence
+            .insert(
+                ALICE,
+                &record(
+                    1,
+                    1,
+                    "s0",
+                    EvidenceSource::Exercise,
+                    EvidenceVerdict::Correct,
+                    0,
+                ),
+            )
+            .await
+            .unwrap();
+
+        let at = datetime!(2026-11-12 10:00 UTC);
+        let applied = f
+            .skills
+            .save_version(ALICE, topic_id(1), &version_two(), 2, at)
+            .await
+            .unwrap();
+        assert!(applied);
+
+        let topic = f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap();
+        assert_eq!(topic.skills_state, domain::SkillsState::Proposed);
+        assert_eq!(topic.skills_version, Some(2));
+        assert_eq!(topic.skills_proposed_at, Some(at));
+        assert_eq!(topic.skills_confirmed_at, None);
+
+        let stored = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        assert_eq!(stored.len(), 1);
+        let by_key = |k: &str| {
+            stored[0]
+                .skills
+                .iter()
+                .find(|s| s.key.as_str() == k)
+                .unwrap()
+        };
+        assert_eq!(by_key("s1").name, "Renamed");
+        assert_eq!(by_key("s1").level.get(), 3, "the stored level stays");
+        assert_eq!(by_key("s0").status, SkillStatus::Retired);
+        assert_eq!(by_key("n0").status, SkillStatus::Active);
+        assert_eq!(by_key("n0").level.get(), 0);
+        assert_eq!(stored[0].skills.len(), 5);
+        // The evidence of the retired skill is still there.
+        assert_eq!(
+            f.evidence
+                .list_for_skill(ALICE, topic_id(1), &key("s0"))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_save_whose_transition_does_not_apply_writes_nothing() {
+        let f = fixture().await;
+        // Still `proposed`: the job lost the race to something else.
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let before = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        let topic_before = f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap();
+        let at = datetime!(2026-11-12 10:00 UTC);
+
+        let applied = f
+            .skills
+            .save_version(ALICE, topic_id(1), &version_two(), 2, at)
+            .await
+            .unwrap();
+        assert!(!applied);
+        assert_eq!(f.skills.branches(ALICE, topic_id(1)).await.unwrap(), before);
+        assert_eq!(
+            f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap(),
+            topic_before
+        );
+        // Another user's topic is not theirs to write.
+        assert!(matches!(
+            f.skills
+                .save_version(bob(), topic_id(1), &version_two(), 2, at)
+                .await,
+            Err(RepositoryError::MissingParent)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_failure_in_the_rows_rolls_the_transition_back() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Generating).await;
+        let mut branches = version_two();
+        // A skill key that is also a branch key: the trigger aborts the insert.
+        branches[0].skills[0].key = key("main");
+        let at = datetime!(2026-11-12 10:00 UTC);
+        let err = f
+            .skills
+            .save_version(ALICE, topic_id(1), &branches, 2, at)
+            .await;
+        assert!(matches!(err, Err(RepositoryError::Duplicate)), "{err:?}");
+        let topic = f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap();
+        assert_eq!(topic.skills_state, domain::SkillsState::Generating);
+        assert_eq!(topic.skills_version, Some(1));
+    }
+
+    #[tokio::test]
+    async fn confirming_checks_the_version_in_the_write() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let at = datetime!(2026-11-12 10:00 UTC);
+        assert!(
+            !f.topics
+                .confirm_skills(ALICE, topic_id(1), 2, at)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !f.topics
+                .confirm_skills(bob(), topic_id(1), 1, at)
+                .await
+                .unwrap()
+        );
+        assert!(
+            f.topics
+                .confirm_skills(ALICE, topic_id(1), 1, at)
+                .await
+                .unwrap()
+        );
+        let topic = f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap();
+        assert_eq!(topic.skills_state, domain::SkillsState::Confirmed);
+        assert_eq!(topic.skills_confirmed_at, Some(at));
+        // Not twice.
+        assert!(
+            !f.topics
+                .confirm_skills(ALICE, topic_id(1), 1, at)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

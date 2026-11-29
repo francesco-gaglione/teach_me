@@ -247,6 +247,75 @@ impl domain::SkillRepository for MemRepo {
         Ok(())
     }
 
+    async fn save_version(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[domain::SkillBranch],
+        version: u32,
+        proposed_at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Err(RepositoryError::MissingParent);
+        }
+        let Some(t) = s
+            .topics
+            .iter_mut()
+            .find(|t| t.id == topic && t.skills_state == domain::SkillsState::Generating)
+        else {
+            return Ok(false);
+        };
+        t.skills_state = domain::SkillsState::Proposed;
+        t.skills_version = Some(version);
+        t.skills_proposed_at = Some(proposed_at);
+        t.skills_confirmed_at = None;
+        t.updated_at = proposed_at;
+        if !s.skill_trees.iter().any(|(t, _)| *t == topic) {
+            s.skill_trees.push((topic, Vec::new()));
+        }
+        let stored = s
+            .skill_trees
+            .iter_mut()
+            .find(|(t, _)| *t == topic)
+            .map(|(_, b)| b)
+            .unwrap();
+        // Same upsert as the SQL adapter: nothing is deleted, an existing
+        // skill keeps its level.
+        for branch in branches {
+            let mut fresh = branch.clone();
+            fresh.skills.clear();
+            if let Some(old) = stored.iter_mut().find(|b| b.key == branch.key) {
+                old.name = branch.name.clone();
+                old.position = branch.position;
+            } else {
+                stored.push(fresh);
+            }
+        }
+        for skill in branches.iter().flat_map(|b| &b.skills) {
+            let existing = stored
+                .iter()
+                .flat_map(|b| &b.skills)
+                .find(|k| k.key == skill.key)
+                .cloned();
+            for b in stored.iter_mut() {
+                b.skills.retain(|k| k.key != skill.key);
+            }
+            let mut next = existing.unwrap_or_else(|| skill.clone());
+            next.branch_key = skill.branch_key.clone();
+            next.name = skill.name.clone();
+            next.description = skill.description.clone();
+            next.position = skill.position;
+            next.status = skill.status;
+            if let Some(b) = stored.iter_mut().find(|b| b.key == skill.branch_key) {
+                b.skills.push(next);
+                b.skills.sort_by_key(|k| k.position);
+            }
+        }
+        stored.sort_by_key(|b| b.position);
+        Ok(true)
+    }
+
     async fn branches(
         &self,
         user: UserId,
@@ -400,28 +469,69 @@ impl TopicRepository for MemRepo {
             slot.skills_state,
             slot.last_check_via,
         );
+        let skills_stamps = (
+            slot.skills_version,
+            slot.skills_proposed_at,
+            slot.skills_confirmed_at,
+        );
         *slot = topic.clone();
         slot.completion = completion;
         slot.completed_at = completed_at;
         slot.skills_state = skills_state;
+        (
+            slot.skills_version,
+            slot.skills_proposed_at,
+            slot.skills_confirmed_at,
+        ) = skills_stamps;
         slot.last_check_via = last_check_via;
         Ok(())
     }
 
-    async fn update_skills_state(
+    async fn transition_skills_state(
         &self,
         user: UserId,
         id: TopicId,
-        state: domain::SkillsState,
-    ) -> Result<(), RepositoryError> {
+        from: domain::SkillsState,
+        to: domain::SkillsState,
+        stamps: domain::SkillsStamps,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
         let mut s = self.0.lock().unwrap();
-        let t = s
+        let Some(t) = s
             .topics
             .iter_mut()
-            .find(|t| t.id == id && t.user_id == user)
-            .ok_or(RepositoryError::NotFound)?;
-        t.skills_state = state;
-        Ok(())
+            .find(|t| t.id == id && t.user_id == user && t.skills_state == from)
+        else {
+            return Ok(false);
+        };
+        t.skills_state = to;
+        t.updated_at = at;
+        t.skills_version = stamps.version.or(t.skills_version);
+        t.skills_proposed_at = stamps.proposed_at.or(t.skills_proposed_at);
+        t.skills_confirmed_at = stamps.confirmed_at.or(t.skills_confirmed_at);
+        Ok(true)
+    }
+
+    async fn confirm_skills(
+        &self,
+        user: UserId,
+        id: TopicId,
+        version: u32,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let Some(t) = s.topics.iter_mut().find(|t| {
+            t.id == id
+                && t.user_id == user
+                && t.skills_state == domain::SkillsState::Proposed
+                && t.skills_version == Some(version)
+        }) else {
+            return Ok(false);
+        };
+        t.skills_state = domain::SkillsState::Confirmed;
+        t.updated_at = at;
+        t.skills_confirmed_at = Some(at);
+        Ok(true)
     }
 
     async fn update_last_check_via(

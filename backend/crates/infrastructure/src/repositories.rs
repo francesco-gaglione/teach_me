@@ -3,8 +3,9 @@
 use async_trait::async_trait;
 use domain::{
     CheckVia, ContentLanguage, Folder, FolderCursor, FolderId, FolderName, FolderRepository,
-    FolderSummary, NewFolder, RepositoryError, SkillsState, TargetLevel, Topic, TopicCompletion,
-    TopicCursor, TopicId, TopicMode, TopicRepository, TopicState, TopicTitle, UserId,
+    FolderSummary, NewFolder, RepositoryError, SkillsStamps, SkillsState, TargetLevel, Topic,
+    TopicCompletion, TopicCursor, TopicId, TopicMode, TopicRepository, TopicState, TopicTitle,
+    UserId,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -98,6 +99,9 @@ fn topic_from_row(row: &SqliteRow) -> Result<Topic, RepositoryError> {
     let completion: String = row.try_get("completion").map_err(storage)?;
     let completed: Option<String> = row.try_get("completed_at").map_err(storage)?;
     let skills_state: String = row.try_get("skills_state").map_err(storage)?;
+    let version: Option<i64> = row.try_get("skills_version").map_err(storage)?;
+    let proposed: Option<String> = row.try_get("skills_proposed_at").map_err(storage)?;
+    let confirmed: Option<String> = row.try_get("skills_confirmed_at").map_err(storage)?;
     let check_via: Option<String> = row.try_get("last_check_via").map_err(storage)?;
     let created: String = row.try_get("created_at").map_err(storage)?;
     let updated: String = row.try_get("updated_at").map_err(storage)?;
@@ -126,6 +130,11 @@ fn topic_from_row(row: &SqliteRow) -> Result<Topic, RepositoryError> {
         skills_state: skills_state
             .parse::<SkillsState>()
             .map_err(|_| corrupt("skills state", &id))?,
+        skills_version: version
+            .map(|v| u32::try_from(v).map_err(|_| corrupt("skills version", &id)))
+            .transpose()?,
+        skills_proposed_at: proposed.as_deref().map(parse_ts).transpose()?,
+        skills_confirmed_at: confirmed.as_deref().map(parse_ts).transpose()?,
         last_check_via: check_via
             .as_deref()
             .map(str::parse::<CheckVia>)
@@ -271,7 +280,8 @@ impl SqliteTopicRepository {
 macro_rules! topic_select {
     () => {
         "SELECT id, user_id, folder_id, title, language, state, tutoring_mode, target_level, \
-         completion, completed_at, skills_state, last_check_via, created_at, updated_at FROM topics"
+         completion, completed_at, skills_state, skills_version, skills_proposed_at, \
+         skills_confirmed_at, last_check_via, created_at, updated_at FROM topics"
     };
 }
 
@@ -410,23 +420,57 @@ impl TopicRepository for SqliteTopicRepository {
         Ok(())
     }
 
-    async fn update_skills_state(
+    async fn transition_skills_state(
         &self,
         user: UserId,
         id: TopicId,
-        state: SkillsState,
-    ) -> Result<(), RepositoryError> {
-        let result = sqlx::query("UPDATE topics SET skills_state = ? WHERE id = ? AND user_id = ?")
-            .bind(state.as_str())
-            .bind(id.to_string())
-            .bind(user.to_string())
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
-        if result.rows_affected() == 0 {
-            return Err(RepositoryError::NotFound);
-        }
-        Ok(())
+        from: SkillsState,
+        to: SkillsState,
+        stamps: SkillsStamps,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE topics SET skills_state = ?, updated_at = ?, \
+             skills_version = COALESCE(?, skills_version), \
+             skills_proposed_at = COALESCE(?, skills_proposed_at), \
+             skills_confirmed_at = COALESCE(?, skills_confirmed_at) \
+             WHERE id = ? AND user_id = ? AND skills_state = ?",
+        )
+        .bind(to.as_str())
+        .bind(format_ts(at))
+        .bind(stamps.version.map(i64::from))
+        .bind(stamps.proposed_at.map(format_ts))
+        .bind(stamps.confirmed_at.map(format_ts))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .bind(from.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn confirm_skills(
+        &self,
+        user: UserId,
+        id: TopicId,
+        version: u32,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE topics SET skills_state = 'confirmed', updated_at = ?, \
+             skills_confirmed_at = ? \
+             WHERE id = ? AND user_id = ? AND skills_state = 'proposed' AND skills_version = ?",
+        )
+        .bind(format_ts(at))
+        .bind(format_ts(at))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .bind(i64::from(version))
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(result.rows_affected() > 0)
     }
 
     async fn update_last_check_via(
@@ -566,6 +610,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one fixture, several transitions
     async fn skills_state_and_last_check_via_round_trip_and_update_leaves_them_alone() {
         let (folders, topics, _) = repos().await;
         folders.insert(new_folder(1, "A")).await.unwrap();
@@ -586,10 +631,70 @@ mod tests {
         assert_eq!(got.skills_state, SkillsState::Proposed);
         assert_eq!(got.last_check_via, Some(CheckVia::Lesson));
 
-        topics
-            .update_skills_state(user, t.id, SkillsState::Confirmed)
-            .await
-            .unwrap();
+        let at = datetime!(2026-11-09 08:00:00 UTC);
+        // Conditional: a wrong expected state changes nothing.
+        let stamps = SkillsStamps {
+            confirmed_at: Some(at),
+            ..SkillsStamps::default()
+        };
+        assert!(
+            !topics
+                .transition_skills_state(
+                    user,
+                    t.id,
+                    SkillsState::Generating,
+                    SkillsState::Confirmed,
+                    stamps,
+                    at
+                )
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            topics.get(user, t.id).await.unwrap().unwrap().skills_state,
+            SkillsState::Proposed
+        );
+        assert!(
+            topics
+                .transition_skills_state(
+                    user,
+                    t.id,
+                    SkillsState::Proposed,
+                    SkillsState::Confirmed,
+                    SkillsStamps {
+                        version: Some(1),
+                        proposed_at: Some(at),
+                        confirmed_at: Some(at),
+                    },
+                    at
+                )
+                .await
+                .unwrap()
+        );
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                got.skills_version,
+                got.skills_proposed_at,
+                got.skills_confirmed_at,
+                got.updated_at
+            ),
+            (Some(1), Some(at), Some(at), at)
+        );
+        // A system-written field survives a stale `update`.
+        let mut stale = got.clone();
+        stale.skills_version = None;
+        stale.skills_confirmed_at = None;
+        topics.update(&stale).await.unwrap();
+        assert_eq!(
+            topics
+                .get(user, t.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .skills_version,
+            Some(1)
+        );
         topics
             .update_last_check_via(user, t.id, CheckVia::Chat)
             .await
@@ -601,12 +706,19 @@ mod tests {
         );
 
         let other = domain::UserId::new(Uuid::from_u128(0xbad));
-        assert!(matches!(
-            topics
-                .update_skills_state(other, t.id, SkillsState::None)
-                .await,
-            Err(RepositoryError::NotFound)
-        ));
+        assert!(
+            !topics
+                .transition_skills_state(
+                    other,
+                    t.id,
+                    SkillsState::Confirmed,
+                    SkillsState::None,
+                    SkillsStamps::default(),
+                    at
+                )
+                .await
+                .unwrap()
+        );
         assert!(matches!(
             topics
                 .update_last_check_via(other, t.id, CheckVia::Lesson)

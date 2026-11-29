@@ -142,7 +142,7 @@ impl LlmProvider for Fake {
                     .collect();
                 Value::Object(verdict).to_string()
             }
-            LlmRole::Grader => json!({"verdict": "incorrect", "feedback": "Manca il perché. Prova a dire cosa succede dopo.", "misconception": null}).to_string(),
+            LlmRole::Grader => json!({"verdict": "incorrect", "feedback": "Manca il perché. Prova a dire cosa succede dopo.", "misconception": null, "follow_up": null, "explained": false, "points_met": null}).to_string(),
             LlmRole::Recorder => self.recorder_json.clone(),
             LlmRole::Skills => self.skills_json.clone(),
             _ => self.tutor_text.clone(),
@@ -605,7 +605,7 @@ async fn the_pdf_suites_seed_documents_and_read_back_the_excerpts() {
         json!({
             "title": "Copiare o spostare", "objective": "Saper scegliere tra copia e move.",
             "why_now": "Segue il libro.", "estimated_minutes": 8,
-            "prerequisites": [], "concepts": [{"name": "Copy", "key_point": "x", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Move", "key_point": "y", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Clone", "key_point": "z", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Borrow", "key_point": "w", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
+            "prerequisites": [], "concepts": [{"name": "Copy", "skill_key": null, "key_point": "x", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Move", "skill_key": null, "key_point": "y", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Clone", "skill_key": null, "key_point": "z", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Borrow", "skill_key": null, "key_point": "w", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
             "terms": {"introduce": [], "reuse": []},
             "primary_source_id": doc["resource_id"],
             "other_source_ids": [c.array("sources")[0]["resource_id"]],
@@ -1468,4 +1468,71 @@ fn the_skills_suites_are_listed_with_an_estimate_in_a_dry_run() {
     assert!(
         out.contains("mission_change_tree_to_flat") && out.contains("backfill_record_fits_two")
     );
+}
+
+#[tokio::test]
+async fn a_planner_case_with_skills_seeds_them_and_the_planner_sees_them() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+    let mut suites = evals::suite::load(&dir, &["planner/skills".into()]).unwrap();
+    suites[0]
+        .cases
+        .retain(|c| c.id == "tree_skills_leaf_key_not_branch_key");
+    assert_eq!(suites[0].cases.len(), 1);
+    let case = &suites[0].cases[0];
+    let leaf = case.raw["skills"]["branches"][0]["skills"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let branch = case.raw["skills"]["branches"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let source = case.array("sources")[0]["resource_id"].clone();
+    // A plan whose concepts all point to a leaf, never to the branch.
+    let concept = |n: &str| json!({"name": n, "skill_key": leaf, "key_point": "x", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""});
+    let plan = json!({
+        "title": "Possesso", "objective": "Saper prevedere un move.", "why_now": "Serve.",
+        "estimated_minutes": 8, "prerequisites": [],
+        "concepts": [concept("A"), concept("B"), concept("C"), concept("D")],
+        "terms": {"introduce": [], "reuse": []},
+        "primary_source_id": source, "other_source_ids": [],
+        "exercises": [{"type": "open_answer", "purpose": "a", "verifies_objective": true},
+                      {"type": "fill_blank", "purpose": "b", "verifies_objective": false}],
+        "lesson_links": []
+    });
+    let provider = fake(&plan.to_string());
+    let mut models = models();
+    models
+        .roles
+        .insert(LlmRole::Planner, "claude-sonnet-5-5".into());
+    let mut opts = options(None);
+    opts.runs = Some(1);
+    // The case's own spec plus the new check.
+    suites[0].cases[0].raw["deterministic"] =
+        json!({"concept_skill_keys_valid": true, "plan_valid": true});
+    let report = run_suites(
+        provider.clone(),
+        provider.clone(),
+        &models,
+        &suites,
+        &opts,
+        "t",
+    )
+    .await;
+    let run = &report.suites[0].cases[0].runs[0];
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let checks = &run.turns[0].checks;
+    for name in ["plan_valid", "concept_skill_keys_valid"] {
+        let c = checks
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("{name}: {checks:?}"));
+        assert_eq!(c.status, evals::checks::Status::Pass, "{c:?}");
+    }
+    let seen = provider.requests.lock().unwrap();
+    let planner = seen.iter().find(|r| r.role == LlmRole::Planner).unwrap();
+    let context = &planner.system[1].text;
+    assert!(context.contains("Struttura: albero"), "{context}");
+    assert!(context.contains(&format!("Ramo [{branch}]")), "{context}");
+    assert!(context.contains(&format!("- [{leaf}] ")), "{context}");
 }

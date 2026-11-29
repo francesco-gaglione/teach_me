@@ -389,7 +389,13 @@ impl App {
 
     async fn wait_job(&self, topic: &str, status: &str) -> Value {
         for _ in 0..400 {
-            if let Some(job) = self.jobs(topic).await.into_iter().next()
+            // The research job: a finished research queues a decomposition job,
+            // newer than it.
+            if let Some(job) = self
+                .jobs(topic)
+                .await
+                .into_iter()
+                .find(|j| j["kind"] == "research")
                 && job["status"] == status
             {
                 return job;

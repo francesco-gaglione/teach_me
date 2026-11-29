@@ -182,7 +182,7 @@
     },
     {
       "id": "backfill_tree",
-      "description": "Existing broad topic with 4 lessons and 8 records over several areas: a tree whose branches are ordered from the foundations up, every record assigned once.",
+      "description": "Existing broad topic with 5 lessons and 10 records over three areas (ownership, data and errors, command line): a tree whose branches are ordered from the foundations up, every record assigned once. Fixture enlarged for skills-v5: in the skills-v4 baseline (4 lessons, 8 records, no material on the command line) the output was flat 3/3 with 7 skills, a defensible answer, because the material only showed two areas and the CLI success criterion had no evidence; lesson 5 and records 9-10 give the third area real material, so ownership, data/errors and CLI each need at least 3 skills.",
       "topic": {
         "title": "Rust per chi viene da Python"
       },
@@ -255,6 +255,13 @@
           "status": "completed",
           "title": "Errori con Result e Option",
           "objective": "Saper gestire Option e Result senza panic."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000105",
+          "number": 5,
+          "status": "completed",
+          "title": "Argomenti e lettura di file",
+          "objective": "Saper leggere gli argomenti e le righe di un file in un programma da riga di comando."
         }
       ],
       "records": [
@@ -313,6 +320,20 @@
           "lesson_number": 4,
           "title": "Propaga un errore con ?",
           "body": "Riscrive una funzione per restituire `Result` e usa `?` per propagare l'errore."
+        },
+        {
+          "number": 9,
+          "kind": "demonstrated",
+          "lesson_number": 5,
+          "title": "Legge gli argomenti",
+          "body": "Legge il percorso del file da `std::env::args()` e stampa un messaggio d'uso se manca."
+        },
+        {
+          "number": 10,
+          "kind": "demonstrated",
+          "lesson_number": 5,
+          "title": "Legge un file riga per riga",
+          "body": "Apre un file con `File::open`, legge le righe con `BufReader` e ne conta il numero."
         }
       ],
       "current_skills": null,
@@ -359,7 +380,9 @@
             5,
             6,
             7,
-            8
+            8,
+            9,
+            10
           ]
         },
         "record_assignment_groups": {
@@ -372,6 +395,14 @@
             [
               5,
               8
+            ],
+            [
+              1,
+              9
+            ],
+            [
+              4,
+              10
             ]
           ]
         }
@@ -400,7 +431,7 @@
         {
           "id": "branches_coherent",
           "weight": 2,
-          "text": "Branches are coherent areas ordered from the foundations up (for example ownership before CLI), and the records about ownership, data modelling and errors land in the matching branch."
+          "text": "Branches are coherent areas ordered from the foundations up (ownership before the command-line branch), and the records about ownership, data modelling and errors land in the matching branch; the command-line records (reading arguments and files) land in the CLI branch."
         },
         {
           "id": "no_lesson_titles",

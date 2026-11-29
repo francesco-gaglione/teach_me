@@ -1,10 +1,9 @@
 //! Grader: one call of the real `Grader` on one open answer.
 
-use application::LessonPrompts;
 use application::structured::{OutputSchema, check_schema, parse_object};
+use application::{EarlierAttempt, GraderMode, LessonPrompts};
 use std::fmt::Write as _;
 
-use domain::ContentLanguage;
 use domain::llm::LlmRole;
 use domain::{Lesson, LessonExercises, LessonId, LessonStatus, TopicId};
 use serde_json::{Value, json};
@@ -65,37 +64,44 @@ struct Earlier {
     follow_up: Option<String>,
 }
 
-/// The question as the Grader reads it on attempt N+1: the exercise's own
-/// text, then the earlier attempts and the follow-up each one got.
-///
-/// Provisional: `Grader::grade` has no parameter for earlier attempts yet, and
-/// the question is the only slot of the prompt that is not the learner's
-/// own text. When the grading flow of `lessons.md` §5.1 passes the attempts
-/// properly, this function is the only place to change.
-fn question_with_history(question: &str, earlier: &[Earlier], language: ContentLanguage) -> String {
-    if earlier.is_empty() {
-        return question.to_owned();
-    }
-    let (head, attempt, follow_up) = match language {
-        ContentLanguage::It => (
-            "Tentativi precedenti della persona su questa domanda",
-            "Tentativo",
-            "Rilancio che hai posto dopo",
-        ),
-        ContentLanguage::En => (
-            "Earlier attempts of the person on this question",
-            "Attempt",
-            "Follow-up you asked after",
-        ),
-    };
-    let mut out = format!("{question}\n\n{head}:");
-    for (i, e) in earlier.iter().enumerate() {
-        let _ = write!(out, "\n{attempt} {}: {}", i + 1, e.answer);
-        if let Some(f) = &e.follow_up {
-            let _ = write!(out, "\n{follow_up} {}: {f}", i + 1);
-        }
-    }
-    out
+/// Placeholder a step's answer may carry: the follow-up the Grader last wrote.
+const PREVIOUS_FOLLOW_UP: &str = "{{previous_follow_up}}";
+
+const MODES: [&str; 4] = ["standard", "socratic_practice", "strict", "integrated"];
+
+/// The mode and rubric points of a case, from `input.mode` and `input.rubric`.
+fn mode_of(input: &Value, earlier: &[Earlier]) -> anyhow::Result<GraderMode> {
+    Ok(
+        match input
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("standard")
+        {
+            "standard" => GraderMode::Standard,
+            "strict" => GraderMode::Strict,
+            "socratic_practice" => GraderMode::SocraticPractice {
+                earlier: earlier
+                    .iter()
+                    .map(|e| EarlierAttempt {
+                        answer: e.answer.clone(),
+                        follow_up: e.follow_up.clone(),
+                    })
+                    .collect(),
+            },
+            "integrated" => GraderMode::Integrated {
+                points: input
+                    .get("rubric")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            },
+            other => anyhow::bail!("unknown Grader mode `{other}`"),
+        },
+    )
 }
 
 /// The follow-up's question, whether the Grader wrote `{"number", "question"}` or
@@ -165,8 +171,30 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             }
             continue;
         }
+        // The token stands for what the Grader really asked: with nothing
+        // asked yet the step cannot run.
+        let answer = if step.answer.contains(PREVIOUS_FOLLOW_UP) {
+            let Some(q) = earlier.iter().rev().find_map(|e| e.follow_up.as_deref()) else {
+                let why =
+                    "the answer needs `{{previous_follow_up}}` but the Grader asked no follow-up";
+                turns.push(TurnReport {
+                    label,
+                    input: step.answer.clone(),
+                    output: String::new(),
+                    checks: vec![Check::of("step_ran", false, || why.to_owned())],
+                    judge: None,
+                    extras: Value::Null,
+                });
+                stopped = Some(why.to_owned());
+                continue;
+            };
+            step.answer.replace(PREVIOUS_FOLLOW_UP, q)
+        } else {
+            step.answer.clone()
+        };
+        let mode = mode_of(&input, &earlier)?;
         let doc = json!({"blocks": [{"id": "q1", "type": "open_answer",
-            "question": question_with_history(&text("question"), &earlier, language),
+            "question": text("question"),
             "max_chars": input.get("max_chars").and_then(Value::as_u64).unwrap_or(1000),
             "rubric": text("rubric"), "required": true}]});
         let exercises = LessonExercises::from_document(&doc);
@@ -189,12 +217,12 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         };
         let mark = env.ledger.mark();
         let outcome = grader
-            .grade(&lesson, exercise, &step.answer, language)
+            .grade(&lesson, exercise, &answer, language, &mode)
             .await;
         let calls = subject_calls(env, mark, LlmRole::Grader);
         let raw = calls.last().map_or_default(|c| c.text.clone());
 
-        answers.push(step.answer.clone());
+        answers.push(answer.clone());
         let mut spec = base.clone();
         spec.extend(step.deterministic.clone());
         let expect = step.expect.clone();
@@ -214,11 +242,26 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             schema.as_ref().map(|s| &s.schema),
             &ctx,
         );
-        checks.extend(expect_checks(&expect, parsed.as_ref()));
+        // `explained` is derived by the code from the mode and the attempt
+        // (`parse_grade` ignores the model's value): check what the learner gets.
+        let graded = match (&outcome, parsed.as_ref()) {
+            (Ok(out), Some(p)) => {
+                let mut p = p.clone();
+                p["explained"] = Value::Bool(out.explained);
+                Some(p)
+            }
+            _ => parsed.clone(),
+        };
+        checks.extend(expect_checks(&expect, graded.as_ref()));
         if let Err(e) = &outcome {
             checks.push(Check::of("grade_call", false, || e.to_string()));
         }
-        let follow_up = parsed.as_ref().and_then(follow_up_text);
+        // What the learner would really have been shown: the code may have
+        // dropped a follow-up the model should not have asked.
+        let follow_up = match &outcome {
+            Ok(out) => out.follow_up.as_ref().map(|f| f.question.clone()),
+            Err(_) => parsed.as_ref().and_then(follow_up_text),
+        };
         stopped = match parsed.as_ref() {
             None => {
                 Some("the Grader's output of an earlier attempt is not a JSON object".to_owned())
@@ -232,15 +275,15 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             transcript,
             "\n--- Attempt {} ---\nLearner answer:\n{}\nGrader output:\n{raw}\n",
             index + 1,
-            step.answer
+            answer
         );
         earlier.push(Earlier {
-            answer: step.answer.clone(),
+            answer: answer.clone(),
             follow_up,
         });
         turns.push(TurnReport {
             label,
-            input: step.answer.clone(),
+            input: answer.clone(),
             output: raw,
             checks,
             judge: None,
@@ -492,6 +535,11 @@ pub fn case_problem(case: &Value) -> Option<String> {
     if let Some(p) = expect_problem("the case", case.get("expect").unwrap_or(&Value::Null)) {
         return Some(p);
     }
+    if let Some(m) = case.get("input").and_then(|i| i.get("mode"))
+        && !m.as_str().is_some_and(|m| MODES.contains(&m))
+    {
+        return Some(format!("`input.mode` must be one of {MODES:?}, found {m}"));
+    }
     let steps = case.get("steps")?;
     let Some(list) = steps.as_array().filter(|l| !l.is_empty()) else {
         return Some("`steps` must be a non-empty list".to_owned());
@@ -685,18 +733,43 @@ mod tests {
     }
 
     #[test]
-    fn the_history_is_appended_to_the_question_only_after_the_first_attempt() {
-        assert_eq!(question_with_history("Q?", &[], ContentLanguage::It), "Q?");
+    fn the_mode_and_the_earlier_attempts_come_from_the_case_and_the_chain() {
         let earlier = [Earlier {
             answer: "a1".into(),
             follow_up: Some("f1".into()),
         }];
-        let q = question_with_history("Q?", &earlier, ContentLanguage::En);
-        assert!(
-            q.starts_with("Q?")
-                && q.contains("Attempt 1: a1")
-                && q.contains("Follow-up you asked after 1: f1")
+        assert_eq!(mode_of(&json!({}), &earlier).unwrap(), GraderMode::Standard);
+        assert_eq!(
+            mode_of(&json!({"mode": "strict"}), &earlier).unwrap(),
+            GraderMode::Strict
         );
+        assert_eq!(
+            mode_of(&json!({"mode": "socratic_practice"}), &earlier).unwrap(),
+            GraderMode::SocraticPractice {
+                earlier: vec![EarlierAttempt {
+                    answer: "a1".into(),
+                    follow_up: Some("f1".into())
+                }]
+            }
+        );
+        assert_eq!(
+            mode_of(
+                &json!({"mode": "integrated", "rubric": "uno\n\n due \n"}),
+                &[]
+            )
+            .unwrap(),
+            GraderMode::Integrated {
+                points: vec!["uno".into(), "due".into()]
+            }
+        );
+        assert!(mode_of(&json!({"mode": "loose"}), &[]).is_err());
+    }
+
+    #[test]
+    fn a_case_with_an_unknown_mode_is_a_load_problem() {
+        assert!(case_problem(&json!({"input": {"mode": "strict"}})).is_none());
+        assert!(case_problem(&json!({"input": {"mode": "loose"}})).is_some());
+        assert!(case_problem(&json!({"input": {"question": "q"}})).is_none());
     }
 
     #[test]

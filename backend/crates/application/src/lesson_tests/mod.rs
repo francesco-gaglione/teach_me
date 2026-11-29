@@ -81,10 +81,10 @@ fn plan_json() -> Value {
         "estimated_minutes": 8,
         "prerequisites": [],
         "concepts": [
-            {"name": "Stop", "key_point": "Uno stop raddoppia o dimezza la luce.", "example": "A f/4 entra il doppio della luce che a f/5.6.", "steps": ["f/4 ha il foro più largo di f/5.6", "uno stop di differenza raddoppia la luce"], "pitfall": "Pensare che uno stop sommi una quantità fissa di luce."},
-            {"name": "Compensazione", "key_point": "Uno stop tolto a una leva si ridà a un'altra.", "example": "Da 1/125 a 1/250 perdi uno stop: apri a f/4 per ritrovarlo.", "steps": ["1/250 dimezza la luce rispetto a 1/125", "f/4 la raddoppia rispetto a f/5.6"], "pitfall": ""},
-            {"name": "Tempo", "key_point": "Il tempo di scatto dimezza o raddoppia la luce.", "example": "Da 1/125 a 1/250 entra metà della luce.", "steps": ["1/250 è metà di 1/125", "entra metà della luce"], "pitfall": ""},
-            {"name": "Diaframma", "key_point": "Il diaframma regola la luce che entra.", "example": "Da f/5.6 a f/4 entra il doppio della luce.", "steps": ["f/4 è più aperto di f/5.6", "entra il doppio della luce"], "pitfall": ""}
+            {"name": "Stop", "skill_key": null, "key_point": "Uno stop raddoppia o dimezza la luce.", "example": "A f/4 entra il doppio della luce che a f/5.6.", "steps": ["f/4 ha il foro più largo di f/5.6", "uno stop di differenza raddoppia la luce"], "pitfall": "Pensare che uno stop sommi una quantità fissa di luce."},
+            {"name": "Compensazione", "skill_key": null, "key_point": "Uno stop tolto a una leva si ridà a un'altra.", "example": "Da 1/125 a 1/250 perdi uno stop: apri a f/4 per ritrovarlo.", "steps": ["1/250 dimezza la luce rispetto a 1/125", "f/4 la raddoppia rispetto a f/5.6"], "pitfall": ""},
+            {"name": "Tempo", "skill_key": null, "key_point": "Il tempo di scatto dimezza o raddoppia la luce.", "example": "Da 1/125 a 1/250 entra metà della luce.", "steps": ["1/250 è metà di 1/125", "entra metà della luce"], "pitfall": ""},
+            {"name": "Diaframma", "skill_key": null, "key_point": "Il diaframma regola la luce che entra.", "example": "Da f/5.6 a f/4 entra il doppio della luce.", "steps": ["f/4 è più aperto di f/5.6", "entra il doppio della luce"], "pitfall": ""}
         ],
         "terms": {"introduce": [{"key": "stop", "term": "stop", "hint": "unità di luce"}], "reuse": []},
         "primary_source_id": Uuid::from_u128(RESOURCE).to_string(),
@@ -195,7 +195,8 @@ impl LessonEnv {
             self.ids.clone(),
             self.settings,
         )
-        .with_documents(self.f.repo.clone());
+        .with_documents(self.f.repo.clone())
+        .with_skills(self.f.repo.clone());
         Arc::new(match &self.audio {
             Some(a) => handler.with_audio(a.preparer.clone()),
             None => handler,
@@ -395,7 +396,8 @@ fn t(s: &str) -> Value {
 }
 
 fn grade_json(verdict: &str, misconception: Value) -> String {
-    json!({"verdict": verdict, "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": misconception}).to_string()
+    json!({"verdict": verdict, "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": misconception,
+        "follow_up": null, "explained": false, "points_met": null}).to_string()
 }
 
 fn doc_with_retryable_exercises() -> Value {

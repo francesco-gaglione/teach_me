@@ -205,6 +205,15 @@ pub enum TopicRuleError {
     NotAllowed(TopicState),
 }
 
+/// What a skills-state transition writes besides the state: each field is
+/// written only when `Some`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkillsStamps {
+    pub version: Option<u32>,
+    pub proposed_at: Option<OffsetDateTime>,
+    pub confirmed_at: Option<OffsetDateTime>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Topic {
     pub id: TopicId,
@@ -225,6 +234,11 @@ pub struct Topic {
     /// Not writable through the API: moved by the decomposition flow
     /// (`TopicRepository::update_skills_state`).
     pub skills_state: SkillsState,
+    /// Version of the skill map (`None` until a decomposition is saved) and
+    /// when it was proposed and confirmed. Written with `skills_state`.
+    pub skills_version: Option<u32>,
+    pub skills_proposed_at: Option<OffsetDateTime>,
+    pub skills_confirmed_at: Option<OffsetDateTime>,
     /// Not writable through the API: set when a next step starts
     /// (`TopicRepository::update_last_check_via`).
     pub last_check_via: Option<CheckVia>,
@@ -253,6 +267,9 @@ impl Topic {
             completion: TopicCompletion::InProgress,
             completed_at: None,
             skills_state: SkillsState::default(),
+            skills_version: None,
+            skills_proposed_at: None,
+            skills_confirmed_at: None,
             last_check_via: None,
             created_at,
             updated_at: created_at,

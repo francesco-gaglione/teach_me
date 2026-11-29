@@ -426,7 +426,7 @@ impl KeyKind {
 struct Facts {
     /// Numbers of the records shown (the existing-Topic variant only).
     listed: Option<HashSet<u32>>,
-    /// Keys of the current active skills and, for a tree, branches.
+    /// Keys of the current active skills and of every stored branch.
     current: HashMap<String, KeyKind>,
     retired: HashSet<String>,
     left_out: usize,
@@ -443,9 +443,10 @@ impl Facts {
         let mut current = HashMap::new();
         if let Some(c) = &input.current {
             for branch in c.branches {
-                if c.structure == SkillStructure::Tree {
-                    current.insert(branch.key.as_str().to_owned(), KeyKind::Branch);
-                }
+                // Every stored branch counts, the `main` of a flat map too: the
+                // 0030 triggers reject a skill key equal to a branch key (and
+                // the reverse), so a clash must reach the repair, not the DB.
+                current.insert(branch.key.as_str().to_owned(), KeyKind::Branch);
                 for skill in branch
                     .skills
                     .iter()

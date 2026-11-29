@@ -4,6 +4,7 @@ use super::RepositoryError;
 use crate::evidence::EvidenceRecord;
 use crate::ids::{TopicId, UserId};
 use crate::skill::{BranchStatus, Skill, SkillBranch, SkillKey};
+use time::OffsetDateTime;
 
 /// Branches and skills of a topic (`docs/contracts/skills.md` §4-§5).
 ///
@@ -21,6 +22,28 @@ pub trait SkillRepository: Send + Sync {
         topic: TopicId,
         branches: &[SkillBranch],
     ) -> Result<(), RepositoryError>;
+    /// Saves a decomposition version and proposes it, in ONE transaction: the
+    /// topic goes `generating` -> `proposed` with `skills_version = version`,
+    /// `skills_proposed_at = proposed_at` and `skills_confirmed_at = NULL`, and
+    /// only if that transition applies the rows are written; otherwise nothing
+    /// is and it returns `false` (the map is no longer `generating`).
+    ///
+    /// The rows are an upsert by key, never a delete, so skills and branches
+    /// the list does not mention stay as they are. A skill that already exists
+    /// gets its `branch_key`, name, description, position and status updated
+    /// and keeps level, evidence markers and timestamps (a level changed while
+    /// the model was running is not overwritten); a branch that exists gets its
+    /// name and position and keeps its status. New ones are inserted as given.
+    /// [`RepositoryError::MissingParent`] when the topic is not the user's,
+    /// [`RepositoryError::Duplicate`] when a key is used twice.
+    async fn save_version(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[SkillBranch],
+        version: u32,
+        proposed_at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
     /// Branches by `position`, each with its skills by `position`. Empty when
     /// the topic has no decomposition or is not the user's.
     async fn branches(
