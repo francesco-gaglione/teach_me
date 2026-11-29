@@ -25,6 +25,7 @@ pub mod recorder;
 pub mod researcher;
 pub mod sdui;
 pub mod shape;
+pub mod skills;
 pub mod tutor;
 
 /// What a role's run needs from the outside.
@@ -49,6 +50,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         Role::Generator => generator::run(env, suite, case).await,
         Role::Grader => grader::run(env, suite, case).await,
         Role::Recorder => recorder::run(env, suite, case).await,
+        Role::Skills => skills::run(env, suite, case).await,
     }
 }
 
@@ -64,6 +66,7 @@ pub fn prompt_version(role: Role) -> String {
         Role::Generator => lessons.generator.version,
         Role::Grader => lessons.grader.version,
         Role::Recorder => lessons.recorder.version,
+        Role::Skills => application::prompts::skill_prompts().version,
     }
     .trim()
     .to_owned()

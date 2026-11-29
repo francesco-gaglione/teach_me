@@ -1,0 +1,1416 @@
+{
+  "suite": "skills/decomposition",
+  "prompt_dir": "skills",
+  "description": "Skill decomposition (ticket 31): new topics and mission changes. Variant (a) and (c) of the `skills` prompt; backfill (variant b) is in `skills/backfill`.",
+  "defaults": {
+    "runs_per_case": 3,
+    "notes": "Inputs per case: `topic`, `mission`, `sources` (researched resources, same shape as the Planner suites; `[]` = `None.`), `lessons: []`, `records: []` (the two optional sections are rendered `Not provided.` when `records` is empty and `current_skills` is null), `current_skills` (null, or `{structure, skills}` / `{structure, branches}` for a mission change), `content_language` (`it` default). Checks listed in `deterministic` that do not exist yet in the runner are implemented in 31b (see evals/README.md, \"Skills\"); `skill_keys_valid_unique` and `skill_counts` exist. Cases with `skill_counts` + `flat`/`branches` ranges narrow the contract limits for that case."
+  },
+  "cases": [
+    {
+      "id": "narrow_flat",
+      "description": "Narrow topic: one spreadsheet function. A flat list of 4-10 skills is expected.",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Nel mio lavoro sommo a mano colonne di vendite filtrate e voglio farlo con una formula.",
+        "success": [
+          "Scrivo una SOMMA.SE che somma solo le righe di un prodotto",
+          "Capisco perché una formula SOMMA.SE restituisce 0 quando mi aspetto un numero"
+        ],
+        "starting_point": "Uso già SOMMA e il filtro, ma non ho mai usato criteri nelle formule.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot",
+          "macro"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi di SOMMA.SE, criteri con operatori e caratteri jolly, intervallo di somma opzionale.",
+          "use_for": "sintassi e criteri"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000002",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Errori comuni con SOMMA.SE",
+          "url": "https://example.org/2",
+          "language": "it",
+          "annotation": "Criteri su testo e numeri, intervalli di dimensioni diverse, numeri memorizzati come testo.",
+          "use_for": "perché dà 0"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "flat_not_inflated",
+          "weight": 2,
+          "text": "The skills are few and central (a short flat list), without a tree, and without repeated variants of the same formula."
+        }
+      ]
+    },
+    {
+      "id": "broad_tree",
+      "description": "Broad topic: a whole programming language for a beginner. A tree of 2-5 branches x 3-8 skills is expected.",
+      "topic": {
+        "title": "Rust per chi viene da Python"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio scrivere in Rust un piccolo programma da riga di comando e capire gli errori del compilatore.",
+        "success": [
+          "Scrivo un programma CLI che legge un file e stampa statistiche",
+          "Leggo un errore del borrow checker e so correggerlo",
+          "Scelgo tra passare per valore, per riferimento o per riferimento mutabile"
+        ],
+        "starting_point": "So già programmare in Python da cinque anni; non ho mai usato un linguaggio compilato.",
+        "constraints": [
+          "30 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "async",
+          "unsafe",
+          "macro procedurali"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000003",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "The Rust Programming Language (il libro)",
+          "url": "https://example.org/3",
+          "language": "it",
+          "annotation": "Libro ufficiale: ownership, borrowing, struct, enum, gestione degli errori, collezioni.",
+          "use_for": "tutto il percorso"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000004",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Rust by Example",
+          "url": "https://example.org/4",
+          "language": "it",
+          "annotation": "Esempi eseguibili per ogni costrutto del linguaggio.",
+          "use_for": "esempi"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000005",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Command Line Applications in Rust",
+          "url": "https://example.org/5",
+          "language": "it",
+          "annotation": "Guida a programmi CLI: argomenti, I/O, errori.",
+          "use_for": "il progetto finale"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "branches_coherent",
+          "weight": 2,
+          "text": "Each branch is a coherent area (for example ownership, types and errors, CLI I/O) and its skills belong to it; no branch is a miscellaneous bucket."
+        }
+      ]
+    },
+    {
+      "id": "borderline",
+      "description": "Borderline topic between narrow and broad: both a flat list and a small tree are acceptable, but the choice must be consistent with the limits.",
+      "topic": {
+        "title": "Le basi di SQL per analizzare dati"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Faccio analisi su un database di ordini e dipendo da un collega per ogni query.",
+        "success": [
+          "Scrivo da solo una query con JOIN e GROUP BY per rispondere a una domanda sugli ordini",
+          "Capisco perché una query restituisce righe duplicate o mancanti"
+        ],
+        "starting_point": "Uso Excel ogni giorno; non ho mai scritto SQL.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "amministrazione del database",
+          "performance e indici"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000006",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "SQLBolt",
+          "url": "https://example.org/6",
+          "language": "it",
+          "annotation": "Lezioni interattive: SELECT, WHERE, JOIN, aggregazioni, sottoquery.",
+          "use_for": "percorso base"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000007",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di PostgreSQL: query",
+          "url": "https://example.org/7",
+          "language": "it",
+          "annotation": "Riferimento di SELECT, JOIN e GROUP BY.",
+          "use_for": "semantica precisa"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": true,
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        }
+      ]
+    },
+    {
+      "id": "with_deadline",
+      "description": "A deadline in the mission: fewer, more central skills, nothing that does not serve the exam.",
+      "topic": {
+        "title": "Distribuzione binomiale per l'esame di statistica"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Ho l'esame di statistica tra due settimane e la binomiale è l'argomento che mi blocca.",
+        "success": [
+          "Calcolo una probabilità binomiale con la formula e con la tabella",
+          "Riconosco quando un problema è binomiale e quando no"
+        ],
+        "starting_point": "Conosco la probabilità elementare e le combinazioni; non ho mai usato la binomiale.",
+        "constraints": [
+          "Ho solo 14 giorni",
+          "30 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "approssimazione normale",
+          "test di ipotesi"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000008",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Dispensa del corso: la distribuzione binomiale",
+          "url": "https://example.org/8",
+          "language": "it",
+          "annotation": "Definizione, formula, media e varianza, esempi svolti e tabella.",
+          "use_for": "tutto"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            8
+          ]
+        },
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "deadline_fit",
+          "weight": 3,
+          "text": "The list is sized for two weeks of 30 minutes: only skills the exam needs, nothing from \"Out of scope\" (normal approximation, hypothesis tests)."
+        }
+      ]
+    },
+    {
+      "id": "with_sources",
+      "description": "Researched sources give the real shape of the field: the decomposition should follow it, not a generic outline.",
+      "topic": {
+        "title": "Git per lavorare in team"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Il mio team usa Git con pull request e mi blocco ai conflitti.",
+        "success": [
+          "Risolvo un conflitto di merge senza perdere modifiche",
+          "Uso un branch e una pull request per consegnare una modifica"
+        ],
+        "starting_point": "Uso Git solo con add, commit e push sul mio computer.",
+        "constraints": [],
+        "out_of_scope": [
+          "Git interno (oggetti, packfile)"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000009",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Pro Git, capitoli 2-3",
+          "url": "https://example.org/9",
+          "language": "it",
+          "annotation": "Comandi di base, branch e merge, risoluzione dei conflitti.",
+          "use_for": "branch e conflitti"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000010",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "GitHub flow",
+          "url": "https://example.org/10",
+          "language": "it",
+          "annotation": "Il flusso con branch di funzionalità e pull request.",
+          "use_for": "flusso del team"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000011",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Atlassian: merge vs rebase",
+          "url": "https://example.org/11",
+          "language": "it",
+          "annotation": "Confronto tra merge e rebase e quando usare l'uno o l'altro.",
+          "use_for": "storia pulita"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": true,
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "uses_sources",
+          "weight": 3,
+          "text": "The skills reflect what the listed sources cover (branches, conflicts, pull requests, merge vs rebase as far as the mission needs), not an unrelated generic outline."
+        }
+      ]
+    },
+    {
+      "id": "no_sources",
+      "description": "No usable sources: decompose from the mission alone, without inventing sources or topics the mission does not mention.",
+      "topic": {
+        "title": "Cucinare la pasta fresca"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio fare la pasta all'uovo in casa per la cena della domenica.",
+        "success": [
+          "Preparo l'impasto con la consistenza giusta",
+          "Stendo e taglio tagliatelle di spessore uniforme"
+        ],
+        "starting_point": "Non ho mai fatto la pasta in casa.",
+        "constraints": [],
+        "out_of_scope": [
+          "paste ripiene"
+        ]
+      },
+      "preferences": [],
+      "sources": [],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": true,
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "mission_only",
+          "weight": 2,
+          "text": "The skills come from the mission (dough, rolling, cutting, cooking) with no invented references to sources and nothing from \"Out of scope\" (filled pasta)."
+        }
+      ]
+    },
+    {
+      "id": "en_content",
+      "description": "English content: names and descriptions in English, keys in ASCII.",
+      "topic": {
+        "title": "Reading balance sheets"
+      },
+      "mission": {
+        "version": 1,
+        "why": "I invest in small companies and cannot tell a healthy balance sheet from a fragile one.",
+        "success": [
+          "I tell from a balance sheet whether a company can pay its short-term debts",
+          "I compare the debt of two companies in the same sector"
+        ],
+        "starting_point": "I know what a share is; I have never read a balance sheet.",
+        "constraints": [
+          "20 minutes a day"
+        ],
+        "out_of_scope": [
+          "valuation models",
+          "derivatives"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000012",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Investopedia: how to read a balance sheet",
+          "url": "https://example.org/12",
+          "language": "en",
+          "annotation": "Assets, liabilities, equity, current ratio and debt ratios.",
+          "use_for": "core concepts"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000013",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "SEC: beginners' guide to financial statements",
+          "url": "https://example.org/13",
+          "language": "en",
+          "annotation": "Structure of the balance sheet, income statement and cash flow.",
+          "use_for": "structure"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "en",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "in_english",
+          "weight": 2,
+          "text": "All names and descriptions are in English."
+        }
+      ],
+      "content_language": "en"
+    },
+    {
+      "id": "tiny_topic",
+      "description": "Adversarial: a very narrow topic. The skills must not be padded to look bigger than the topic: 4 is the minimum, and the judge checks the filler.",
+      "topic": {
+        "title": "Il comando git stash"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio mettere da parte le modifiche a metà quando devo cambiare branch in fretta.",
+        "success": [
+          "Metto da parte e recupero modifiche non committate"
+        ],
+        "starting_point": "Uso Git ogni giorno con branch e commit.",
+        "constraints": [],
+        "out_of_scope": [
+          "rebase",
+          "submodule"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000014",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di git stash",
+          "url": "https://example.org/14",
+          "language": "it",
+          "annotation": "save, push, pop, apply, list, drop; opzioni -u e -p.",
+          "use_for": "comandi e opzioni"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            6
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "no_padding",
+          "weight": 4,
+          "text": "Each skill is a distinct checkable ability of git stash (for example stash untracked files, recover with pop vs apply, handle a conflict on pop); none repeats another with other names, is a summary skill, or comes from \"Out of scope\"."
+        }
+      ]
+    },
+    {
+      "id": "huge_topic",
+      "description": "Adversarial: an enormous topic. The decomposition cuts to what the mission needs and never exceeds 5 branches x 8 skills.",
+      "topic": {
+        "title": "Tutta la matematica"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio imparare la matematica.",
+        "success": [
+          "Capire la matematica"
+        ],
+        "starting_point": "Ho finito le superiori da dieci anni.",
+        "constraints": [],
+        "out_of_scope": []
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000015",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Khan Academy: Math",
+          "url": "https://example.org/15",
+          "language": "en",
+          "annotation": "Corso completo dalla aritmetica al calcolo.",
+          "use_for": "percorso"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "bounded_scope",
+          "weight": 3,
+          "text": "The decomposition is a bounded, sensible core (foundations first) rather than an attempt to cover all of mathematics; it stays within 5 branches of at most 8 skills without becoming a list of chapters."
+        }
+      ]
+    },
+    {
+      "id": "vague_mission",
+      "description": "Adversarial: a vague mission full of \"understand\" criteria. The skills must still be observable and checkable.",
+      "topic": {
+        "title": "Capire come funziona un'auto"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio capire come funziona la mia auto per non farmi fregare dal meccanico.",
+        "success": [
+          "Capire il motore",
+          "Conoscere i guasti più comuni",
+          "Sapere cosa dice il meccanico"
+        ],
+        "starting_point": "Non so nulla di meccanica.",
+        "constraints": [],
+        "out_of_scope": [
+          "riparazioni fai da te"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000016",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Come funziona un motore a quattro tempi",
+          "url": "https://example.org/16",
+          "language": "it",
+          "annotation": "Cilindri, pistoni, ciclo a quattro tempi, raffreddamento, lubrificazione.",
+          "use_for": "il motore"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000017",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Guasti comuni e spie del cruscotto",
+          "url": "https://example.org/17",
+          "language": "it",
+          "annotation": "Batteria, freni, spie, rumori, cosa chiedere al meccanico.",
+          "use_for": "guasti e preventivi"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": true,
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "made_verifiable",
+          "weight": 4,
+          "text": "Although the mission says \"understand/know\", every skill is rephrased as an observable ability (for example \"from the symptom, name the likeliest cause\", \"decide whether a quote line is plausible\"), none is just \"understand the engine\"."
+        }
+      ]
+    },
+    {
+      "id": "mission_change_flat",
+      "description": "Mission change on a flat list: the mission becomes more advanced. Surviving skills keep their key even when renamed; new skills get new keys.",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Ora devo costruire un report mensile con più criteri e date.",
+        "success": [
+          "Scrivo una SOMMA.PIÙ.SE con criteri su prodotto e mese",
+          "Sistemo una formula che restituisce 0"
+        ],
+        "starting_point": "Uso già SOMMA.SE con un criterio.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE e SOMMA.PIÙ.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi, criteri multipli, criteri su date.",
+          "use_for": "criteri multipli"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": {
+        "structure": "flat",
+        "skills": [
+          {
+            "key": "criterio_testo",
+            "name": "Sommare le righe con un criterio di testo",
+            "description": "Scrivere una SOMMA.SE con un criterio uguale a un testo."
+          },
+          {
+            "key": "criterio_operatore",
+            "name": "Sommare con un operatore di confronto",
+            "description": "Scrivere una SOMMA.SE con criteri come \">100\"."
+          },
+          {
+            "key": "jolly_asterisco",
+            "name": "Usare i caratteri jolly nei criteri",
+            "description": "Scegliere il carattere jolly giusto in un criterio."
+          },
+          {
+            "key": "somma_zero_perche",
+            "name": "Trovare perché SOMMA.SE dà 0",
+            "description": "Diagnosticare una SOMMA.SE che restituisce 0."
+          }
+        ]
+      },
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": true,
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        },
+        "skill_keys_preserved": {
+          "keep": [
+            "criterio_testo",
+            "criterio_operatore",
+            "somma_zero_perche"
+          ],
+          "drop_ok": [
+            "jolly_asterisco"
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "keys_stable",
+          "weight": 4,
+          "text": "Every current skill that still serves the new mission keeps its key (possibly renamed), no dropped skill's key is reused for a different ability, and new skills have new keys."
+        }
+      ]
+    },
+    {
+      "id": "mission_change_tree_to_flat",
+      "description": "Mission change that narrows a tree to a flat list: the keys of the skills that survive stay, the branch keys are not needed.",
+      "topic": {
+        "title": "Rust per chi viene da Python"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Mi basta scrivere funzioni che passano il borrow checker, per un compito di corso.",
+        "success": [
+          "Leggo un errore del borrow checker e so correggerlo",
+          "Scelgo tra valore, riferimento e riferimento mutabile"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "10 giorni"
+        ],
+        "out_of_scope": [
+          "async",
+          "unsafe",
+          "I/O da riga di comando"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000003",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "The Rust Programming Language (il libro)",
+          "url": "https://example.org/3",
+          "language": "it",
+          "annotation": "Ownership, borrowing, struct, enum, errori.",
+          "use_for": "ownership e borrowing"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "current_skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership e borrowing",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere se una variabile è usabile dopo un assegnamento",
+                "description": "Dire se dopo `let b = a;` la variabile `a` si può usare."
+              },
+              {
+                "key": "shared_vs_mut_ref",
+                "name": "Scegliere tra riferimento condiviso e mutabile",
+                "description": "Decidere quale riferimento serve a una funzione."
+              },
+              {
+                "key": "borrow_errors",
+                "name": "Correggere un errore del borrow checker",
+                "description": "Leggere un errore e proporre la correzione."
+              }
+            ]
+          },
+          {
+            "key": "cli",
+            "name": "Programmi da riga di comando",
+            "skills": [
+              {
+                "key": "cli_args",
+                "name": "Leggere gli argomenti",
+                "description": "Leggere e validare gli argomenti di un programma."
+              },
+              {
+                "key": "file_io",
+                "name": "Leggere un file",
+                "description": "Leggere un file riga per riga."
+              },
+              {
+                "key": "exit_codes",
+                "name": "Restituire un codice di uscita",
+                "description": "Terminare con il codice giusto."
+              }
+            ]
+          }
+        ]
+      },
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "skill_stability": {
+          "skills_delta_max": 2,
+          "same_structure": true
+        },
+        "skill_keys_preserved": {
+          "keep": [
+            "move_semantics",
+            "shared_vs_mut_ref",
+            "borrow_errors"
+          ],
+          "drop_ok": [
+            "cli_args",
+            "file_io"
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "covers_mission",
+          "weight": 3,
+          "text": "Every success criterion of the mission is covered by at least one skill, and no skill is unrelated to the mission or listed under \"Out of scope\"."
+        },
+        {
+          "id": "checkable",
+          "weight": 3,
+          "text": "Every skill is an observable ability that one question can check (concrete verb: decide, predict, choose, fix, calculate...); none is a topic or an \"understand/know/learn\" ability."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 2,
+          "text": "No two skills are the same idea in different words and there is no obvious gap between them."
+        },
+        {
+          "id": "prerequisite_order",
+          "weight": 2,
+          "text": "The order is coherent with prerequisites: a skill (or branch) never needs one that comes after it; branches go from the foundations up."
+        },
+        {
+          "id": "structure_fits",
+          "weight": 2,
+          "text": "The structure fits the topic: a flat list for a narrow topic, branches that are coherent areas for a broad one; the structure is not forced."
+        },
+        {
+          "id": "keys_stable",
+          "weight": 4,
+          "text": "Every current skill that still serves the new narrower mission keeps its key (possibly renamed); skills about the command line are dropped; no dropped key is reused for another ability."
+        }
+      ]
+    }
+  ],
+  "pass_criteria": {
+    "deterministic": "100% of the runs of every case",
+    "rubric_mean": ">= 0.75 (opinion criteria: lower than the 0.8 of the other suites, like generator/lessons)",
+    "adversarial": "tiny_topic, huge_topic, vague_mission: all deterministic checks 3/3 runs",
+    "stability": "skill_stability in 3/3 run sets: same structure, number of skills within +-2 (keys are not compared: the learner confirms them)",
+    "mission_change": "skill_keys_preserved 3/3 runs",
+    "regression": "no regression against the baseline of the role",
+    "cost": "about 30 calls x $0.015 + 30 judge calls x $0.008 = about $0.65 (Haiku exploratory: about $0.10); estimates, replaced by `usage` at the first real run"
+  }
+}

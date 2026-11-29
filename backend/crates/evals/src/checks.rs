@@ -123,6 +123,8 @@ pub enum Want {
     UIntList,
     /// An object whose values are all unsigned integers.
     UIntMap,
+    /// A list of `[a, b]` pairs of unsigned integers.
+    UIntPairs,
 }
 
 impl Want {
@@ -138,6 +140,7 @@ impl Want {
             Self::StrList => "a list of strings",
             Self::UIntList => "a list of unsigned integers",
             Self::UIntMap => "an object of unsigned integers",
+            Self::UIntPairs => "a list of [a, b] pairs of unsigned integers",
         }
     }
 
@@ -154,6 +157,12 @@ impl Want {
             Self::UIntList => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|x| x.as_u64().is_some())),
+            Self::UIntPairs => v.as_array().is_some_and(|a| {
+                a.iter().all(|p| {
+                    p.as_array()
+                        .is_some_and(|p| p.len() == 2 && p.iter().all(Value::is_u64))
+                })
+            }),
             Self::UIntMap => v
                 .as_object()
                 .is_some_and(|o| o.values().all(|x| x.as_u64().is_some())),

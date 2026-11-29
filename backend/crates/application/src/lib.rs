@@ -33,6 +33,7 @@ pub mod retry;
 pub mod review_migration;
 pub mod review_optimization;
 pub mod reviews;
+pub mod skill_decomposition;
 pub mod skills;
 pub mod strokes;
 pub mod structured;
@@ -67,6 +68,8 @@ mod retry_tests;
 mod review_optimization_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod skill_decomposition_tests;
 #[cfg(test)]
 mod skills_tests;
 #[cfg(test)]
@@ -109,6 +112,10 @@ pub use retry::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 pub use review_migration::{MigrateReviewModel, MigrationReport};
 pub use review_optimization::{OptimizationSchedule, OptimizeReviewParameters, UserRun};
 pub use reviews::{DueReviews, ReviewService, ReviewView, SuspendedReviews, Vote};
+pub use skill_decomposition::{
+    CurrentSkills, Decomposition, DecompositionError, DecompositionInput, ExistingTopic,
+    RecordAssignment, SkillDecomposer, VAGUE_NAME_VERBS, normalise_skill_name,
+};
 pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,

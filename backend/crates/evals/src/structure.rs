@@ -13,7 +13,9 @@
 
 use serde_json::Value;
 
-use crate::checks::{Check, Want, range, strict_object_problem, value_problem as want_problem};
+use crate::checks::{
+    Check, Want, in_range, range, strict_object_problem, value_problem as want_problem,
+};
 use crate::socratic::segments;
 
 pub const SKILL_KEYS_VALID_UNIQUE: &str = "skill_keys_valid_unique";
@@ -248,6 +250,404 @@ pub fn points_met_coherent(spec: &Value, out: &Value, rubric: &str) -> Check {
     })
 }
 
+pub const SKILL_SHAPE_EXCLUSIVE: &str = "skill_shape_exclusive";
+pub const SKILL_TEXT_LENGTHS: &str = "skill_text_lengths";
+pub const SKILL_NAMES_UNIQUE: &str = "skill_names_unique";
+pub const SKILL_NAME_NO_VERB_PREFIX: &str = "skill_name_no_verb_prefix";
+pub const SKILL_KEYS_NO_MAIN: &str = "skill_keys_no_main";
+pub const SKILL_KEYS_PRESERVED: &str = "skill_keys_preserved";
+pub const RECORD_ASSIGNMENTS_COMPLETE: &str = "record_assignments_complete";
+pub const RECORD_ASSIGNMENT_GROUPS: &str = "record_assignment_groups";
+
+/// The per-run checks of the skill decomposition role, besides the two of
+/// [`SKILL_KEYS`] (the cross-run `skill_stability` lives in the runner).
+pub const DECOMPOSITION_KEYS: [&str; 8] = [
+    SKILL_SHAPE_EXCLUSIVE,
+    SKILL_TEXT_LENGTHS,
+    SKILL_NAMES_UNIQUE,
+    SKILL_NAME_NO_VERB_PREFIX,
+    SKILL_KEYS_NO_MAIN,
+    SKILL_KEYS_PRESERVED,
+    RECORD_ASSIGNMENTS_COMPLETE,
+    RECORD_ASSIGNMENT_GROUPS,
+];
+
+/// A key of the decomposition output that names a branch, with its skills.
+fn branch_values(root: &Value) -> &[Value] {
+    root.get("branches")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn flat_values(root: &Value) -> &[Value] {
+    root.get("skills")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Every skill of the output, flat or under a branch.
+fn skill_values(root: &Value) -> Vec<&Value> {
+    flat_values(root)
+        .iter()
+        .chain(branch_values(root).iter().flat_map(|b| {
+            b.get("skills")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+        }))
+        .collect()
+}
+
+fn text_of<'a>(v: &'a Value, field: &str) -> &'a str {
+    v.get(field).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// `skill_shape_exclusive`: `structure` is `flat` or `tree`, a flat output has no
+/// branches and a tree no top-level skills; `{"expect": "flat"|"tree"}` also
+/// pins the shape.
+#[must_use]
+pub fn skill_shape_exclusive(spec: &Value, root: &Value) -> Check {
+    let name = SKILL_SHAPE_EXCLUSIVE;
+    let structure = root.get("structure").and_then(Value::as_str);
+    let mut problems = Vec::new();
+    match structure {
+        Some("flat") if !branch_values(root).is_empty() => {
+            problems.push("a flat output with branches".to_owned());
+        }
+        Some("tree") if !flat_values(root).is_empty() => {
+            problems.push("a tree output with top-level skills".to_owned());
+        }
+        Some("flat" | "tree") => {}
+        Some(other) => problems.push(format!("unknown structure `{other}`")),
+        None => problems.push("`structure` is missing".to_owned()),
+    }
+    if let (Some(expect), Some(got)) = (spec.get("expect").and_then(Value::as_str), structure)
+        && expect != got
+    {
+        problems.push(format!("expected a {expect} output, got {got}"));
+    }
+    Check::of(name, problems.is_empty(), || problems.join("; "))
+}
+
+/// `skill_text_lengths`: `{"name": [min, max], "description": [min, max]}`, in trimmed
+/// characters, for every skill and branch name and every skill description.
+#[must_use]
+pub fn skill_text_lengths(spec: &Value, root: &Value) -> Check {
+    let name = SKILL_TEXT_LENGTHS;
+    let name_range = spec.get("name").and_then(range);
+    let description_range = spec.get("description").and_then(range);
+    let mut problems = Vec::new();
+    let mut check = |what: &str, key: &str, text: &str, r: Option<(f64, f64)>| {
+        let n = text.trim().chars().count();
+        if let Some(r) = r
+            && !in_range(n, r)
+        {
+            problems.push(format!(
+                "{what} `{key}` has {n} characters, expected {}-{}",
+                r.0, r.1
+            ));
+        }
+    };
+    for b in branch_values(root) {
+        check("branch", text_of(b, "key"), text_of(b, "name"), name_range);
+    }
+    for s in skill_values(root) {
+        let key = text_of(s, "key");
+        check("skill name of", key, text_of(s, "name"), name_range);
+        check(
+            "skill description of",
+            key,
+            text_of(s, "description"),
+            description_range,
+        );
+    }
+    Check::of(name, problems.is_empty(), || problems.join("; "))
+}
+
+/// `skill_names_unique`: no two skills (all branches together) share a name once
+/// normalised.
+#[must_use]
+pub fn skill_names_unique(root: &Value) -> Check {
+    let mut seen: Vec<String> = Vec::new();
+    let mut repeated = Vec::new();
+    for s in skill_values(root) {
+        let n = application::normalise_skill_name(text_of(s, "name"));
+        if seen.contains(&n) {
+            repeated.push(text_of(s, "name").to_owned());
+        } else {
+            seen.push(n);
+        }
+    }
+    Check::of(SKILL_NAMES_UNIQUE, repeated.is_empty(), || {
+        format!("repeated names: {repeated:?}")
+    })
+}
+
+/// `skill_name_no_verb_prefix`: the first word of a skill name is not one of the
+/// vague verbs. `true` uses the list of the Validator (`application::VAGUE_NAME_VERBS`,
+/// the same for every language); `{"forbidden_prefixes": [..]}` replaces it.
+#[must_use]
+pub fn skill_name_no_verb_prefix(spec: &Value, root: &Value, _language: &str) -> Check {
+    let listed: Vec<String> = spec
+        .get("forbidden_prefixes")
+        .and_then(Value::as_array)
+        .map_or_else(
+            || {
+                application::VAGUE_NAME_VERBS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect()
+            },
+            |a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_lowercase)
+                    .collect()
+            },
+        );
+    let bad: Vec<String> = skill_values(root)
+        .into_iter()
+        .map(|s| text_of(s, "name"))
+        .filter(|n| {
+            let first = n
+                .split(|c: char| !c.is_alphanumeric())
+                .find(|w| !w.is_empty())
+                .unwrap_or_default()
+                .to_lowercase();
+            listed.contains(&first)
+        })
+        .map(str::to_owned)
+        .collect();
+    Check::of(SKILL_NAME_NO_VERB_PREFIX, bad.is_empty(), || {
+        format!("names starting with a vague verb: {bad:?}")
+    })
+}
+
+/// `skill_keys_no_main`: `main` is the key the backend gives to a flat list's
+/// branch; a model-written skill or branch must not use it.
+#[must_use]
+pub fn skill_keys_no_main(root: &Value) -> Check {
+    let uses_main = branch_values(root)
+        .iter()
+        .chain(skill_values(root))
+        .any(|v| text_of(v, "key") == "main");
+    Check::of(SKILL_KEYS_NO_MAIN, !uses_main, || {
+        "a skill or a branch has the reserved key `main`".to_owned()
+    })
+}
+
+/// `skill_keys_preserved` (mission change): every key of `keep` is in the output (as
+/// a skill or a branch); a key of `drop_ok` may go, but must not come back in
+/// another role than it had in `previous` (`key -> was a branch`).
+#[must_use]
+pub fn skill_keys_preserved(
+    spec: &Value,
+    root: &Value,
+    previous: &std::collections::HashMap<String, bool>,
+) -> Check {
+    let list = |field: &str| -> Vec<&str> {
+        spec.get(field)
+            .and_then(Value::as_array)
+            .map_or_default(|a| a.iter().filter_map(Value::as_str).collect())
+    };
+    let branches: Vec<&str> = branch_values(root)
+        .iter()
+        .map(|b| text_of(b, "key"))
+        .collect();
+    let skills: Vec<&str> = skill_values(root)
+        .into_iter()
+        .map(|s| text_of(s, "key"))
+        .collect();
+    let mut problems = Vec::new();
+    for key in list("keep") {
+        if !branches.contains(&key) && !skills.contains(&key) {
+            problems.push(format!("kept key `{key}` is missing"));
+        }
+    }
+    for key in list("drop_ok") {
+        let now_branch = branches.contains(&key);
+        if (now_branch || skills.contains(&key))
+            && let Some(was_branch) = previous.get(key)
+            && *was_branch != now_branch
+        {
+            let (was, is) = if now_branch {
+                ("skill", "branch")
+            } else {
+                ("branch", "skill")
+            };
+            problems.push(format!(
+                "dropped key `{key}` came back as a {is} (it was a {was})"
+            ));
+        }
+    }
+    Check::of(SKILL_KEYS_PRESERVED, problems.is_empty(), || {
+        problems.join("; ")
+    })
+}
+
+/// The assignments as `(record_id, skill_key)` (an entry that is not one is
+/// reported by the caller as missing).
+fn assignments(root: &Value) -> Vec<(Option<u64>, Option<&str>)> {
+    root.get("record_assignments")
+        .and_then(Value::as_array)
+        .map_or_default(|a| {
+            a.iter()
+                .map(|e| {
+                    (
+                        e.get("record_id").and_then(Value::as_u64),
+                        e.get("skill_key").and_then(Value::as_str),
+                    )
+                })
+                .collect()
+        })
+}
+
+/// `record_assignments_complete`: one assignment per listed record number, no
+/// duplicate, no unknown record, and each `skill_key` is a skill of the same
+/// output (a branch key does not count).
+#[must_use]
+pub fn record_assignments_complete(spec: &Value, root: &Value) -> Check {
+    let wanted: Vec<u64> = spec
+        .get("records")
+        .and_then(Value::as_array)
+        .map_or_default(|a| a.iter().filter_map(Value::as_u64).collect());
+    let skill_keys: Vec<&str> = skill_values(root)
+        .into_iter()
+        .map(|s| text_of(s, "key"))
+        .collect();
+    let mut problems = Vec::new();
+    let mut seen: Vec<u64> = Vec::new();
+    for (id, key) in assignments(root) {
+        let Some(id) = id else {
+            problems.push("an assignment without a numeric `record_id`".to_owned());
+            continue;
+        };
+        if !wanted.contains(&id) {
+            problems.push(format!("unknown record {id}"));
+        } else if seen.contains(&id) {
+            problems.push(format!("record {id} is assigned twice"));
+        } else {
+            seen.push(id);
+        }
+        match key {
+            Some(k) if skill_keys.contains(&k) => {}
+            Some(k) => problems.push(format!(
+                "record {id} goes to `{k}`, which is not a skill of the output"
+            )),
+            None => problems.push(format!("record {id} has no `skill_key`")),
+        }
+    }
+    let missing: Vec<u64> = wanted
+        .iter()
+        .copied()
+        .filter(|n| !seen.contains(n))
+        .collect();
+    if !missing.is_empty() {
+        problems.push(format!("records without an assignment: {missing:?}"));
+    }
+    Check::of(RECORD_ASSIGNMENTS_COMPLETE, problems.is_empty(), || {
+        problems.join("; ")
+    })
+}
+
+/// `record_assignment_groups`: the records of a `same_skill` pair go to one skill,
+/// those of a `different_skill` pair to two. A pair with a record that is not
+/// assigned cannot be satisfied and fails (the completeness check says why).
+#[must_use]
+pub fn record_assignment_groups(spec: &Value, root: &Value) -> Check {
+    let placed: Vec<(u64, &str)> = assignments(root)
+        .into_iter()
+        .filter_map(|(id, key)| Some((id?, key?)))
+        .collect();
+    let skill_of = |n: u64| placed.iter().find(|(id, _)| *id == n).map(|(_, k)| *k);
+    let mut problems = Vec::new();
+    for (field, same) in [("same_skill", true), ("different_skill", false)] {
+        for pair in spec
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let ids: Vec<u64> = pair
+                .as_array()
+                .map_or_default(|p| p.iter().filter_map(Value::as_u64).collect());
+            let [a, b] = ids[..] else { continue };
+            match (skill_of(a), skill_of(b)) {
+                (Some(x), Some(y)) if (x == y) != same => problems.push(if same {
+                    format!("records {a} and {b} must share a skill but go to `{x}` and `{y}`")
+                } else {
+                    format!("records {a} and {b} must not share a skill but both go to `{x}`")
+                }),
+                (Some(_), Some(_)) => {}
+                _ => problems.push(format!("records {a} and {b} are not both assigned")),
+            }
+        }
+    }
+    Check::of(RECORD_ASSIGNMENT_GROUPS, problems.is_empty(), || {
+        problems.join("; ")
+    })
+}
+
+/// Why the value of a decomposition-only key cannot be read, or `None`.
+fn decomposition_value_problem(key: &str, v: &Value) -> Option<String> {
+    let flag_or = |fields: &[(&str, Want, bool)]| match v {
+        Value::Bool(_) => None,
+        _ => strict_object_problem(key, v, fields),
+    };
+    match key {
+        SKILL_SHAPE_EXCLUSIVE => flag_or(&[("expect", Want::Str, false)]).or_else(|| {
+            v.get("expect")
+                .and_then(Value::as_str)
+                .filter(|e| !matches!(*e, "flat" | "tree"))
+                .map(|e| format!("`{key}.expect` must be \"flat\" or \"tree\", found {e:?}"))
+        }),
+        SKILL_TEXT_LENGTHS => strict_object_problem(
+            key,
+            v,
+            &[
+                ("name", Want::Range, false),
+                ("description", Want::Range, false),
+            ],
+        ),
+        SKILL_NAMES_UNIQUE | SKILL_KEYS_NO_MAIN => want_problem(key, v, Want::Bool),
+        SKILL_NAME_NO_VERB_PREFIX => flag_or(&[("forbidden_prefixes", Want::StrList, false)]),
+        SKILL_KEYS_PRESERVED => strict_object_problem(
+            key,
+            v,
+            &[
+                ("keep", Want::StrList, true),
+                ("drop_ok", Want::StrList, false),
+            ],
+        ),
+        RECORD_ASSIGNMENTS_COMPLETE => {
+            strict_object_problem(key, v, &[("records", Want::UIntList, true)])
+        }
+        RECORD_ASSIGNMENT_GROUPS => strict_object_problem(
+            key,
+            v,
+            &[
+                ("same_skill", Want::UIntPairs, false),
+                ("different_skill", Want::UIntPairs, false),
+            ],
+        ),
+        _ => None,
+    }
+}
+
+/// Why the value of a `skill_stability` spec cannot be read.
+#[must_use]
+pub fn stability_value_problem(v: &Value) -> Option<String> {
+    strict_object_problem(
+        SKILL_STABILITY,
+        v,
+        &[
+            ("skills_delta_max", Want::UInt, false),
+            ("same_structure", Want::Bool, false),
+        ],
+    )
+}
+
+pub const SKILL_STABILITY: &str = "skill_stability";
+
 /// Why the value of one of this module's keys cannot be read, or `None`
 /// (also for a key that is not ours).
 #[must_use]
@@ -288,7 +688,8 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
                     .map(|b| format!("`{key}.base` must be 0 or 1, found {b}"))
             }),
         },
-        _ => None,
+        SKILL_STABILITY => stability_value_problem(v),
+        _ => decomposition_value_problem(key, v),
     }
 }
 
@@ -491,5 +892,122 @@ mod tests {
         assert!(value_problem(VERDICT_NEVER, &json!(["correct"])).is_none());
         assert!(value_problem(POINTS_MET_COHERENT, &json!({"base": 2})).is_some());
         assert!(value_problem(POINTS_MET_COHERENT, &json!(true)).is_none());
+    }
+
+    fn out(structure: &str, skills: &[(&str, &str)]) -> Value {
+        json!({"structure": structure, "skills": skills.iter()
+            .map(|(k, n)| json!({"key": k, "name": n, "description": "d"})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn the_shape_is_exclusive_and_can_be_pinned() {
+        let flat = out("flat", &[("a", "A")]);
+        assert_eq!(
+            skill_shape_exclusive(&json!(true), &flat).status,
+            Status::Pass
+        );
+        assert_eq!(
+            skill_shape_exclusive(&json!({"expect": "tree"}), &flat).status,
+            Status::Fail
+        );
+        let mut both = flat.clone();
+        both["branches"] = json!([{"key": "b", "name": "B", "skills": []}]);
+        assert_eq!(
+            skill_shape_exclusive(&json!(true), &both).status,
+            Status::Fail
+        );
+        assert_eq!(
+            skill_shape_exclusive(&json!(true), &json!({"skills": []})).status,
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn lengths_names_and_verbs_are_checked_on_the_trimmed_normalised_text() {
+        let long = "x".repeat(81);
+        let o = out("flat", &[("a", &long)]);
+        let spec = json!({"name": [1, 80], "description": [1, 300]});
+        assert_eq!(skill_text_lengths(&spec, &o).status, Status::Fail);
+        let o = out("flat", &[("a", "Più forte!"), ("b", "piu  forte")]);
+        assert_eq!(skill_names_unique(&o).status, Status::Fail);
+        let o = out(
+            "flat",
+            &[("a", "Capire il borrow"), ("b", "Leggere un errore")],
+        );
+        assert_eq!(
+            skill_name_no_verb_prefix(&json!(true), &o, "it").status,
+            Status::Fail
+        );
+        // One list for every content language.
+        assert_eq!(
+            skill_name_no_verb_prefix(&json!(true), &o, "en").status,
+            Status::Fail
+        );
+        let clean = out("flat", &[("a", "Leggere un errore")]);
+        assert_eq!(
+            skill_name_no_verb_prefix(&json!(true), &clean, "en").status,
+            Status::Pass
+        );
+        let spec = json!({"forbidden_prefixes": ["leggere"]});
+        assert_eq!(
+            skill_name_no_verb_prefix(&spec, &o, "en").status,
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn main_is_reserved_and_dropped_keys_must_not_change_role() {
+        assert_eq!(
+            skill_keys_no_main(&out("flat", &[("main", "A")])).status,
+            Status::Fail
+        );
+        let previous =
+            std::collections::HashMap::from([("old".to_owned(), false), ("k".to_owned(), false)]);
+        let spec = json!({"keep": ["k"], "drop_ok": ["old"]});
+        let ok = out("flat", &[("k", "K")]);
+        assert_eq!(
+            skill_keys_preserved(&spec, &ok, &previous).status,
+            Status::Pass
+        );
+        let missing = out("flat", &[("z", "Z")]);
+        assert_eq!(
+            skill_keys_preserved(&spec, &missing, &previous).status,
+            Status::Fail
+        );
+        let reused = json!({"structure": "tree", "branches": [
+            {"key": "old", "name": "O", "skills": [{"key": "k", "name": "K", "description": "d"}]}]});
+        assert_eq!(
+            skill_keys_preserved(&spec, &reused, &previous).status,
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn assignments_must_be_complete_and_respect_the_groups() {
+        let mut o = out("flat", &[("a", "A"), ("b", "B")]);
+        o["record_assignments"] =
+            json!([{"record_id": 1, "skill_key": "a"}, {"record_id": 2, "skill_key": "a"}]);
+        let all = json!({"records": [1, 2]});
+        assert_eq!(record_assignments_complete(&all, &o).status, Status::Pass);
+        assert_eq!(
+            record_assignments_complete(&json!({"records": [1, 2, 3]}), &o).status,
+            Status::Fail
+        );
+        assert_eq!(
+            record_assignments_complete(&json!({"records": [1]}), &o).status,
+            Status::Fail
+        );
+        o["record_assignments"][1] = json!({"record_id": 1, "skill_key": "a"});
+        assert_eq!(record_assignments_complete(&all, &o).status, Status::Fail);
+        o["record_assignments"][1] = json!({"record_id": 2, "skill_key": "nope"});
+        assert_eq!(record_assignments_complete(&all, &o).status, Status::Fail);
+        o["record_assignments"][1] = json!({"record_id": 2, "skill_key": "b"});
+        let same = json!({"same_skill": [[1, 2]], "different_skill": []});
+        let different = json!({"same_skill": [], "different_skill": [[1, 2]]});
+        assert_eq!(record_assignment_groups(&same, &o).status, Status::Fail);
+        assert_eq!(
+            record_assignment_groups(&different, &o).status,
+            Status::Pass
+        );
     }
 }

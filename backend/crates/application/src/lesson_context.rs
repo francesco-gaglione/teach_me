@@ -30,7 +30,7 @@ const ANSWER_SHOWN: usize = 600;
 const RUBRIC_SHOWN: usize = 1500;
 const CODE_SHOWN: usize = 1000;
 
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((at, _)) => format!("{}…", text[..at].trim_end()),
         None => text.to_owned(),

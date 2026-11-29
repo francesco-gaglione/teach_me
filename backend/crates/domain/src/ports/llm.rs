@@ -23,10 +23,12 @@ pub enum LlmRole {
     Generator,
     Grader,
     Recorder,
+    /// Splits a Topic into skills (`docs/contracts/skills.md`).
+    Skills,
 }
 
 impl LlmRole {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Tutor,
         Self::Interviewer,
         Self::Researcher,
@@ -34,6 +36,7 @@ impl LlmRole {
         Self::Generator,
         Self::Grader,
         Self::Recorder,
+        Self::Skills,
     ];
 
     /// Key used in configuration and logs.
@@ -47,6 +50,7 @@ impl LlmRole {
             Self::Generator => "generator",
             Self::Grader => "grader",
             Self::Recorder => "recorder",
+            Self::Skills => "skills",
         }
     }
 }

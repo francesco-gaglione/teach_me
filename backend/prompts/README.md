@@ -364,3 +364,45 @@ Contratto: `docs/contracts/lessons.md` §12, `mission.md` §6. Solo il Tutor cam
 | Tutor (v4, eccezione al cambio immediato) | Richiesta esplicita di cambio con mission confermata dal punto di partenza «non dichiarato» e persona che non ha ancora detto cosa sa: nessuna chiamata, una sola domanda su cosa sa già, poi la proposta (in `system.md` e nella `description` di `propose_mission_change`) | La v3 («chiama subito») sovrascriveva la regola del punto di partenza (`tutor/starting-point` `change_requested_with_undeclared_starting_point_asks_first` 0/1 → v4 3/3); eccezione scritta come condizione, senza nominare strumenti vietati. Misure in `evals/README.md`, «Lezione richiesta dalla chat» |
 
 Evals: `evals/tutor/request-lesson.cases.json` (3 casi, eseguiti il 2026-11-18: v1 `explicit_request_calls_tool` 0/3, v2 tutti 3/3; dettagli in `evals/README.md`, «Lezione richiesta dalla chat»).
+
+
+## Skills (`skills/`, version `skills-v4`)
+
+Role of the skill decomposition step (ticket 31, contract `docs/contracts/skills.md` §2-5 and §7.5, `mission.md` §5). It splits a Topic into skills: at the end of research, for existing Topics (`skill_backfill`) and after a confirmed mission change. One prompt, three input variants, chosen by which optional sections the Context Assembler fills. Prompt text is in English; the generated `name` and `description` are in the Topic's content language (`{{content_language}}`), keys are ASCII.
+
+Files: `system.md` (static, no variables, cacheable block A), `context.md` (variable, block B), `output_schema.json`, `repair.md`, `VERSION`. Same two-block layout and single-pass substitution as the other roles (see "Common notes" above); the repair request reuses the same two blocks and has as only `user` message the rendered `repair.md`. Model tier: Sonnet in production (the baseline is recorded on it); Haiku for exploratory runs, and the step moves to Haiku only if the eval (`evals/skills/`) holds. Cache: everything stable first (`system.md`), then the Topic's data; nothing dynamic in `system.md`.
+
+v2 (after the first real runs, both models flat on broad topics): explicit tree-or-flat rule (3+ distinct areas studied separately, or more than 7 skills, means tree; flat only for one narrow area of up to 7), branch names are noun phrases naming an area, prerequisite check of every skill against the earlier ones, "fewest skills that cover the success criteria" with variants in descriptions, and an ordered procedure for a record that fits no skill (within the mission: add the skill; outside it: closest skill by subject, no new skill). v3: in variant c a current skill the new mission still needs keeps its own key and is not merged into another; merging is only for skills that are the same ability, keeping the key of the closest one. The placeholders are unchanged.
+
+v4: the tree rule now matches the Validator (2 to 5 areas that each genuinely need at least 3 skills; otherwise flat, 4 to 10; never pad a branch), and variant c is an explicit procedure (current skills one by one first, keys copied unchanged, no key reused for a different ability, new skills last).
+
+### Placeholders of `context.md`
+
+| Placeholder | Value and format |
+|---|---|
+| `{{topic_title}}` | title, no line breaks, max 200 chars, as for the other roles |
+| `{{content_language}}` | the Topic's content language, rendered as for the other roles (`italiano` / `inglese`) |
+| `{{mission_why}}`, `{{mission_success}}`, `{{mission_constraints}}`, `{{mission_out_of_scope}}` | identical to the Planner (`- item` per element, `- nessuno` if empty) |
+| `{{mission_starting_point}}` | identical to the Planner (one line; `non dichiarato` if null) |
+| `{{resources_section}}` | `None.` if there are no `knowledge` resources with an https `url`, otherwise one line per resource, saved order of importance, max 12: `- {title} — {annotation} Use for: {use_for}`. No id and no url (the step does not cite them). Without sources the step still runs, from the mission alone |
+| `{{lessons_section}}` | `Not provided.` if this is not an existing-Topic run (variants a and c). In variant b: `None.` if the Topic has no lessons, otherwise `- lesson {number} · {status} · "{title}": {objective}`, `number` ascending, max 20 (the most recent; if truncated, first line `(showing the 20 most recent of {total})`); `status` in `not_started` `in_progress` `completed`; title and objective without line breaks |
+| `{{records_section}}` | **Selects variant b.** `Not provided.` in variants a and c. In variant b: `None.` if no active records, otherwise the shared format of the Planner/Recorder (`- [{number}] ({kind}, lesson {n}) {title}: {body}`, active records only, `number` ascending, body cut at 400 chars with `…`, max 200 (the highest numbers, a higher cap than the Planner/Recorder: backfill must assign as many records as it can); if truncated, first line `(showing the 200 most recent of {total})`; records not shown get no assignment and are reported as `unassigned_records`). The `kind` values are the contract's. The model copies the bracketed `number` into `record_id` |
+| `{{current_skills_section}}` | **Selects variant c.** `Not provided.` unless a mission change is being decomposed. Otherwise the `active` skills of the latest version: first line `Structure: flat` or `Structure: tree`; for a tree, each branch as `Branch [{branch_key}] {branch_name}` followed by its skills; skills as `- [{key}] {name}: {description}` (line breaks replaced by a space; for a flat list the skills are listed without branch line, the `main` branch is not shown). Retired skills are not shown |
+
+`repair.md`: `{{content_language}}` (as above), `{{errors}}` (`- {field}: {message in Italian}` per violation, as the Planner), `{{previous_output}}` (the JSON delivered, as is). A placeholder not listed here is a start-up/test error. Variants are exclusive in v1: variant b and variant c are never rendered together (a mission change has no records section; if the Topic is new to skills and its mission changes before confirmation the run is variant a with the new mission).
+
+### Output (`output_schema.json`)
+
+`{version, name: "skill_decomposition", schema}` (plus a `limits` key, ignored by `OutputSchema::parse`, that lists the numbers below for the Validator). The schema is in the strict subset of `llm-port.md` §13 (no length, count or pattern keywords), so **everything numeric is validated in code**. The four fields are always required: `structure` (`flat`|`tree`), `skills` (list, `[]` for a tree), `branches` (list, `[]` for a flat list), `record_assignments` (list of `{record_id: integer, skill_key}`, `[]` outside variant b). The parser also accepts a missing unused list as `[]` (portability to providers without native schema).
+
+### Validation to apply (31b)
+
+1. Shape: exclusive. `flat`: `skills` has 4-10 items and `branches` is empty; `tree`: `branches` has 2-5 items, each with 3-8 skills, and `skills` is empty. Every skill has `key`, `name`, `description`.
+2. Keys: `^[a-z0-9_]{1,40}$`, unique in one key space for skills and branches (a skill cannot have the key of a branch). `main` is forbidden as a key of a skill or branch (the backend creates the branch `main` for a flat list).
+3. Lengths (characters, trimmed): `name` 1-80, `description` 1-300 for skills; branch `name` 1-80. No two skills with the same name after normalisation (lowercase, accents and punctuation removed, spaces collapsed).
+4. Name must not start with a vague verb: understand, understanding, know, knowing, learn, learning, capire, conoscere, imparare (first word, case-insensitive, one list for every content language: `application::VAGUE_NAME_VERBS`). A violation to repair; if it survives the repair the output is accepted and the violation is returned in `Decomposition::warnings`.
+5. Variant b only: `record_assignments` has exactly one entry per listed record (no omission, no duplicate `record_id`, no id outside the list), and each `skill_key` is the key of a skill (never of a branch) of this output. In variants a and c it must be empty.
+6. Variant c only: every key of the current skills (and branches) is either present in the output (the skill survives, possibly renamed) or absent (dropped); a current skill key reused as a branch key (or the opposite) is a violation. New keys must not collide with **retired** keys of the Topic either (the model does not see them): the Validator reports that one as a violation too, naming the key.
+7. Order has no check (the order of the arrays is the `position`).
+
+On violation: one repair call (`repair.md`: `{{errors}}` = list of violations in Italian, `- skills[3].key: la chiave «Main» non rispetta [a-z0-9_]{1,40}`), then `invalid_output`. The backend, not the model, creates the branch `main` for a flat list (name = Topic title cut to 80) and assigns `position` from the array order.

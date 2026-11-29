@@ -1,0 +1,135 @@
+{
+  "version": "skills-v1",
+  "name": "skill_decomposition",
+  "limits": {
+    "note": "Not part of the sent schema (OutputSchema::parse reads only name and schema). Strict-subset schemas carry no length/count keywords (llm-port.md §13): the Validator enforces these.",
+    "flat_skills": [
+      4,
+      10
+    ],
+    "branches": [
+      2,
+      5
+    ],
+    "skills_per_branch": [
+      3,
+      8
+    ],
+    "key_pattern": "^[a-z0-9_]{1,40}$",
+    "reserved_keys": [
+      "main"
+    ],
+    "name_chars": [
+      1,
+      80
+    ],
+    "description_chars": [
+      1,
+      300
+    ]
+  },
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "structure",
+      "skills",
+      "branches",
+      "record_assignments"
+    ],
+    "properties": {
+      "structure": {
+        "type": "string",
+        "enum": [
+          "flat",
+          "tree"
+        ]
+      },
+      "skills": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "name",
+            "description"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "branches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "name",
+            "skills"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "skills": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "name",
+                  "description"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "record_assignments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "record_id",
+            "skill_key"
+          ],
+          "properties": {
+            "record_id": {
+              "type": "integer"
+            },
+            "skill_key": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

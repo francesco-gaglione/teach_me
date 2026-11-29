@@ -13,6 +13,8 @@ pub enum Role {
     Generator,
     Grader,
     Recorder,
+    /// The skill decomposition (ticket 31): folder `skills`.
+    Skills,
 }
 
 impl Role {
@@ -24,6 +26,7 @@ impl Role {
             "generator" => Some(Self::Generator),
             "grader" => Some(Self::Grader),
             "recorder" => Some(Self::Recorder),
+            "skills" => Some(Self::Skills),
             _ => None,
         }
     }
@@ -200,6 +203,7 @@ impl Suite {
         let known = |key: &str| match self.role {
             Role::Planner => crate::roles::planner::KNOWN_KEYS.contains(&key),
             Role::Generator => crate::roles::generator::knows_check(key),
+            Role::Skills => crate::roles::skills::knows_check(key),
             _ => true,
         };
         let keys = |v: Option<&Value>| -> Vec<String> {
@@ -233,6 +237,7 @@ impl Suite {
                     Role::Generator => crate::roles::generator::value_problem(key, v),
                     Role::Grader => crate::roles::grader::value_problem(key, v),
                     Role::Tutor => crate::tutor_checks::value_problem(key, v),
+                    Role::Skills => crate::structure::value_problem(key, v),
                     _ => None,
                 };
                 if let Some(problem) = problem {

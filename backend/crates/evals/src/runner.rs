@@ -85,6 +85,17 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
             // Planner input is small; the Generator is refused, so only the plan and the judge.
             typical_cost(models.of(LlmRole::Planner), 4_000, 4_000, 0) * 1.3 + judge(1, 4_000, 700)
         }
+        Role::Skills => {
+            // One call (two with a repair) and the judge; a backfill also reads every record.
+            let records = case.array("records").len() as u32;
+            typical_cost(
+                models.of(LlmRole::Skills),
+                4_000 + records * 150,
+                2_500 + records * 20,
+                0,
+            ) * 1.3
+                + judge(1, 5_000 + records * 150, 700)
+        }
         Role::Generator => {
             typical_cost(models.of(LlmRole::Generator), 10_000, 14_000, 0) * 1.4
                 + judge(1, 9_000, 1_000)
@@ -341,6 +352,9 @@ pub async fn run_suites(
                     stopped = true;
                     break;
                 }
+            }
+            if suite.role == Role::Skills {
+                roles::skills::apply_stability(suite, case, &mut runs);
             }
             if runs.is_empty() {
                 not_run.push(case.id.clone());

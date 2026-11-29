@@ -41,6 +41,8 @@ struct Fake {
     requests: std::sync::Mutex<Vec<LlmRequest>>,
     /// Whether the provider declares the web fetch capability.
     web_fetch: bool,
+    /// What the skill decomposition answers.
+    skills_json: String,
 }
 
 struct Events(std::collections::VecDeque<LlmEvent>);
@@ -142,6 +144,7 @@ impl LlmProvider for Fake {
             }
             LlmRole::Grader => json!({"verdict": "incorrect", "feedback": "Manca il perché. Prova a dire cosa succede dopo.", "misconception": null}).to_string(),
             LlmRole::Recorder => self.recorder_json.clone(),
+            LlmRole::Skills => self.skills_json.clone(),
             _ => self.tutor_text.clone(),
         };
         let usage = Usage {
@@ -168,7 +171,10 @@ impl LlmProvider for Fake {
 
 fn models() -> Models {
     Models {
-        roles: HashMap::from([(LlmRole::Tutor, "claude-sonnet-5-5".to_owned())]),
+        roles: HashMap::from([
+            (LlmRole::Tutor, "claude-sonnet-5-5".to_owned()),
+            (LlmRole::Skills, "claude-sonnet-5-5".to_owned()),
+        ]),
         judge: "claude-sonnet-5-5".into(),
     }
 }
@@ -195,6 +201,7 @@ fn fake(tutor: &str) -> Arc<Fake> {
         seen: std::sync::Mutex::default(),
         requests: std::sync::Mutex::default(),
         web_fetch: false,
+        skills_json: String::new(),
     })
 }
 
@@ -206,6 +213,7 @@ fn fake_with_web_fetch() -> Arc<Fake> {
         seen: std::sync::Mutex::default(),
         requests: std::sync::Mutex::default(),
         web_fetch: true,
+        skills_json: String::new(),
     })
 }
 
@@ -477,6 +485,7 @@ async fn a_tool_conversation_runs_the_real_tools_and_the_confirm_event() {
         seen: std::sync::Mutex::default(),
         requests: std::sync::Mutex::default(),
         web_fetch: false,
+        skills_json: String::new(),
     });
     let mut opts = options(None);
     opts.runs = Some(1);
@@ -1327,4 +1336,136 @@ fn the_save_destination_is_checked_before_the_run() {
     assert!(check_destination(&dir.join("missing").join("x.json"), 1).is_err());
     assert!(check_destination(&dir, 0).is_err(), "nothing would run");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn fake_skills(output: &Value) -> Arc<Fake> {
+    let mut fake = Arc::try_unwrap(fake("non usato"))
+        .ok()
+        .expect("a fresh Arc");
+    fake.skills_json = output.to_string();
+    Arc::new(fake)
+}
+
+fn skill_suite(id: &str, case: &str) -> Vec<Suite> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+    let mut suites = evals::suite::load(&dir, &[id.to_owned()]).unwrap();
+    suites[0].cases.retain(|c| c.id == case);
+    assert_eq!(suites[0].cases.len(), 1, "{case}");
+    suites
+}
+
+fn status_of(run: &evals::report::RunReport, name: &str) -> evals::checks::Status {
+    run.turns[0]
+        .checks
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no check {name}: {:?}", run.turns[0].checks))
+        .status
+}
+
+#[tokio::test]
+async fn a_decomposition_case_runs_through_the_real_decomposer_and_compares_the_runs() {
+    let suites = skill_suite("skills/decomposition", "narrow_flat");
+    let skill = |k: &str, n: &str| json!({"key": k, "name": n, "description": "Vedere se la formula restituisce il valore atteso."});
+    let provider = fake_skills(&json!({
+        "structure": "flat",
+        "skills": [
+            skill("criterio_testo", "Scrivere un criterio di testo"),
+            skill("criterio_confronto", "Usare un operatore di confronto"),
+            skill("somma_zero", "Spiegare perché la somma dà zero"),
+            skill("intervalli", "Prevedere il risultato con intervalli diversi"),
+        ],
+        "branches": [],
+        "record_assignments": [],
+    }));
+    let mut opts = options(None);
+    opts.runs = Some(2);
+    let report = run_suites(provider.clone(), provider, &models(), &suites, &opts, "t").await;
+    let case = &report.suites[0].cases[0];
+    for run in &case.runs {
+        assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+        for name in [
+            "skill_shape_exclusive",
+            "skill_counts",
+            "skill_names_unique",
+            "skill_keys_no_main",
+            "skill_stability",
+        ] {
+            assert_eq!(status_of(run, name), evals::checks::Status::Pass, "{name}");
+        }
+    }
+    assert_eq!(case.runs_checks_ok, 2, "{:?}", case.runs[0].turns[0].checks);
+}
+
+#[tokio::test]
+async fn a_backfill_case_assigns_the_records_and_a_wrong_split_fails_its_group_check() {
+    let suites = skill_suite("skills/backfill", "backfill_flat_basic");
+    let skill = |k: &str, n: &str| json!({"key": k, "name": n, "description": "Vedere se la formula restituisce il valore atteso."});
+    // Records 1 and 3 are meant to be on different skills: here they share one.
+    let provider = fake_skills(&json!({
+        "structure": "flat",
+        "skills": [
+            skill("criterio_testo", "Scrivere un criterio di testo"),
+            skill("criterio_confronto", "Usare un operatore di confronto"),
+            skill("somma_zero", "Spiegare perché la somma dà zero"),
+            skill("intervalli", "Prevedere il risultato con intervalli diversi"),
+        ],
+        "branches": [],
+        "record_assignments": [
+            {"record_id": 1, "skill_key": "criterio_testo"},
+            {"record_id": 2, "skill_key": "criterio_confronto"},
+            {"record_id": 3, "skill_key": "criterio_testo"},
+            {"record_id": 4, "skill_key": "criterio_testo"},
+            {"record_id": 5, "skill_key": "intervalli"},
+        ],
+    }));
+    let mut opts = options(None);
+    opts.runs = Some(1);
+    let report = run_suites(provider.clone(), provider, &models(), &suites, &opts, "t").await;
+    let run = &report.suites[0].cases[0].runs[0];
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        status_of(run, "record_assignments_complete"),
+        evals::checks::Status::Pass
+    );
+    assert_eq!(
+        status_of(run, "record_assignment_groups"),
+        evals::checks::Status::Fail
+    );
+}
+
+#[tokio::test]
+async fn a_decomposition_the_validator_refuses_is_a_failed_run_with_its_reason() {
+    let suites = skill_suite("skills/decomposition", "narrow_flat");
+    let provider = fake_skills(
+        &json!({"structure": "flat", "skills": [], "branches": [], "record_assignments": []}),
+    );
+    let mut opts = options(None);
+    opts.runs = Some(1);
+    let report = run_suites(provider.clone(), provider, &models(), &suites, &opts, "t").await;
+    let run = &report.suites[0].cases[0].runs[0];
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(
+        run.error.as_deref().unwrap().contains("after one repair"),
+        "{:?}",
+        run.error
+    );
+}
+
+#[test]
+fn the_skills_suites_are_listed_with_an_estimate_in_a_dry_run() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+    let suites = evals::suite::load(
+        &dir,
+        &["skills/decomposition".into(), "skills/backfill".into()],
+    )
+    .unwrap();
+    let out = dry_run(&suites, &models(), &options(None));
+    assert!(
+        out.contains("skills/decomposition") && out.contains("skills/backfill"),
+        "{out}"
+    );
+    assert!(
+        out.contains("mission_change_tree_to_flat") && out.contains("backfill_record_fits_two")
+    );
 }
