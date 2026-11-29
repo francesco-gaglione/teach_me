@@ -1560,3 +1560,294 @@ fn inline_code_in_an_exercise_nested_in_a_fallback_gets_the_exercise_remedy() {
     assert_eq!(found[0].path, "/blocks/3/fallback/0/question");
     assert!(found[0].message.contains("'code' dell'esercizio"));
 }
+
+// ---- Socratic fields (contract §11, stage 1: shape only) -------------------
+
+fn open_answer_with(extra: &Value) -> Value {
+    let mut b = json!({"id": "oa", "type": "open_answer", "question": "Perché?",
+        "rubric": "Dice x.", "required": false});
+    for (k, v) in extra.as_object().unwrap() {
+        b[k] = v.clone();
+    }
+    b
+}
+
+fn with_block(block: Value) -> Value {
+    let mut doc = valid();
+    blocks(&mut doc).insert(3, block);
+    doc
+}
+
+#[test]
+fn skill_is_accepted_on_the_six_exercise_types_and_parsed() {
+    let mut doc = valid();
+    blocks(&mut doc)[2]["skill"] = json!("borrow_checker");
+    let extra = [
+        json!({"id": "qm", "type": "quiz_multi", "question": "Quali?", "skill": "a1",
+            "options": opts(&["uno due", "tre quattro", "cinque sei"]), "correct": ["o0", "o1"]}),
+        json!({"id": "fb", "type": "fill_blank", "text": "Il {{b1}} vince.", "skill": "a1",
+            "blanks": [{"id": "b1", "answers": ["borrow"]}],
+            "feedback": {"correct": "Esatto.", "incorrect": "Rileggi."}}),
+        json!({"id": "os", "type": "order_steps", "prompt": "Ordina", "skill": "a1",
+            "steps": [{"id": "s1", "text": "uno"}, {"id": "s2", "text": "due"}, {"id": "s3", "text": "tre"}],
+            "feedback": {"correct": "Esatto.", "incorrect": "Rileggi."}}),
+        json!({"id": "fc", "type": "flashcard", "front": "Cosa?", "back": "Niente.", "skill": "a1"}),
+        open_answer_with(&json!({"skill": "a1"})),
+    ];
+    for b in extra {
+        blocks(&mut doc).insert(3, b);
+    }
+    let (parsed, found) = parse_document(&doc);
+    assert_eq!(found, []);
+    let keys: Vec<_> = parsed
+        .blocks
+        .iter()
+        .filter_map(|b| b.skill.as_ref().map(|s| s.as_str().to_owned()))
+        .collect();
+    assert_eq!(keys.len(), 6);
+    assert_eq!(keys.iter().filter(|k| *k == "a1").count(), 5);
+    assert!(keys.contains(&"borrow_checker".to_owned()));
+}
+
+#[test]
+fn skill_is_not_accepted_outside_exercises() {
+    let mut doc = valid();
+    blocks(&mut doc)[1]["skill"] = json!("a1");
+    only(&doc, "schema", "/blocks/1/skill");
+}
+
+#[test]
+fn skill_shape_errors_are_schema() {
+    for bad in [
+        json!("Has Caps"),
+        json!(""),
+        json!("a".repeat(41)),
+        json!(3),
+        json!("a-b"),
+    ] {
+        let mut doc = valid();
+        blocks(&mut doc)[2]["skill"] = bad;
+        only(&doc, "schema", "/blocks/2/skill");
+    }
+    let mut doc = valid();
+    blocks(&mut doc)[2]["skill"] = json!("a".repeat(40));
+    assert_eq!(issues(&doc), []);
+}
+
+#[test]
+fn open_answer_socratic_fields_are_parsed_with_defaults() {
+    let doc = with_block(open_answer_with(
+        &json!({"purpose": "diagnostic", "difficulty": "hard", "probe": "teach_back"}),
+    ));
+    let (parsed, found) = parse_document(&doc);
+    assert_eq!(found, []);
+    let kind = &parsed.blocks[3].kind;
+    assert!(
+        matches!(
+            kind,
+            BlockKind::OpenAnswer {
+                purpose: OpenAnswerPurpose::Diagnostic,
+                difficulty: Some(OpenAnswerDifficulty::Hard),
+                probe: OpenAnswerProbe::TeachBack,
+                ..
+            }
+        ),
+        "{kind:?}"
+    );
+    let (parsed, found) = parse_document(&with_block(open_answer_with(&json!({}))));
+    assert_eq!(found, []);
+    assert!(matches!(
+        parsed.blocks[3].kind,
+        BlockKind::OpenAnswer {
+            purpose: OpenAnswerPurpose::Practice,
+            difficulty: None,
+            probe: OpenAnswerProbe::Standard,
+            ..
+        }
+    ));
+    for p in ["practice", "assessment", "surprise_check"] {
+        assert_eq!(
+            issues(&with_block(open_answer_with(&json!({"purpose": p})))),
+            []
+        );
+    }
+    for p in ["standard", "edge_case"] {
+        assert_eq!(
+            issues(&with_block(open_answer_with(&json!({"probe": p})))),
+            []
+        );
+    }
+    // difficulty needs purpose = diagnostic: context-free rule (§11.4).
+    for d in ["easy", "medium"] {
+        only(
+            &with_block(open_answer_with(&json!({"difficulty": d}))),
+            "open_answer_purpose_fields",
+            "/blocks/3/difficulty",
+        );
+        assert_eq!(
+            issues(&with_block(open_answer_with(
+                &json!({"purpose": "diagnostic", "difficulty": d})
+            ))),
+            []
+        );
+    }
+}
+
+fn integrated_with(extra: &Value) -> Value {
+    let mut b = open_answer_with(&json!({"purpose": "integrated"}));
+    b.as_object_mut().unwrap().remove("rubric");
+    for (k, v) in extra.as_object().unwrap() {
+        b[k] = v.clone();
+    }
+    b
+}
+
+#[test]
+fn rubric_points_belong_to_the_integrated_problem_only() {
+    let points = json!(["Usa la move.", "Spiega il borrow."]);
+    // Valid: integrated with rubric_points and no rubric.
+    assert_eq!(
+        issues(&with_block(integrated_with(
+            &json!({"rubric_points": points})
+        ))),
+        []
+    );
+    // Integrated with rubric, or without rubric_points.
+    let both = integrated_with(&json!({"rubric_points": points, "rubric": "x"}));
+    only(
+        &with_block(both),
+        "open_answer_purpose_fields",
+        "/blocks/3/rubric",
+    );
+    only(
+        &with_block(integrated_with(&json!({}))),
+        "open_answer_purpose_fields",
+        "/blocks/3/rubric_points",
+    );
+    // Size of rubric_points is a shape error (schema).
+    for bad in [json!(["uno"]), json!(["1", "2", "3", "4", "5", "6", "7"])] {
+        only(
+            &with_block(integrated_with(&json!({"rubric_points": bad}))),
+            "schema",
+            "/blocks/3/rubric_points",
+        );
+    }
+    // Any other purpose: rubric required, rubric_points forbidden.
+    only(
+        &with_block(open_answer_with(&json!({"rubric_points": points}))),
+        "open_answer_purpose_fields",
+        "/blocks/3/rubric_points",
+    );
+    let mut no_rubric = open_answer_with(&json!({}));
+    no_rubric.as_object_mut().unwrap().remove("rubric");
+    only(
+        &with_block(no_rubric),
+        "open_answer_purpose_fields",
+        "/blocks/3/rubric",
+    );
+}
+
+#[test]
+fn client_view_strips_rubric_points() {
+    let doc = with_block(integrated_with(
+        &json!({"rubric_points": ["Punto uno.", "Punto due."]}),
+    ));
+    let text = client_view(&doc).to_string();
+    assert!(
+        !text.contains("rubric_points") && !text.contains("Punto uno"),
+        "{text}"
+    );
+    assert!(doc.to_string().contains("rubric_points"), "input untouched");
+}
+
+#[test]
+fn open_answer_socratic_field_errors_are_schema() {
+    for (field, bad) in [
+        ("purpose", json!("exam")),
+        ("purpose", json!(1)),
+        ("difficulty", json!("Hard")),
+        ("difficulty", json!(null)),
+        ("probe", json!("deep")),
+    ] {
+        let doc = with_block(open_answer_with(&json!({ field: bad })));
+        only(&doc, "schema", &format!("/blocks/3/{field}"));
+    }
+}
+
+#[test]
+fn purpose_fields_are_not_accepted_on_other_exercises() {
+    for field in ["purpose", "difficulty", "probe"] {
+        let mut doc = valid();
+        blocks(&mut doc)[2][field] = json!("easy");
+        only(&doc, "schema", &format!("/blocks/2/{field}"));
+    }
+}
+
+#[test]
+fn prediction_block_is_accepted_and_parsed() {
+    let doc = with_block(json!({"id": "pr", "type": "prediction", "lang": "en",
+        "prompt": "Cosa pensi che stampi questo **codice**?"}));
+    let (parsed, found) = parse_document(&doc);
+    assert_eq!(found, []);
+    assert!(matches!(parsed.blocks[3].kind, BlockKind::Prediction));
+    assert!(parsed.blocks[3].skill.is_none());
+    assert_eq!(issues(&doc), []);
+}
+
+#[test]
+fn prediction_shape_errors_are_schema() {
+    let cases = [
+        (
+            json!({"id": "pr", "type": "prediction"}),
+            "/blocks/3/prompt",
+        ),
+        (
+            json!({"id": "pr", "type": "prediction", "prompt": ""}),
+            "/blocks/3/prompt",
+        ),
+        (
+            json!({"id": "pr", "type": "prediction", "prompt": "a".repeat(401)}),
+            "/blocks/3/prompt",
+        ),
+        (
+            json!({"id": "pr", "type": "prediction", "prompt": 4}),
+            "/blocks/3/prompt",
+        ),
+        (
+            json!({"id": "pr", "type": "prediction", "prompt": "Ok?", "required": true}),
+            "/blocks/3/required",
+        ),
+        (
+            json!({"id": "pr", "type": "prediction", "prompt": "Ok?", "skill": "a1"}),
+            "/blocks/3/skill",
+        ),
+    ];
+    for (block, path) in cases {
+        only(&with_block(block), "schema", path);
+    }
+    let ok = with_block(json!({"id": "pr", "type": "prediction", "prompt": "a".repeat(400)}));
+    assert_eq!(issues(&ok), []);
+}
+
+#[test]
+fn prediction_is_not_a_required_exercise() {
+    let (parsed, _) = parse_document(&with_block(
+        json!({"id": "pr", "type": "prediction", "prompt": "Ok?"}),
+    ));
+    assert!(!parsed.blocks[3].is_required_exercise());
+}
+
+#[test]
+fn client_view_keeps_socratic_fields_and_still_drops_the_rubric() {
+    let doc = with_block(open_answer_with(
+        &json!({"skill": "a1", "purpose": "assessment", "probe": "edge_case"}),
+    ));
+    let view = client_view(&doc);
+    let b = &view["blocks"][3];
+    assert_eq!(b["skill"], "a1");
+    assert_eq!(b["purpose"], "assessment");
+    assert_eq!(b["probe"], "edge_case");
+    assert!(b.get("rubric").is_none());
+    let pred = json!({"id": "pr", "type": "prediction", "prompt": "Ok?"});
+    assert_eq!(client_view(&with_block(pred.clone()))["blocks"][3], pred);
+}

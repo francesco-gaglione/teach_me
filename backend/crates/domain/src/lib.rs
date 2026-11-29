@@ -15,6 +15,7 @@ pub mod language;
 pub mod learning;
 pub mod lesson;
 pub mod mission;
+pub mod next_step;
 pub mod pagination;
 pub mod ports;
 pub mod preference;
@@ -80,13 +81,19 @@ pub use lesson::{
     BLOCK_TYPES, Highlight, HighlightColor, HighlightDraft, HighlightIssue, HighlightTargets,
     LessonDocument, LessonErrorCode, LessonIssue, LessonValidator, MAX_HIGHLIGHTS,
     MAX_LESSON_MINUTES, MAX_POINTS_PER_STROKE, MAX_POINTS_TOTAL, MAX_STROKES, MIN_LESSON_MINUTES,
-    QualityWarning, ReadableBlock, Stroke, StrokeColor, StrokeDraft, StrokeIssue, StrokeTargets,
-    StrokeWidth, ValidationContext, ValidatorConfig, client_view, document_minutes, lesson_minutes,
-    readable_blocks, set_computed_minutes, warning_score,
+    QualityWarning, ReadableBlock, SocraticBranch, SocraticContext, SocraticLessonKind, Stroke,
+    StrokeColor, StrokeDraft, StrokeIssue, StrokeTargets, StrokeWidth, ValidationContext,
+    ValidatorConfig, client_view, document_minutes, lesson_minutes, readable_blocks,
+    set_computed_minutes, warning_score,
 };
 pub use mission::{
     Mission, MissionContent, MissionCursor, MissionRuleError, MissionStatus, TopicMission,
     UnknownMissionStatus,
+};
+pub use next_step::{
+    ActionRefusal, AssessmentScope, FailedAssessment, NextStep, NextStepInput, NextStepKind,
+    NextStepReason, NoActiveSkills, OpenLesson, OpenLessonKind, RequestedAction, check_action,
+    next_step,
 };
 pub use pagination::{Page, PageRequest};
 pub use ports::llm;

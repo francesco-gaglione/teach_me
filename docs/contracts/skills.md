@@ -1,6 +1,8 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.3** (2026-11-29).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.5** (2026-11-29).
+> **v1.5:** `average_percent` on the SkillMap (§3); raising `target_level` on a `completed` Topic recomputes completion (§8).
+> **v1.4:** clarifications at the end of §9 (`none` state, `default_via`, assessment cooldown, tie-break, branch order, passed branches, `lesson_id`, `check_action`).
 > **v1.3:** generation state and `job_id` rules, `proposed_at`/`confirmed_at` rules (§3), atomic confirmation (§10), branches with only retired skills (§3), `version`/`proposed_at`/`confirmed_at` null while generating (§3).
 > **v1.2:** completion rules by tutoring mode (§8).
 > Decision record: `docs/adr/0022-socratic-tutoring-mode.md`. All rules of `api-conventions.md` apply (prefix `/api/v1`, errors, pagination, dates, ids). Paths below omit the prefix.
@@ -31,10 +33,12 @@ Response of `GET /topics/{id}/skills` (§10).
 | `structure` | `flat` \| `tree` |
 | `tutoring_mode`, `target_level`, `completion` | copied from the Topic, defined in `folders-topics.md` |
 | `branches` | `[SkillBranch]`, in `position` order |
+| `average_percent` | int, 0–100 |
 | `final_assessment` | `{status: locked\|available\|cooldown\|passed, available_at: datetime\|null}` |
 | `job_id` | uuid of the decomposition job if `status = generating`, otherwise `null` |
 | `proposed_at`, `confirmed_at` | datetime \| `null` |
 
+- `average_percent` = average of the `percent` (§5) of the `active` skills of all branches of the Topic, computed by the backend with the same formula as `SkillBranch.average_percent` (§4). The app shows it as text only and never recomputes it.
 - `structure = flat`: one branch with `key = "main"` and `name` = the Topic title truncated to 80 characters. The app does not show the branch header.
 - A new `version` is created only by a confirmed mission change. Removed skills get `status = retired` and keep their level and evidence.
 A branch left with no `active` skill (every skill retired by a mission change) is not returned in `branches`; its skills stay stored with their level and evidence. A returned branch lists its retired skills with `status = retired`, after the active ones. So a `flat` map is always the single branch `main`.
@@ -186,6 +190,7 @@ Surprise checks exist only in socratic mode. Order of choice:
   - `socratic`: only a new passed final assessment;
   - `standard`: all `active` skills are back at `target_level`, or a final assessment is passed.
 - A Topic with no `active` skills never completes.
+- Changing `target_level`: raising it on a `completed` Topic recomputes `completion` with the rule `completed` → `needs_recheck` above, measured against the new target (2 or more `active` skills below the new `target_level` → `needs_recheck`). Lowering `target_level` never completes a Topic by itself.
 - Changing `tutoring_mode` does not recompute `completion` by itself: the rules above apply at the next skill-level change or assessment result.
 - Branches already `passed` stay `passed`.
 
@@ -223,6 +228,17 @@ Response of `GET /topics/{id}/next-step` (§10).
 7. all branches `passed` and all skills at target → `final_assessment` (reason `topic_ready` or `needs_recheck`), or `wait` / `assessment_cooldown`.
 
 - In standard mode the endpoint answers `kind = unguided`, `reason = standard_mode`, and no action is blocked.
+
+**Clarifications**
+
+- A topic whose skills state is `none` is treated like `generating`: `wait` / `skills_generating` (rule 1).
+- `default_via` is filled only when the last choice is one of the step's `via`; otherwise it is null. The app must not assume it is always present.
+- The assessment cooldown ends 24 h after the most recent failed assessment of the same scope (the branch, or the final); a failure on one scope never blocks another. At exactly 24 h the assessment is available.
+- On equal due dates, rule 3 picks the recheck by branch position, then skill position.
+- Branches are taken in position order. A branch with no active skill is skipped even when it is not passed. A confirmed topic with no active skill at all has no next step; the HTTP answer for that case is defined with the next-step endpoint.
+- A passed branch whose skill drops below target becomes the current branch again; its next step is a lesson, not a diagnostic.
+- `lesson_id` points only at a lesson of the step's own kind (diagnostic, lesson, branch assessment, final assessment) on that branch; when several are open, the most recently created.
+- §10 `check_action` also refuses a request whose `via` the step does not offer (409 `not_next_step`). Kinds that §10 marks as not startable are refused as §10 says, before the path check.
 
 ## 10. Endpoints
 

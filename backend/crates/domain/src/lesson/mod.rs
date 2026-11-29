@@ -18,6 +18,7 @@ mod inline;
 mod model;
 mod parse;
 mod quality;
+mod socratic;
 mod spoken;
 mod stroke;
 mod validator;
@@ -32,10 +33,12 @@ pub use highlight::{
 pub use inline::{InlineScan, MarkdownProblem, count_words, placeholders, scan_inline};
 pub use model::{
     Block, BlockKind, DiagramEdge, DiagramLayout, GlossaryEntry, LessonDocument, LessonErrorCode,
-    LessonIssue, MdField, QuizOption, SourceEntry,
+    LessonIssue, MdField, OpenAnswerDifficulty, OpenAnswerProbe, OpenAnswerPurpose, QuizOption,
+    SourceEntry,
 };
 pub use parse::{BLOCK_TYPES, parse_document};
 pub use quality::{QualityWarning, QualityWarningCode, warning_score};
+pub use socratic::{SocraticBranch, SocraticContext, SocraticLessonKind};
 pub use spoken::{ReadableBlock, readable_blocks};
 pub use stroke::{
     MAX_POINTS_PER_STROKE, MAX_POINTS_TOTAL, MAX_STROKES, Stroke, StrokeColor, StrokeDraft,
@@ -43,5 +46,7 @@ pub use stroke::{
 };
 pub use validator::{LessonValidator, ValidationContext, ValidatorConfig};
 
+#[cfg(test)]
+mod socratic_tests;
 #[cfg(test)]
 mod tests;

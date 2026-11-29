@@ -1,7 +1,8 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.10** (2026-11-28).
-> **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.11** (2026-11-29).
+> **v1.11 (ADR 0022):** the rubric of the integrated problem is `rubric_points` (2-6 points, §6.4), kept in the saved document and never in the document the app receives (`sdui.md` §7, §11.4). Modifica minore: nessun campo rimosso per le altre lezioni.
+> **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4) (superseded in v1.11: see §6.4).
 > **v1.9 (ADR 0019):** campo di sola lettura `language` in `LessonView` (§3.1): la lingua dell'argomento della lezione (`"it"` o `"en"`), per la lingua di default dei blocchi SDUI senza `lang` (`sdui.md` §3). Modifica additiva.
 > **v1.8:** `document_sources` in `Lesson` (§2), con pagina minima e massima per documento usato dal piano; `GET /lessons?status=in_progress` per la card «Riprendi la lezione» (§3.2); step `reading` «Leggo le fonti» nel job (§4). Modifica additiva.
 > **v1.7:** `quality_warnings` in `Lesson` (§2) e `LessonView` (§3.1): avvisi non bloccanti del Validator, regole e soglie in `design/quality-warnings.md`. Il Validator (§4) distingue errori e avvisi. Modifica additiva.
@@ -249,7 +250,7 @@ Solo le lezioni `in_progress` dei Topic dell'utente, ordinate per `last_activity
 - `progress.step`: `planning` ("Scelgo cosa insegnare") · [`reading` ("Leggo le fonti"), v1.8: solo quando il piano segue documenti caricati o la lettura web delle fonti è attiva; senza `done`/`total`] · `writing` ("Scrivo la lezione") · `checking` ("Controllo la lezione") · `saving`. Durante una riparazione lo step torna `writing` con `done`/`total` = numero del documento / 3 e `message` "Correggo la lezione". Regola per l'app: `step == writing` con `done` > 1 = riparazione in corso. L'app mostra testi fissi per step e solo lo spinner per uno step sconosciuto.
 - `result` (quando `succeeded`): `{ "lesson_id": "…", "lesson_number": 3 }`.
 - `error.code`: quelli di `jobs.md` §2; `invalid_output` = il Planner non ha prodotto un piano valido dopo una riparazione, oppure nessuno dei 3 documenti ha superato il Validator.
-- Al salvataggio, in una transazione: lezione (documento completo con `rubric`, `catalog_version`, piano del Planner, `mission_version`) e una `ComponentRequest` per ogni blocco `missing_component` (`wanted`, `purpose`, `fallback`; l'API è in `component-requests.md`).
+- Al salvataggio, in una transazione: lezione (documento completo con `rubric` (o, per l'integrated, `rubric_points`, §6.4), `catalog_version`, piano del Planner, `mission_version`) e una `ComponentRequest` per ogni blocco `missing_component` (`wanted`, `purpose`, `fallback`; l'API è in `component-requests.md`).
 - Contesto del Validator in produzione (`sdui.md` §6): `sources[].resource_id` deve essere una `Resource` del Topic (`null` vietato); `lesson_link.lesson_id` una lezione esistente del Topic. Al salvataggio il backend sovrascrive `sources[].url` con quello della `Resource` indicata (il modello non inventa URL).
 - (v1.7) Il Validator distingue **errori** (bloccanti: il documento non si salva e va riparato, `sdui.md` §6) e **avvisi** (non bloccanti: il documento si salva con `quality_warnings`, §2). Due nuovi errori bloccanti: una risposta di `fill_blank` visibile nel testo vicino al suo segnaposto, e markup solo in alcune opzioni di un quiz.
 - (v1.7) Se il documento è valido ma ha avvisi, il backend tenta una riparazione, dentro il limite di riparazioni esistente. Tiene il documento riparato solo se è valido e ha meno avvisi; altrimenti tiene quello di partenza. Gli avvisi del documento salvato finiscono in `quality_warnings` (§2).
@@ -282,7 +283,7 @@ POST /lessons/{id}/attempts
 
 ### 5.1 Valutazione di `open_answer`
 
-- Il backend chiama il Grader (domanda, `rubric`, obiettivo della lezione, risposta) **dentro la richiesta**, con un tempo massimo di 20 s. Se riesce, il tentativo torna con `outcome` = `verdict` e `grade` compilato.
+- Il backend chiama il Grader (domanda, `rubric` o, per l'integrated, `rubric_points` (§6.4), obiettivo della lezione, risposta) **dentro la richiesta**, con un tempo massimo di 20 s. Se riesce, il tentativo torna con `outcome` = `verdict` e `grade` compilato.
 - Se il Grader fallisce o va oltre il tempo, il tentativo viene salvato comunque con `outcome: "pending"` e `grade: null` (risposta `200`): l'app mostra «Risposta registrata». **Reinviare** lo stesso tentativo (stessa coppia) ritenta la valutazione di uno `pending`; uno già valutato non viene rivalutato.
 - I tentativi ancora `pending` alla chiusura li valuta il job `lesson_completion` (§6).
 - (v1.10) **Socratic follow-ups:** every attempt on an `open_answer` with `purpose = practice` in a socratic lesson is a new synchronous call to the Grader, with a 20 s budget; beyond the budget it stays `pending`, as above. Re-sending a `pending` attempt re-grades it; an already graded one is not (the first one wins).
@@ -338,8 +339,8 @@ Come per il Researcher: una riparazione con l'elenco degli errori, poi `invalid_
 
 ### 6.4 Integrated problem rubric (v1.10)
 
-- The Generator produces the rubric together with the integrated problem: 2–6 points, each 1–200 characters (skills to use and key steps).
-- The backend keeps the rubric **outside the SDUI document**: it never reaches the app, and is passed to the Grader.
+- The Generator produces the rubric together with the integrated problem, as `rubric_points` (`sdui.md` §11.4): 2–6 strings, each 1–200 characters (skills to use and key steps). The integrated `open_answer` has no `rubric`.
+- The backend keeps `rubric_points` **in the saved document, never in the document the app receives** (`sdui.md` §7): it is passed to the Grader, with indices from 0.
 - The problem is passed only with all rubric points; `partial` = not passed. It does not change skill levels (`skills.md` §7.8).
 - It applies both in a lesson and in chat (`chat.md`, section "Tutor sessions, modes and tools").
 

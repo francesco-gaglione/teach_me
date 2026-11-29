@@ -724,14 +724,13 @@
       }
     },
     "open_answer": {
-      "description": "Risposta libera valutata dal Grader. `rubric` è obbligatoria nel documento salvato e viene rimossa dal backend prima di inviare la lezione all'app (sdui.md §7).",
+      "description": "Risposta libera valutata dal Grader. `rubric` è obbligatoria nel documento salvato salvo con `purpose` = `integrated`, che usa `rubric_points`; entrambe vengono rimosse dal backend prima di inviare la lezione all'app (sdui.md §7, §11.4).",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
         "type",
-        "question",
-        "rubric"
+        "question"
       ],
       "properties": {
         "id": {
@@ -781,7 +780,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1500,
-          "description": "Solo backend: criteri per il Grader. Testo semplice."
+          "description": "Solo backend: criteri per il Grader. Testo semplice. Obbligatoria salvo con purpose = integrated (sdui.md §11.4)."
+        },
+        "rubric_points": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Solo backend, solo con purpose = integrated (sdui.md §11.4): punti della rubrica, da 2 a 6, ciascuno di 1-200 caratteri. Non compare nel documento che riceve l'app."
         },
         "required": {
           "type": "boolean",

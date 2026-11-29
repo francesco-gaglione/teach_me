@@ -1,6 +1,7 @@
 # Contratto: Cartelle e Topic
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.2** (2026-11-28).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.3** (2026-11-29).
+> **v1.3:** raising `target_level` on a `completed` Topic can move it to `needs_recheck`, with the rule of `skills.md` §8. Additive change.
 > **v1.2:** the Topic has the Socratic mode fields (`tutoring_mode`, `target_level`, `completion`, `completed_at`, `skills_state`, `last_check_via`, §1). `tutoring_mode` and `target_level` are writable with `PATCH /topics/{id}`. Additive change; `Topic.state` is unchanged.
 > **v1.1:** cartelle e argomenti appartengono all'utente della sessione. Gli elenchi contengono solo i suoi, il nome della cartella è unico **per utente**, `position` è per utente; una cartella o un argomento altrui risponde `404`, anche come destinazione di uno spostamento (`users.md` §4).
 > Valgono tutte le regole di `api-conventions.md` (prefisso `/api/v1`, errori, paginazione, date, id). I path sotto omettono il prefisso.
@@ -94,7 +95,7 @@ PATCH /topics/{id}            { "title": "Rust avanzato", "folder_id": "01933b4e
 PATCH /topics/{id} { "tutoring_mode": "standard", "target_level": 5 }
 ```
 
-- `PATCH /topics/{id}`: all fields optional (absent = unchanged): `title`, `folder_id`, `tutoring_mode`, `target_level`. `tutoring_mode` and `target_level` are validated as in §3. `folder_id` sposta il Topic in un'altra cartella; l'unicità del titolo si verifica nella cartella di destinazione. Un `PATCH` con corpo `{}` è valido e restituisce la risorsa invariata (senza toccare `updated_at`).
+- `PATCH /topics/{id}`: all fields optional (absent = unchanged): `title`, `folder_id`, `tutoring_mode`, `target_level`. `tutoring_mode` and `target_level` are validated as in §3. Raising `target_level` on a `completed` Topic recomputes `completion` (`skills.md` §8); lowering it never completes a Topic. `folder_id` sposta il Topic in un'altra cartella; l'unicità del titolo si verifica nella cartella di destinazione. Un `PATCH` con corpo `{}` è valido e restituisce la risorsa invariata (senza toccare `updated_at`).
 - `PATCH /folders/{id}`: `name` opzionale per simmetria; `{}` restituisce la risorsa invariata.
 - `POST /folders/{id}/topics`: `language` opzionale, `"it"` o `"en"`, default `"it"` (ADR 0019). Un valore diverso → `422 validation_failed` con issue `invalid` su `language` (§3). In `PATCH /topics/{id}` il campo è ignorato, come `state`. `tutoring_mode` and `target_level` are not accepted at creation in this version: they are ignored (unknown-field rule) and the defaults apply.
 - Rinominare con lo stesso nome (anche con maiuscole diverse) **non** è un duplicato di sé stessi.

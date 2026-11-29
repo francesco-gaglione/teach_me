@@ -1,9 +1,9 @@
 use serde_json::Value;
 
 /// Fields the app must never receive (contract §7).
-const RESERVED_FIELD: &str = "rubric";
+const RESERVED_FIELDS: [&str; 2] = ["rubric", "rubric_points"];
 
-/// Returns the document as the app may see it: `rubric` removed from every
+/// Returns the document as the app may see it: `rubric` and `rubric_points` removed from every
 /// block object, including blocks nested in any `fallback`.
 /// Everything else is passed through untouched, so unknown blocks survive.
 #[must_use]
@@ -25,7 +25,9 @@ fn strip_blocks(blocks: &mut Value) {
         };
         // Defense in depth: strip from every block object, whatever its type,
         // so a malformed or future block cannot leak a rubric.
-        obj.remove(RESERVED_FIELD);
+        for field in RESERVED_FIELDS {
+            obj.remove(field);
+        }
         if let Some(fallback) = obj.get_mut("fallback") {
             strip_blocks(fallback);
         }

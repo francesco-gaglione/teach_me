@@ -54,7 +54,7 @@ Traduzione in Compose (indicativa):
 | P6 | **Feedback immediato, specifico, spiegato.** L'errore è informazione. | Ogni esercizio spiega perché è giusto o sbagliato. | Hattie e Timperley; ipercorrezione (Butterfield e Metcalfe). |
 | P7 | **Nessun indizio involontario.** | Opzioni identiche per stile, forma e peso; nessun colore o movimento prima della risposta. | Validità del test. |
 | P8 | **Significato mai al solo colore.** | Esito = colore + icona + parola. | WCAG 2.2 AA 1.4.1. |
-| P9 | **Motivazione intrinseca, niente manipolazione.** | Niente streak, punti, badge vuoti, colori da "game over". Il progresso è di apprendimento. | Autodeterminazione (Deci e Ryan); overjustification. |
+| P9 | **Motivazione intrinseca, niente manipolazione.** *(rivisto, ADR 0022 punto 10)* | Niente streak, punti, badge, classifiche, colori da "game over". **Unica eccezione numerica: i livelli 0-5 e la percentuale della mappa delle abilità** (barra solo sulle intestazioni di ramo e sui misuratori di livello; la percentuale dell'intero argomento è solo testo), perché misurano ciò che si è *dimostrato* rispetto all'obiettivo scelto; mai l'attività (lezioni lette, tempo, messaggi). Dettaglio: `screens/skill-map.md` §1.1. | Autodeterminazione (Deci e Ryan); overjustification. |
 | P10 | **Leggibilità prolungata.** | Serif per i testi lunghi, interlinea 1,65, paragrafi AAA, codice monospace ≥ 7:1. | WCAG 1.4.6 e 1.4.12. |
 | P11 | **Dual coding con parsimonia.** | Un'icona accompagna ogni stato e callout; mai decorazione. | Paivio. |
 | P12 | **Pre-training.** | I termini si presentano prima dei concetti che li usano. | Mayer. |

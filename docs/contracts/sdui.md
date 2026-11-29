@@ -1,6 +1,6 @@
 # Contratto: documento di lezione SDUI, catalogo v1
 
-> Contratto condiviso tra backend (Generator, Validator) e app (renderer). Proprietario: tech lead. Versione: **catalogo v1** (2026-11-08); contratto v1.1 (2026-11-09: `sources[].url` può essere `null` per i PDF caricati); contratto v1.2 (2026-11-11: limite di prosa di `too_long` da 1500 a 2200 parole, stesso `catalog_version`); contratto v1.3 (2026-11-12: nuovo blocco `diagram`, §4 e §10, codice `diagram_structure`, stesso `catalog_version`); contratto v1.4 (2026-11-15: campo facoltativo `code` negli esercizi con una domanda, §4.1, codice `inline_code_too_long`, stesso `catalog_version`); contratto v1.5 (2026-11-15: soglia di `quiz_option_length_cue` da 1,4 a 1,3, la stessa degli eval, stesso `catalog_version`); contratto v1.6 (2026-11-19: codici `fill_blank_answer_in_text` e `quiz_option_markup_uneven` in §6, stesso `catalog_version`); contratto v1.7 (2026-11-29: optional Socratic fields `skill`, `purpose`, `difficulty`, `probe` and block `prediction`, §11, same `catalog_version`).
+> Contratto condiviso tra backend (Generator, Validator) e app (renderer). Proprietario: tech lead. Versione: **catalogo v1** (2026-11-08); contratto v1.1 (2026-11-09: `sources[].url` può essere `null` per i PDF caricati); contratto v1.2 (2026-11-11: limite di prosa di `too_long` da 1500 a 2200 parole, stesso `catalog_version`); contratto v1.3 (2026-11-12: nuovo blocco `diagram`, §4 e §10, codice `diagram_structure`, stesso `catalog_version`); contratto v1.4 (2026-11-15: campo facoltativo `code` negli esercizi con una domanda, §4.1, codice `inline_code_too_long`, stesso `catalog_version`); contratto v1.5 (2026-11-15: soglia di `quiz_option_length_cue` da 1,4 a 1,3, la stessa degli eval, stesso `catalog_version`); contratto v1.6 (2026-11-19: codici `fill_blank_answer_in_text` e `quiz_option_markup_uneven` in §6, stesso `catalog_version`); contratto v1.7 (2026-11-29: optional Socratic fields `skill`, `purpose`, `difficulty`, `probe` and block `prediction`, §11, same `catalog_version`); contract v1.8 (2026-11-29: `open_answer.rubric_points` for the integrated problem, `rubric` not required with `purpose = integrated`, §4, §6, §7, §11.2, §11.4, same `catalog_version`).
 > Schema formale: `sdui-schema-v1.json` (JSON Schema 2020-12) in questa cartella. Esempi: `fixtures/`. In caso di conflitto tra questo testo e lo schema, vale questo testo e lo schema va corretto.
 > Specifiche visive e didattiche di ogni componente: `docs/design/components/<tipo>.md`. Flusso della lezione: `docs/design/screens/lesson.md`.
 
@@ -75,7 +75,7 @@ Niente a capo, elenchi, intestazioni o immagini dentro un campo *md*: la struttu
 | `fill_blank` | `text` *md* 1-600 con segnaposto `{{blank_id}}`, `blanks` 1-4 × `{id, answers[] 1-5 × 1-60, case_sensitive (default false)}`, `feedback {correct, incorrect}` *md*, `required` | locale (match normalizzato §5) |
 | `order_steps` | `prompt` *md* 1-300, `steps` 3-8 × `{id, text *md* 1-200}` **nell'ordine corretto**, `feedback {correct, incorrect}` *md*, `required` | locale (l'app mescola in modo deterministico per `id` del blocco) |
 | `flashcard` | `code?` (§4.1, sul fronte), `front` *md* 1-300, `back` *md* 1-600, `required` | autovalutazione (`again`/`hard`/`good`/`easy`) |
-| `open_answer` | `code?` (§4.1), `question` *md* 1-400, `max_chars` 50-2000 (default 1000), `rubric` 1-1500 (**solo backend**, §7), `required`, `purpose?`, `difficulty?`, `probe?` (v1.7, §11.2) | backend (Grader) |
+| `open_answer` | `code?` (§4.1), `question` *md* 1-400, `max_chars` 50-2000 (default 1000), `rubric` 1-1500 (**solo backend**, §7; required unless `purpose = integrated`), `rubric_points` 2-6 strings of 1-200 (**solo backend**, §7; only with `purpose = integrated`, §11.4), `required`, `purpose?`, `difficulty?`, `probe?` (v1.7, §11.2) | backend (Grader) |
 | `checklist` | `title?` 1-80, `items` 1-8 × `{id, text *md* 1-200}` | autodichiarata, mai obbligatoria |
 | `prediction` (v1.7) | `prompt` *md* 1-400. No attempt, no grading: §11.3 | — |
 | `primary_source` | `source` (→ `sources[].key`), `why` *md* 1-300 | — |
@@ -148,14 +148,14 @@ Il Validator riceve il documento (e il contesto: id delle `Resource` del Topic, 
 | `quiz_option_markup_uneven` | (contratto v1.6) In un `quiz_single` o `quiz_multi` il markup (codice inline, grassetto, link) è presente in alcune opzioni sì e in altre no. Regola in `design/quality-warnings.md` §1 (b) |
 | `skill_missing` | (contract v1.7) In a document generated while the Topic has a decomposition (`skills_state` = `proposed` or `confirmed`, `folders-topics.md` §1), in both modes, an exercise (`quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer`) has no `skill`. Rule in §11.4 |
 | `unknown_skill` | (contract v1.7) `skill` is not a key of the Topic's current skills or, in a lesson with `kind = branch_assessment` or `diagnostic`, not a skill of the lesson's branch (`skills.md` §2). Rule in §11.4 |
-| `open_answer_purpose_fields` | (contract v1.7) `difficulty` is present with `purpose` ≠ `diagnostic`, or missing with `purpose = diagnostic`. Rule in §11.2 and §11.4 |
+| `open_answer_purpose_fields` | (contract v1.7) `difficulty` is present with `purpose` ≠ `diagnostic`, or missing with `purpose = diagnostic`; (contract v1.8) `rubric` is missing with `purpose` ≠ `integrated`, or `rubric_points` is missing with `purpose = integrated` or present with another `purpose`. Rules in §11.2 and §11.4 |
 | `socratic_structure` | (contract v1.7) A per-kind rule of §11.4 is broken in a lesson with `tutoring_mode = socratic`: prediction count or position; more than one `surprise_check`, or on another skill than the one chosen by the backend; wrong purposes or skill coverage in `diagnostic`, `branch_assessment`, `final_assessment`. Rule in §11.4 |
 
 (v1.7) The rules of Socratic lessons (`tutoring_mode = socratic`) and the mandatory `skill` after decomposition are Validator rules, not schema rules: see §11.4. Their codes are in the table above (contract v1.7).
 
 ## 7. Cosa riceve l'app
 
-Il documento salvato dal backend è completo. Quando l'app lo richiede (`GET /lessons/{id}`, `lessons.md` §3.1) il backend **rimuove** i campi riservati: `open_answer.rubric`. Tutto il resto arriva così com'è, insieme a `catalog_version`.
+Il documento salvato dal backend è completo. Quando l'app lo richiede (`GET /lessons/{id}`, `lessons.md` §3.1) il backend **rimuove** i campi riservati: `open_answer.rubric` e `open_answer.rubric_points`. Tutto il resto arriva così com'è, insieme a `catalog_version`.
 
 ## 8. Fixture
 
@@ -248,7 +248,7 @@ Optional fields, with the enums of `sdui-schema-v1.json`:
 - `difficulty`: `easy` | `medium` | `hard`; required with `purpose = diagnostic` and forbidden otherwise (§11.4).
 - `probe`: `standard` (default) | `edge_case` | `teach_back`.
 
-`assessment` and `surprise_check` stay `open_answer`: the app renders them as today and disables follow-ups. A follow-up is not a block: it is `grade.follow_up` (`lessons.md` §5.1). The rubric of `integrated` is not in the document (`lessons.md` §6.4).
+`assessment` and `surprise_check` stay `open_answer`: the app renders them as today and disables follow-ups. A follow-up is not a block: it is `grade.follow_up` (`lessons.md` §5.1). The rubric of `integrated` is `rubric_points` (§11.4; `lessons.md` §6.4): it is in the saved document, never in the document the app receives (§7).
 
 ### 11.3 `prediction` block
 
@@ -264,6 +264,7 @@ The schema does not express these rules: the Validator checks them with the code
 
 - **Skill after decomposition:** in documents generated while the Topic has a decomposition (`skills_state` = `proposed` or `confirmed`, `folders-topics.md` §1), in both modes, every exercise has `skill`. Code: `skill_missing`; a key that is not a skill of the Topic (or of the lesson's branch, for `branch_assessment` and `diagnostic`) is `unknown_skill`.
 - **Difficulty:** `difficulty` is required with `purpose = diagnostic` and forbidden otherwise. The schema uses no conditional keyword elsewhere, so this rule is kept here only. Code: `open_answer_purpose_fields`.
+- **Rubric** (contract v1.8): `rubric` is required with `purpose` other than `integrated`. With `purpose = integrated`, `rubric` is forbidden and `rubric_points` is required: an array of 2-6 strings, each 1-200 characters (skills to use and key steps). `rubric_points` is forbidden with any other `purpose`. Both are backend-only and are removed before the app receives the lesson (§7). Code: `open_answer_purpose_fields`.
 - **Socratic lessons** (`tutoring_mode = socratic`, `lessons.md` §2), by `kind` (`lessons.md` §2). Code for each broken rule: `socratic_structure`.
   - `lesson`: exactly one `prediction`, the first block after the optional opening `heading`; at most one `open_answer` with `purpose = surprise_check`, on the `skill` chosen by the backend at generation (`skills.md` §7.7).
   - `diagnostic`: only `open_answer` with `purpose = diagnostic`, with the placement questions of `skills.md` §7.4.

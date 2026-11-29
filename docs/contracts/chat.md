@@ -1,6 +1,7 @@
 # Contratto: Chat con il Tutor ed eventi SSE
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.4** (2026-11-29), v1.3 (2026-11-18).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.5** (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> **v1.5:** the slot of kind `integrated` carries `rubric_points` (2–6 strings, 1–200 characters, backend-only, passed to the Grader) instead of `rubric` (§6.2; `sdui.md` §11.4, `lessons.md` §6.4). Other kinds unchanged.
 > **v1.4:** Tutor sessions, modes and tools (new §6); `session_id` on `ChatMessage` (§1); `session_updated` event (§3).
 > **v1.3:** nuova parte `lesson_request` (lezione richiesta in chat, `lessons.md` §12).
 > **v1.2:** un messaggio fallito può avere `error.code` `llm_credit_exhausted` (`users.md` §3); lo snapshot `mission_proposal` può avere `starting_point` (`mission.md` §8).
@@ -153,7 +154,7 @@ End of a session:
 
 ### 6.2 Slots (internal, not exposed)
 
-`slot_id`, `session_id`, `kind` (`diagnostic` \| `branch` \| `final_skill` \| `integrated` \| `surprise`), `skill_key` (`null` for `integrated`), `difficulty`, `probe`, `prepared_text`, `rubric`, `question_text`, `status` (`open` \| `pending` \| `graded` \| `void`), `verdict`.
+`slot_id`, `session_id`, `kind` (`diagnostic` \| `branch` \| `final_skill` \| `integrated` \| `surprise`), `skill_key` (`null` for `integrated`), `difficulty`, `probe`, `prepared_text`, `rubric` (kinds other than `integrated`), `rubric_points` (kind `integrated` only: 2–6 strings, each 1–200 characters, backend-only, passed to the Grader; `sdui.md` §11.4, `lessons.md` §6.4), `question_text`, `status` (`open` \| `pending` \| `graded` \| `void`), `verdict`.
 
 ### 6.3 Tools `tutor-tools-v5`
 
