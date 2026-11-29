@@ -21,6 +21,10 @@ pub enum IssueKind {
     TooManyPoints,
     /// A voice id that is not in the server's list.
     UnknownVoice,
+    /// More attempts than the exercise allows.
+    AttemptLimit,
+    /// The previous attempt is missing, or already correct.
+    OutOfOrder,
 }
 
 impl IssueKind {
@@ -39,6 +43,8 @@ impl IssueKind {
             Self::TooMany => "too_many",
             Self::TooManyPoints => "too_many_points",
             Self::UnknownVoice => "unknown_voice",
+            Self::AttemptLimit => "attempt_limit",
+            Self::OutOfOrder => "out_of_order",
         }
     }
 }

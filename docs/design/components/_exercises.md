@@ -39,6 +39,7 @@ Gli esercizi si distinguono dalla spiegazione (segnalazione, Mayer: l'utente dev
 | **bloccato** (`locked`) | esercizio di una sezione già superata, o ripristinato dopo riavvio | identico a `checked` (stesso feedback visibile), nessuna azione di riprova, nessuna azione di controllo |
 | **non renderizzabile** | campi mancanti | riga neutra ([missing_component.md](missing_component.md)); non obbligatorio |
 | **in invio / valutazione** | solo `open_answer` | vedi [open_answer.md](open_answer.md) |
+| **rilancio aperto / spiegato** (ticket 10) | solo `open_answer` con `purpose = practice` in una lezione socratica | più tentativi nello stesso blocco: [open_answer.md](open_answer.md) §S2 (tabella L0-L10). Il blocco è «svolto» alla fine del ciclo o se il tentativo resta in coda |
 
 Transizioni: `idle → answering → checked → (retrying → checked)`. Il tentativo è **registrato al primo `checked`**: id del blocco, esito, scelte, timestamp, numero di tentativi (contratto §5; invio al backend con coda locale). "Svolto" = ha raggiunto `checked` almeno una volta (per `flashcard`: autovalutazione data; per `open_answer`: invio accettato localmente). Lo stato (`answers`, `checked`, bozza) è salvato per `block.id` e ripristinato.
 
@@ -84,7 +85,7 @@ Testo del `label`: `ink`? No: l'icona e la parola sono nel colore `x` (≥ 4.5 s
 
 ## 5. Riprova (facoltativa)
 
-- Offerta su `quiz_multi`, `fill_blank`, `order_steps` dopo `incorrect`/`partial`. **Non** su `quiz_single` (3-5 opzioni: sarebbe tentativo a caso), `flashcard`, `open_answer`.
+- Offerta su `quiz_multi`, `fill_blank`, `order_steps` dopo `incorrect`/`partial`. **Non** su `quiz_single` (3-5 opzioni: sarebbe tentativo a caso), `flashcard`, `open_answer`. **Eccezione (ticket 10):** nelle lezioni socratiche l'`open_answer` con `purpose = practice` ha il ciclo dei rilanci (fino a 4 risposte, [open_answer.md](open_answer.md) §S2); i quiz chiusi restano come qui, senza rilanci.
 - Button **testuale** «Riprova» (icona `rotate-ccw`) sotto il pannello, a 12 dp; **non** sostituisce «Continua» (che nel frattempo è già sbloccato).
 - Riprova: ripulisce le marcature e il pannello; l'input resta (fill_blank: i testi digitati restano; order_steps: l'ordine tentato resta; quiz_multi: la selezione è azzerata per non ridurre il tentativo a un cambio di una voce). Al secondo «Controlla»: stesso `StatusPanel` ma con riga aggiuntiva in `ui.bodyS` `inkSoft`: «Secondo tentativo. Per il ripasso conta il primo.»
 - Non si offre una terza volta: dopo il secondo `checked` nessuna azione, il feedback resta (si impara dal feedback, non dal tentativo cieco).

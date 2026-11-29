@@ -4,8 +4,8 @@ use super::{fetch_lesson, json_parse, json_text};
 use crate::repositories::{constraint, corrupt, format_ts, parse_id, parse_ts, storage};
 use async_trait::async_trait;
 use domain::{
-    Answer, Attempt, AttemptId, AttemptRepository, ExerciseKind, Grade, LessonId, Outcome,
-    RepositoryError, Verdict,
+    Answer, Attempt, AttemptId, AttemptRepository, ExerciseKind, FollowUp, Grade, LessonId,
+    Outcome, RepositoryError, Verdict,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -23,6 +23,10 @@ fn attempt_from_row(row: &SqliteRow) -> Result<Attempt, RepositoryError> {
     let verdict: Option<String> = row.try_get("grade_verdict").map_err(storage)?;
     let feedback: Option<String> = row.try_get("grade_feedback").map_err(storage)?;
     let misconception: Option<String> = row.try_get("grade_misconception").map_err(storage)?;
+    let follow_up_number: Option<i64> = row.try_get("grade_follow_up_number").map_err(storage)?;
+    let follow_up_question: Option<String> =
+        row.try_get("grade_follow_up_question").map_err(storage)?;
+    let explained: i64 = row.try_get("grade_explained").map_err(storage)?;
     let answered: String = row.try_get("answered_at").map_err(storage)?;
     let created: String = row.try_get("created_at").map_err(storage)?;
     let grade = match (verdict, feedback) {
@@ -32,6 +36,14 @@ fn attempt_from_row(row: &SqliteRow) -> Result<Attempt, RepositoryError> {
                 .map_err(|_| corrupt("attempt verdict", &id))?,
             feedback,
             misconception,
+            follow_up: match (follow_up_number, follow_up_question) {
+                (Some(n), Some(question)) => Some(FollowUp {
+                    number: u8::try_from(n).map_err(|_| corrupt("attempt follow-up", &id))?,
+                    question,
+                }),
+                _ => None,
+            },
+            explained: explained != 0,
         }),
         _ => None,
     };
@@ -50,6 +62,15 @@ fn attempt_from_row(row: &SqliteRow) -> Result<Attempt, RepositoryError> {
         created_at: parse_ts(&created)?,
         id: AttemptId::new(parse_id(&id)?),
     })
+}
+
+/// The two follow-up columns, set together.
+fn follow_up_of(grade: Option<&Grade>) -> (Option<i64>, Option<&str>) {
+    grade
+        .and_then(|g| g.follow_up.as_ref())
+        .map_or((None, None), |f| {
+            (Some(i64::from(f.number)), Some(f.question.as_str()))
+        })
 }
 
 #[derive(Clone)]
@@ -104,35 +125,38 @@ impl AttemptRepository for SqliteAttemptRepository {
         }
         let mut stored = Vec::with_capacity(attempts.len());
         for a in attempts {
-            if a.attempt_number == 2 {
-                // Read in this transaction: the first attempt may have been
+            if a.attempt_number > 1 {
+                // Read in this transaction: the previous attempt may have been
                 // stored, or answered correctly, since the caller looked.
                 let taken: Option<i64> = sqlx::query_scalar(
-                    "SELECT 1 FROM attempts WHERE lesson_id = ? AND block_id = ? AND attempt_number = 2",
+                    "SELECT 1 FROM attempts WHERE lesson_id = ? AND block_id = ? AND attempt_number = ?",
                 )
                 .bind(&lesson)
                 .bind(&a.block_id)
+                .bind(i64::from(a.attempt_number))
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)?;
                 if taken.is_none() {
-                    let first: Option<String> = sqlx::query_scalar(
-                        "SELECT outcome FROM attempts WHERE lesson_id = ? AND block_id = ? AND attempt_number = 1",
+                    let previous: Option<String> = sqlx::query_scalar(
+                        "SELECT outcome FROM attempts WHERE lesson_id = ? AND block_id = ? AND attempt_number = ?",
                     )
                     .bind(&lesson)
                     .bind(&a.block_id)
+                    .bind(i64::from(a.attempt_number) - 1)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(storage)?;
-                    if first.is_none_or(|o| o == "correct") {
+                    if !previous.is_some_and(|o| o == "incorrect" || o == "partial") {
                         return Err(RepositoryError::RuleViolated);
                     }
                 }
             }
             sqlx::query(
                 "INSERT INTO attempts (id, lesson_id, block_id, kind, attempt_number, answer, \
-                 outcome, grade_verdict, grade_feedback, grade_misconception, answered_at, \
-                 created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 outcome, grade_verdict, grade_feedback, grade_misconception, grade_follow_up_number, \
+                 grade_follow_up_question, grade_explained, answered_at, \
+                 created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT (lesson_id, block_id, attempt_number) DO NOTHING",
             )
             .bind(a.id.to_string())
@@ -145,6 +169,9 @@ impl AttemptRepository for SqliteAttemptRepository {
             .bind(a.grade.as_ref().map(|g| g.verdict.as_str()))
             .bind(a.grade.as_ref().map(|g| g.feedback.as_str()))
             .bind(a.grade.as_ref().and_then(|g| g.misconception.as_deref()))
+            .bind(follow_up_of(a.grade.as_ref()).0)
+            .bind(follow_up_of(a.grade.as_ref()).1)
+            .bind(a.grade.as_ref().is_some_and(|g| g.explained))
             .bind(format_ts(a.answered_at))
             .bind(format_ts(a.created_at))
             .execute(&mut *tx)
@@ -171,12 +198,16 @@ impl AttemptRepository for SqliteAttemptRepository {
     async fn set_grade(&self, id: AttemptId, grade: &Grade) -> Result<Attempt, RepositoryError> {
         sqlx::query(
             "UPDATE attempts SET outcome = ?, grade_verdict = ?, grade_feedback = ?, \
-             grade_misconception = ? WHERE id = ? AND outcome = 'pending'",
+             grade_misconception = ?, grade_follow_up_number = ?, grade_follow_up_question = ?, \
+             grade_explained = ? WHERE id = ? AND outcome = 'pending'",
         )
         .bind(grade.verdict.outcome().as_str())
         .bind(grade.verdict.as_str())
         .bind(&grade.feedback)
         .bind(grade.misconception.as_deref())
+        .bind(follow_up_of(Some(grade)).0)
+        .bind(follow_up_of(Some(grade)).1)
+        .bind(grade.explained)
         .bind(id.to_string())
         .execute(&self.pool)
         .await

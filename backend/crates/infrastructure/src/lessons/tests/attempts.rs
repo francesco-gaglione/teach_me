@@ -110,6 +110,11 @@ async fn attempts_round_trip_every_answer_shape_and_a_grade() {
         verdict: Verdict::Partial,
         feedback: "Manca il perché.".into(),
         misconception: Some("Pensa che...".into()),
+        follow_up: Some(domain::FollowUp {
+            number: 1,
+            question: "E se il valore fosse `Copy`?".into(),
+        }),
+        explained: false,
     };
     let graded = env.attempts.set_grade(open.id, &grade).await.unwrap();
     open.outcome = Outcome::Partial;
@@ -120,6 +125,8 @@ async fn attempts_round_trip_every_answer_shape_and_a_grade() {
         verdict: Verdict::Correct,
         feedback: "ok".into(),
         misconception: None,
+        follow_up: None,
+        explained: false,
     };
     assert_eq!(env.attempts.set_grade(open.id, &other).await.unwrap(), open);
     assert!(matches!(

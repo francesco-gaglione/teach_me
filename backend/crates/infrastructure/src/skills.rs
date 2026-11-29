@@ -3,10 +3,10 @@
 
 use async_trait::async_trait;
 use domain::{
-    AttemptId, BranchStatus, Evidence, EvidenceId, EvidenceRecord, EvidenceRepository,
-    EvidenceSource, EvidenceVerdict, ExerciseClass, LessonId, Probe, Recall, RepositoryError,
-    ReviewCardId, SessionKind, SessionRef, Skill, SkillBranch, SkillKey, SkillLevel,
-    SkillRepository, SkillStatus, TopicId, UserId,
+    AttemptEvidence, AttemptId, BranchStatus, Evidence, EvidenceId, EvidenceRecord,
+    EvidenceRepository, EvidenceSource, EvidenceVerdict, ExerciseClass, LessonId, Probe, Recall,
+    RepositoryError, ReviewCardId, SessionKind, SessionRef, Skill, SkillBasis, SkillBranch,
+    SkillKey, SkillLevel, SkillRepository, SkillStatus, TopicId, UserId,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -562,29 +562,43 @@ fn evidence_from_row(row: &SqliteRow) -> Result<EvidenceRecord, RepositoryError>
     })
 }
 
-#[async_trait]
-impl EvidenceRepository for SqliteEvidenceRepository {
-    async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError> {
-        let e = &record.evidence;
-        let (kind, session_id) = match e.session {
-            None => ("review", None),
-            // Reviews carry no session id (contract §6).
-            Some(SessionRef {
-                kind: SessionKind::Review,
-                ..
-            }) => return Err(RepositoryError::RuleViolated),
-            Some(s) => (session_kind_str(s.kind), Some(s.id.to_string())),
-        };
-        sqlx::query(
+/// The columns of one evidence row; the two inserts differ only in what
+/// follows (a plain insert, or one that skips an attempt already counted).
+macro_rules! evidence_insert {
+    ($tail:literal) => {
+        concat!(
             "INSERT INTO skill_evidence (id, topic_id, user_id, skill_key, source, verdict, \
              result, recall, exercise_class, probe, session_kind, session_id, lesson_id, \
              block_id, attempt_id, slot_id, card_id, level_before, level_after, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            $tail
         )
+    };
+}
+
+type EvidenceQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>;
+
+/// Binds one record to `evidence_insert!`. Reviews carry no session id
+/// (contract §6), so a review-kind session is refused.
+fn bind_evidence<'q>(
+    query: EvidenceQuery<'q>,
+    user: UserId,
+    record: &EvidenceRecord,
+) -> Result<EvidenceQuery<'q>, RepositoryError> {
+    let e = &record.evidence;
+    let (kind, session_id) = match e.session {
+        None => ("review", None),
+        Some(SessionRef {
+            kind: SessionKind::Review,
+            ..
+        }) => return Err(RepositoryError::RuleViolated),
+        Some(s) => (session_kind_str(s.kind), Some(s.id.to_string())),
+    };
+    Ok(query
         .bind(record.id.to_string())
         .bind(record.topic_id.to_string())
         .bind(user.to_string())
-        .bind(record.skill_key.as_str())
+        .bind(record.skill_key.as_str().to_owned())
         .bind(source_str(e.source))
         .bind(verdict_str(e.verdict))
         .bind(result_str(e.result))
@@ -594,17 +608,99 @@ impl EvidenceRepository for SqliteEvidenceRepository {
         .bind(kind)
         .bind(session_id)
         .bind(record.lesson_id.map(|v| v.to_string()))
-        .bind(&record.block_id)
+        .bind(record.block_id.clone())
         .bind(record.attempt_id.map(|v| v.to_string()))
-        .bind(&record.slot_id)
+        .bind(record.slot_id.clone())
         .bind(record.card_id.map(|v| v.to_string()))
         .bind(i64::from(record.level_before.get()))
         .bind(i64::from(record.level_after.get()))
-        .bind(format_ts(e.created_at))
-        .execute(&self.pool)
+        .bind(format_ts(e.created_at)))
+}
+
+#[async_trait]
+impl EvidenceRepository for SqliteEvidenceRepository {
+    async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError> {
+        bind_evidence(sqlx::query(evidence_insert!("")), user, record)?
+            .execute(&self.pool)
+            .await
+            .map_err(constraint)?;
+        Ok(())
+    }
+
+    async fn insert_for_attempt(
+        &self,
+        user: UserId,
+        record: &EvidenceRecord,
+        basis: &SkillBasis,
+        skill: &Skill,
+    ) -> Result<AttemptEvidence, RepositoryError> {
+        if skill.key != record.skill_key || record.attempt_id.is_none() {
+            return Err(RepositoryError::RuleViolated);
+        }
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        // The target repeats the partial index's WHERE, as SQLite requires; a
+        // conflict on the id or a CHECK is still an error, never swallowed.
+        let inserted = bind_evidence(
+            sqlx::query(evidence_insert!(
+                " ON CONFLICT (attempt_id) WHERE attempt_id IS NOT NULL DO NOTHING"
+            )),
+            user,
+            record,
+        )?
+        .execute(&mut *tx)
         .await
         .map_err(constraint)?;
-        Ok(())
+        if inserted.rows_affected() == 0 {
+            return Ok(AttemptEvidence::AlreadyRecorded);
+        }
+        // Optimistic concurrency: the write applies only to the state the
+        // decision was computed from. `IS` compares NULLs too. The evidence
+        // count includes the row just inserted in this transaction.
+        let moved = sqlx::query(
+            "UPDATE skills SET level = ?, peak_level = ?, level_changed_at = ?, \
+             recheck_due_at = ? WHERE topic_id = ? AND user_id = ? AND key = ? \
+             AND level = ? AND peak_level = ? AND level_changed_at IS ? AND recheck_due_at IS ? \
+             AND (SELECT COUNT(*) FROM skill_evidence \
+                  WHERE topic_id = ? AND user_id = ? AND skill_key = ?) = ?",
+        )
+        .bind(i64::from(skill.level.get()))
+        .bind(i64::from(skill.peak_level.get()))
+        .bind(skill.level_changed_at.map(format_ts))
+        .bind(skill.recheck_due_at.map(format_ts))
+        .bind(record.topic_id.to_string())
+        .bind(user.to_string())
+        .bind(skill.key.as_str())
+        .bind(i64::from(basis.level.get()))
+        .bind(i64::from(basis.peak_level.get()))
+        .bind(basis.level_changed_at.map(format_ts))
+        .bind(basis.recheck_due_at.map(format_ts))
+        .bind(record.topic_id.to_string())
+        .bind(user.to_string())
+        .bind(skill.key.as_str())
+        .bind(i64::try_from(basis.evidence_count).unwrap_or(i64::MAX) + 1)
+        .execute(&mut *tx)
+        .await
+        .map_err(constraint)?;
+        if moved.rows_affected() == 0 {
+            // Dropping the transaction rolls the evidence back. Either the
+            // skill is gone or it changed since the basis was read.
+            let exists: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM skills WHERE topic_id = ? AND user_id = ? AND key = ?",
+            )
+            .bind(record.topic_id.to_string())
+            .bind(user.to_string())
+            .bind(skill.key.as_str())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+            return if exists.is_some() {
+                Ok(AttemptEvidence::Stale)
+            } else {
+                Err(RepositoryError::NotFound)
+            };
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(AttemptEvidence::Written)
     }
 
     async fn list_for_skill(
@@ -1347,6 +1443,212 @@ mod tests {
             f.evidence.insert(ALICE, &bad).await,
             Err(RepositoryError::RuleViolated)
         ));
+    }
+
+    #[tokio::test]
+    async fn an_attempt_counts_once_and_the_skill_moves_with_its_evidence() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let tree = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
+        let mut skill = tree[0].skills[0].clone();
+        skill.level = SkillLevel::new(1).unwrap();
+        skill.peak_level = SkillLevel::new(1).unwrap();
+        skill.level_changed_at = Some(datetime!(2026-11-09 10:00 UTC));
+        skill.recheck_due_at = Some(datetime!(2026-11-10 10:00 UTC));
+        let attempt = AttemptId::new(Uuid::from_u128(500));
+        let mut r = record(
+            1,
+            1,
+            skill.key.as_str(),
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        r.attempt_id = Some(attempt);
+        let basis = SkillBasis::of(
+            &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0],
+            0,
+        );
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(ALICE, &r, &basis, &skill)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        let stored = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (
+                stored.level.get(),
+                stored.peak_level.get(),
+                stored.level_changed_at,
+                stored.recheck_due_at
+            ),
+            (1, 1, skill.level_changed_at, skill.recheck_due_at)
+        );
+
+        // The same attempt again, with another id and another skill state:
+        // nothing is written, neither the row nor the level.
+        let mut again = r.clone();
+        again.id = EvidenceId::new(Uuid::from_u128(2));
+        let mut other = skill.clone();
+        other.level = SkillLevel::new(3).unwrap();
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(ALICE, &again, &SkillBasis::of(&skill, 1), &other)
+                .await
+                .unwrap(),
+            AttemptEvidence::AlreadyRecorded
+        );
+        assert_eq!(count(&f.pool, "skill_evidence").await, 1);
+        let stored = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(stored.level.get(), 1);
+
+        // The index itself refuses a plain insert for the same attempt, while
+        // rows without an attempt (chat, reviews) can repeat freely.
+        assert!(matches!(
+            f.evidence.insert(ALICE, &again).await,
+            Err(RepositoryError::Duplicate)
+        ));
+        let mut none_a = record(
+            3,
+            1,
+            "s0",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            1,
+        );
+        none_a.attempt_id = None;
+        let mut none_b = none_a.clone();
+        none_b.id = EvidenceId::new(Uuid::from_u128(4));
+        f.evidence.insert(ALICE, &none_a).await.unwrap();
+        f.evidence.insert(ALICE, &none_b).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_skill_rolls_the_evidence_back() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let mut skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        skill.key = key("ghost");
+        let mut r = record(
+            1,
+            1,
+            "ghost",
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        r.attempt_id = Some(AttemptId::new(Uuid::from_u128(501)));
+        let basis = SkillBasis::of(&skill, 0);
+        assert!(matches!(
+            f.evidence
+                .insert_for_attempt(ALICE, &r, &basis, &skill)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+        assert_eq!(count(&f.pool, "skill_evidence").await, 0);
+        // A key that differs from the record's, or no attempt: refused.
+        let real = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        assert!(matches!(
+            f.evidence
+                .insert_for_attempt(ALICE, &r, &SkillBasis::of(&real, 0), &real)
+                .await,
+            Err(RepositoryError::RuleViolated)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_stale_basis_writes_nothing_and_says_so() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let read = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        let basis = SkillBasis::of(&read, 0);
+        let mut moved = read.clone();
+        moved.recheck_due_at = Some(datetime!(2026-11-10 10:00 UTC));
+        // Another attempt got there first and set a recheck.
+        let mut first = record(
+            1,
+            1,
+            read.key.as_str(),
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        first.attempt_id = Some(AttemptId::new(Uuid::from_u128(600)));
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(ALICE, &first, &basis, &moved)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        // The second decision still rests on the old snapshot: refused whole.
+        let mut second = record(
+            2,
+            1,
+            read.key.as_str(),
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            5,
+        );
+        second.attempt_id = Some(AttemptId::new(Uuid::from_u128(601)));
+        let mut reverted = read.clone();
+        reverted.level = SkillLevel::new(1).unwrap();
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(ALICE, &second, &basis, &reverted)
+                .await
+                .unwrap(),
+            AttemptEvidence::Stale
+        );
+        assert_eq!(
+            count(&f.pool, "skill_evidence").await,
+            1,
+            "the stale row rolled back"
+        );
+        let stored = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (stored.level.get(), stored.recheck_due_at),
+            (0, moved.recheck_due_at),
+            "the first writer's state is untouched"
+        );
+        // A row that appeared without touching the skill row also makes it stale.
+        let mut other = record(
+            3,
+            1,
+            read.key.as_str(),
+            EvidenceSource::Exercise,
+            EvidenceVerdict::Correct,
+            9,
+        );
+        other.attempt_id = Some(AttemptId::new(Uuid::from_u128(602)));
+        let fresh_skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(
+                    ALICE,
+                    &other,
+                    &SkillBasis::of(&fresh_skill, 0),
+                    &fresh_skill
+                )
+                .await
+                .unwrap(),
+            AttemptEvidence::Stale,
+            "the history grew since it was read"
+        );
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(
+                    ALICE,
+                    &other,
+                    &SkillBasis::of(&fresh_skill, 1),
+                    &fresh_skill
+                )
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
     }
 
     #[tokio::test]

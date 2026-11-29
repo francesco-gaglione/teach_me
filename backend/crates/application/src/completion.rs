@@ -28,6 +28,7 @@ use crate::lesson_context::{
     records_section,
 };
 use crate::prompts::{RolePrompts, render_template_in};
+use crate::skill_evidence::SkillEvidence;
 use crate::structured::{
     self, OutputSchema, RepairSpec, Spent, bullet_problems, check_schema, final_text, parse_object,
 };
@@ -51,6 +52,8 @@ pub struct RunLessonCompletion {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     settings: LessonSettings,
+    /// Skill evidence from the graded attempts; `None` is the feature off.
+    evidence: Option<Arc<SkillEvidence>>,
 }
 
 impl RunLessonCompletion {
@@ -81,7 +84,16 @@ impl RunLessonCompletion {
             clock,
             ids,
             settings,
+            evidence: None,
         }
+    }
+
+    /// Writes skill evidence for the attempts graded here, and for any whose
+    /// row was missed when they were graded.
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Arc<SkillEvidence>) -> Self {
+        self.evidence = Some(evidence);
+        self
     }
 }
 
@@ -153,6 +165,13 @@ impl RunLessonCompletion {
             .list(lesson_id)
             .await
             .map_err(|e| internal(job, "read the attempts", &e))?;
+        // The sweep covers the answers graded just above and any row missed
+        // when an attempt was graded; one that has its row writes nothing.
+        if let Some(evidence) = &self.evidence {
+            evidence
+                .record_lesson_attempts(owner, &topic, &lesson, &exercises, &attempts, None)
+                .await;
+        }
 
         let mut spent = Spent::default();
         let draft = if has_passed_attempt(&attempts) {

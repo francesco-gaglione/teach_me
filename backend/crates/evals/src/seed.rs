@@ -609,6 +609,8 @@ impl App {
                     .get("misconception")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                follow_up: None,
+                explained: false,
             });
             let created = at + time::Duration::milliseconds(i64::try_from(i)?);
             let attempt = Attempt {

@@ -87,6 +87,10 @@ pub struct Store {
     pub documents: Vec<DocumentRow>,
     /// The decomposition of each topic, as the repository returns it.
     pub skill_trees: Vec<(TopicId, Vec<domain::SkillBranch>)>,
+    /// Evidence rows with the user they belong to, in insertion order.
+    pub evidence: Vec<(UserId, domain::EvidenceRecord)>,
+    /// How many next `insert_for_attempt` calls lose a race (report `Stale`).
+    pub stale_evidence_writes: u32,
 }
 
 /// A stored document with its pages.
@@ -227,6 +231,91 @@ impl FolderRepository for MemRepo {
         s.preferences
             .retain(|p| p.scope.topic_id().is_none_or(|t| !gone.contains(&t)));
         Ok(s.folders.len() != before)
+    }
+}
+
+#[async_trait]
+impl domain::EvidenceRepository for MemRepo {
+    async fn insert(
+        &self,
+        user: UserId,
+        record: &domain::EvidenceRecord,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, record.topic_id) {
+            return Err(RepositoryError::MissingParent);
+        }
+        if s.evidence.iter().any(|(_, r)| r.id == record.id) {
+            return Err(RepositoryError::Duplicate);
+        }
+        s.evidence.push((user, record.clone()));
+        Ok(())
+    }
+
+    async fn insert_for_attempt(
+        &self,
+        user: UserId,
+        record: &domain::EvidenceRecord,
+        basis: &domain::SkillBasis,
+        skill: &domain::Skill,
+    ) -> Result<domain::AttemptEvidence, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.stale_evidence_writes > 0 {
+            // A scripted lost race: another writer moved the skill meanwhile.
+            s.stale_evidence_writes -= 1;
+            return Ok(domain::AttemptEvidence::Stale);
+        }
+        if skill.key != record.skill_key || record.attempt_id.is_none() {
+            return Err(RepositoryError::RuleViolated);
+        }
+        if !s.owns(user, record.topic_id) {
+            return Err(RepositoryError::MissingParent);
+        }
+        if s.evidence
+            .iter()
+            .any(|(_, r)| r.attempt_id == record.attempt_id)
+        {
+            return Ok(domain::AttemptEvidence::AlreadyRecorded);
+        }
+        let on_skill = s
+            .evidence
+            .iter()
+            .filter(|(_, r)| r.topic_id == record.topic_id && r.skill_key == skill.key)
+            .count();
+        let slot = s
+            .skill_trees
+            .iter_mut()
+            .filter(|(t, _)| *t == record.topic_id)
+            .flat_map(|(_, b)| b.iter_mut())
+            .flat_map(|b| b.skills.iter_mut())
+            .find(|k| k.key == skill.key)
+            .ok_or(RepositoryError::NotFound)?;
+        if domain::SkillBasis::of(slot, on_skill) != *basis {
+            return Ok(domain::AttemptEvidence::Stale);
+        }
+        slot.level = skill.level;
+        slot.peak_level = skill.peak_level;
+        slot.level_changed_at = skill.level_changed_at;
+        slot.recheck_due_at = skill.recheck_due_at;
+        s.evidence.push((user, record.clone()));
+        Ok(domain::AttemptEvidence::Written)
+    }
+
+    async fn list_for_skill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        skill: &domain::SkillKey,
+    ) -> Result<Vec<domain::EvidenceRecord>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        let mut rows: Vec<domain::EvidenceRecord> = s
+            .evidence
+            .iter()
+            .filter(|(u, r)| *u == user && r.topic_id == topic && &r.skill_key == skill)
+            .map(|(_, r)| r.clone())
+            .collect();
+        rows.sort_by_key(|r| r.evidence.created_at);
+        Ok(rows)
     }
 }
 
@@ -1344,6 +1433,7 @@ impl LessonRepository for MemRepo {
             status: LessonStatus::NotStarted,
             catalog_version: new.meta.catalog_version,
             mission_version: new.mission_version,
+            tutoring_mode: new.tutoring_mode,
             created_at: new.created_at,
             completed_at: None,
         };
@@ -1674,17 +1764,17 @@ impl AttemptRepository for MemRepo {
             if let Some(x) = existing {
                 stored.push(x.clone());
             } else {
-                if a.attempt_number == 2 {
-                    let first = s
+                if a.attempt_number > 1 {
+                    let previous = s
                         .attempts
                         .iter()
                         .find(|x| {
                             x.lesson_id == lesson_id
                                 && x.block_id == a.block_id
-                                && x.attempt_number == 1
+                                && x.attempt_number == a.attempt_number - 1
                         })
                         .map(|x| x.outcome);
-                    if first.is_none_or(|o| o == Outcome::Correct) {
+                    if !matches!(previous, Some(Outcome::Incorrect | Outcome::Partial)) {
                         s.attempts.truncate(before);
                         return Err(RepositoryError::RuleViolated);
                     }

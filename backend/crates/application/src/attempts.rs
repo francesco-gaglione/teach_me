@@ -5,19 +5,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use domain::{
-    Answer, Attempt, AttemptId, AttemptRepository, Clock, ContentLanguage, Exercise, ExerciseKind,
-    Grade, IdGenerator, IssueKind, Lesson, LessonExercises, LessonId, LessonRepository, Outcome,
-    RepositoryError, Secret, TopicRepository, UserId, derive_flashcard_outcome,
+    Answer, Attempt, AttemptId, AttemptRepository, AttemptRuleError, Clock, ContentLanguage,
+    Exercise, ExerciseKind, Grade, IdGenerator, IssueKind, Lesson, LessonExercises, LessonId,
+    LessonRepository, Outcome, RepositoryError, Secret, Topic, TopicRepository, UserId,
+    derive_flashcard_outcome,
 };
 use serde_json::Value;
 
-use crate::grader::GraderMode;
+use crate::grader::{EarlierAttempt, GraderMode};
+use domain::TopicMode;
+use domain::lesson::OpenAnswerPurpose;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::error::{AppError, ConflictReason, FieldIssue};
 use crate::grader::Grader;
 use crate::llm_keys::{LlmKeys, with_key};
+use crate::skill_evidence::SkillEvidence;
 use crate::time_util::now_millis;
 
 /// Most attempts in one request (`lessons.md` §5).
@@ -32,6 +36,8 @@ pub struct AttemptService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     grader_timeout: Duration,
+    /// Skill evidence from the graded attempts; `None` is the feature off.
+    evidence: Option<Arc<SkillEvidence>>,
 }
 
 /// One validated item of the request.
@@ -71,7 +77,15 @@ impl AttemptService {
             clock,
             ids,
             grader_timeout,
+            evidence: None,
         }
+    }
+
+    /// Writes skill evidence for every attempt that gets its verdict here.
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Arc<SkillEvidence>) -> Self {
+        self.evidence = Some(evidence);
+        self
     }
 
     /// Records a batch (`body` is the request's JSON) and returns the attempts
@@ -90,12 +104,12 @@ impl AttemptService {
             .ok_or(AppError::NotFound)?;
         let lesson = stored.lesson;
         // Open answers are graded in the language of the topic.
-        let language = self
+        let topic = self
             .topics
             .get(user, lesson.topic_id)
             .await?
-            .ok_or(AppError::NotFound)?
-            .language;
+            .ok_or(AppError::NotFound)?;
+        let language = topic.language;
         // A missing or unreadable key never fails the request: the open
         // answers stay `pending`, as for any other Grader failure
         // (`users.md` §3).
@@ -110,7 +124,7 @@ impl AttemptService {
         }
         let exercises = LessonExercises::from_document(&stored.document);
         let existing = self.attempts.list(lesson_id).await?;
-        let items = parse_items(body, &exercises, &existing)?;
+        let items = parse_items(body, &exercises, &existing, lesson.tutoring_mode)?;
 
         let started = tokio::time::Instant::now();
         let now = now_millis(self.clock.as_ref());
@@ -157,6 +171,7 @@ impl AttemptService {
                         &lesson,
                         &it.exercise,
                         &it.answer,
+                        &grader_mode(&lesson, &it.exercise, it.number, &existing),
                         language,
                         started,
                     )
@@ -170,26 +185,23 @@ impl AttemptService {
 
         let mut saved: HashMap<(String, u8), Attempt> = HashMap::new();
         if !fresh.is_empty() {
-            let stored = self
-                .attempts
-                .record(lesson_id, &fresh)
-                .await
-                .map_err(|e| match e {
-                    RepositoryError::Conflict => {
-                        AppError::Conflict(ConflictReason::LessonCompleted)
-                    }
-                    // The first attempt changed while the request was being
-                    // handled: the second one is not acceptable any more.
-                    RepositoryError::RuleViolated => {
-                        let at = items.iter().position(|it| it.number == 2).unwrap_or(0);
-                        AppError::InvalidFields(vec![issue(
-                            at,
-                            "attempt_number",
-                            IssueKind::Invalid,
-                        )])
-                    }
-                    other => other.into(),
-                })?;
+            let stored = match self.attempts.record(lesson_id, &fresh).await {
+                Ok(stored) => stored,
+                Err(RepositoryError::Conflict) => {
+                    return Err(AppError::Conflict(ConflictReason::LessonCompleted));
+                }
+                // The first attempt changed while the request was being
+                // handled: the second one is not acceptable any more.
+                Err(RepositoryError::RuleViolated) => {
+                    let wanted: Vec<(usize, &str, u8)> = items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, it)| (i, it.exercise.id.as_str(), it.number))
+                        .collect();
+                    return Err(race_refusal(&wanted, &self.attempts.list(lesson_id).await?));
+                }
+                Err(other) => return Err(other.into()),
+            };
             for a in stored {
                 saved.insert((a.block_id.clone(), a.attempt_number), a);
             }
@@ -205,6 +217,7 @@ impl AttemptService {
                         &lesson,
                         exercise,
                         &Answer::Text(text.clone()),
+                        &grader_mode(&lesson, exercise, old.attempt_number, &existing),
                         language,
                         started,
                     )
@@ -214,6 +227,9 @@ impl AttemptService {
                 saved.insert((updated.block_id.clone(), updated.attempt_number), updated);
             }
         }
+
+        self.write_evidence(user, &topic, &lesson, &exercises, &existing, &fresh, &saved)
+            .await;
 
         Ok(items
             .iter()
@@ -227,6 +243,43 @@ impl AttemptService {
             .collect())
     }
 
+    /// Skill evidence for the attempts that now have a verdict. The grades
+    /// are stored by now: a failure is logged inside and never fails the
+    /// request. A pending attempt writes nothing; an attempt that already has
+    /// its row writes nothing (the store refuses a second one).
+    #[allow(clippy::too_many_arguments)] // the pieces of one request, read-only
+    async fn write_evidence(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        lesson: &Lesson,
+        exercises: &LessonExercises,
+        existing: &[Attempt],
+        fresh: &[Attempt],
+        saved: &HashMap<(String, u8), Attempt>,
+    ) {
+        let Some(evidence) = &self.evidence else {
+            return;
+        };
+        let at = |a: &Attempt| (a.block_id.clone(), a.attempt_number);
+        // The lesson as stored now, in order: what came before an attempt
+        // decides whether it is guided. New attempts go last, in request order.
+        let all: Vec<Attempt> = existing
+            .iter()
+            .map(|a| saved.get(&at(a)).unwrap_or(a).clone())
+            .chain(
+                fresh
+                    .iter()
+                    .filter(|a| !existing.iter().any(|e| at(e) == at(a)))
+                    .filter_map(|a| saved.get(&at(a)).cloned()),
+            )
+            .collect();
+        let touched: Vec<AttemptId> = saved.values().map(|a| a.id).collect();
+        evidence
+            .record_lesson_attempts(user, topic, lesson, exercises, &all, Some(&touched))
+            .await;
+    }
+
     /// Grades within what is left of the request's time; any failure leaves
     /// the attempt `pending`.
     #[allow(clippy::too_many_arguments)] // one call site pair; a struct would only rename them
@@ -237,6 +290,7 @@ impl AttemptService {
         lesson: &Lesson,
         exercise: &Exercise,
         answer: &Answer,
+        mode: &GraderMode,
         language: ContentLanguage,
         started: tokio::time::Instant,
     ) -> Option<Grade> {
@@ -250,8 +304,7 @@ impl AttemptService {
             with_key(
                 user,
                 key,
-                self.grader
-                    .grade(lesson, exercise, text, language, &GraderMode::Standard),
+                self.grader.grade(lesson, exercise, text, language, mode),
             ),
         )
         .await
@@ -269,11 +322,31 @@ impl AttemptService {
     }
 }
 
+/// The refusal for a request that passed validation but lost a race: attempt
+/// N was stored while N-1 was still unsettled. `wanted` is the request as
+/// (index, block, number); `stored` the attempts as they are now. A pending
+/// N-1 is the retryable 409 of `lessons.md` §5.1; anything else (N-1 missing
+/// or answered correctly in the meantime) is out of order.
+fn race_refusal(wanted: &[(usize, &str, u8)], stored: &[Attempt]) -> AppError {
+    let second = wanted.iter().find(|(_, _, n)| *n > 1);
+    let pending = second.is_some_and(|(_, block, n)| {
+        stored.iter().any(|a| {
+            a.block_id == *block && a.attempt_number == n - 1 && a.outcome == Outcome::Pending
+        })
+    });
+    if pending {
+        return AppError::Conflict(ConflictReason::AttemptPending);
+    }
+    let at = second.map_or(0, |(i, _, _)| *i);
+    AppError::InvalidFields(vec![issue(at, "attempt_number", IssueKind::OutOfOrder)])
+}
+
 #[allow(clippy::too_many_lines)] // a flat sequence of independent checks; helpers would only hide the order
 fn parse_items(
     body: &Value,
     exercises: &LessonExercises,
     existing: &[Attempt],
+    mode: TopicMode,
 ) -> Result<Vec<Item>, AppError> {
     let invalid = |field: &str, kind| AppError::InvalidFields(vec![FieldIssue::new(field, kind)]);
     let list = body
@@ -290,6 +363,8 @@ fn parse_items(
     let mut problems = Vec::new();
     let mut items: Vec<Item> = Vec::new();
     let mut open_answers = 0;
+    // A 409 only matters when nothing else is wrong with the request.
+    let mut previous_pending = false;
     for (i, raw) in list.iter().enumerate() {
         let Some(exercise) = raw
             .get("block_id")
@@ -355,8 +430,8 @@ fn parse_items(
         if problems.len() == before
             && let (Some(number), Some(answer), Some(answered_at)) = (number, answer, answered_at)
         {
-            // The rule of the second attempt looks at the first one, stored
-            // earlier or sent earlier in this very request.
+            // The rule of attempt N looks at attempt N-1, stored earlier or
+            // sent earlier in this very request.
             let known = |n: u8| {
                 existing
                     .iter()
@@ -372,9 +447,23 @@ fn parse_items(
             let already_stored = existing
                 .iter()
                 .any(|a| a.block_id == exercise.id && a.attempt_number == number);
-            if !already_stored && Attempt::check_number(exercise.kind, number, known(1)).is_err() {
-                problems.push(issue(i, "attempt_number", IssueKind::Invalid));
-                continue;
+            if !already_stored {
+                let max = Attempt::max_attempts(exercise.kind, exercise.purpose, mode);
+                let rule = Attempt::check_number(max, number, known(number.saturating_sub(1)));
+                let refused = match rule {
+                    Ok(()) => None,
+                    Err(AttemptRuleError::OutOfRange) => Some(IssueKind::Invalid),
+                    Err(AttemptRuleError::Limit) => Some(IssueKind::AttemptLimit),
+                    Err(AttemptRuleError::OutOfOrder) => Some(IssueKind::OutOfOrder),
+                    Err(AttemptRuleError::PreviousPending) => {
+                        previous_pending = true;
+                        continue;
+                    }
+                };
+                if let Some(kind) = refused {
+                    problems.push(issue(i, "attempt_number", kind));
+                    continue;
+                }
             }
             items.push(Item {
                 exercise: exercise.clone(),
@@ -385,10 +474,51 @@ fn parse_items(
             });
         }
     }
-    if problems.is_empty() {
-        Ok(items)
-    } else {
+    if !problems.is_empty() {
         Err(AppError::InvalidFields(problems))
+    } else if previous_pending {
+        Err(AppError::Conflict(ConflictReason::AttemptPending))
+    } else {
+        Ok(items)
+    }
+}
+
+/// How the Grader judges attempt `number` of `exercise`: with the follow-up
+/// loop and the earlier attempts only for a socratic practice question, in the
+/// lesson's own mode.
+fn grader_mode(
+    lesson: &Lesson,
+    exercise: &Exercise,
+    number: u8,
+    existing: &[Attempt],
+) -> GraderMode {
+    let socratic_practice = exercise.kind == ExerciseKind::OpenAnswer
+        && lesson.tutoring_mode == TopicMode::Socratic
+        && exercise.purpose == OpenAnswerPurpose::Practice;
+    if !socratic_practice {
+        return GraderMode::Standard;
+    }
+    // `list` is ordered by time: the Grader reads them oldest first.
+    let mut earlier: Vec<&Attempt> = existing
+        .iter()
+        .filter(|a| a.block_id == exercise.id && a.attempt_number < number)
+        .collect();
+    earlier.sort_by_key(|a| a.attempt_number);
+    GraderMode::SocraticPractice {
+        earlier: earlier
+            .into_iter()
+            .filter_map(|a| match &a.answer {
+                Answer::Text(text) => Some(EarlierAttempt {
+                    answer: text.clone(),
+                    follow_up: a
+                        .grade
+                        .as_ref()
+                        .and_then(|g| g.follow_up.as_ref())
+                        .map(|f| f.question.clone()),
+                }),
+                _ => None,
+            })
+            .collect(),
     }
 }
 
@@ -402,5 +532,59 @@ fn grade_error_kind(error: &crate::grader::GradeError) -> &'static str {
         GradeError::NoRubric => "no rubric",
         GradeError::InvalidMode(_) => "invalid mode",
         GradeError::Prompt(_) => "prompt template",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::LessonId;
+    use uuid::Uuid;
+
+    fn stored(block: &str, number: u8, outcome: Outcome) -> Attempt {
+        Attempt {
+            id: AttemptId::new(Uuid::from_u128(u128::from(number))),
+            lesson_id: LessonId::new(Uuid::from_u128(1)),
+            block_id: block.into(),
+            kind: ExerciseKind::OpenAnswer,
+            attempt_number: number,
+            answer: Answer::Text("x".into()),
+            outcome,
+            grade: None,
+            answered_at: OffsetDateTime::UNIX_EPOCH,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn fields(e: &AppError) -> Vec<(String, &'static str)> {
+        match e {
+            AppError::InvalidFields(v) => v
+                .iter()
+                .map(|i| (i.field.clone(), i.issue.as_str()))
+                .collect(),
+            other => panic!("expected field issues, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_race_on_a_pending_previous_attempt_is_a_409() {
+        let e = race_refusal(&[(0, "oa1", 2)], &[stored("oa1", 1, Outcome::Pending)]);
+        assert!(matches!(
+            e,
+            AppError::Conflict(ConflictReason::AttemptPending)
+        ));
+    }
+
+    #[test]
+    fn a_race_on_a_settled_or_missing_previous_attempt_is_out_of_order() {
+        let at = |i: usize| (format!("attempts[{i}].attempt_number"), "out_of_order");
+        // Answered correctly in the meantime.
+        let e = race_refusal(&[(1, "oa1", 2)], &[stored("oa1", 1, Outcome::Correct)]);
+        assert_eq!(fields(&e), [at(1)]);
+        // Gone, or pending on another block only.
+        let e = race_refusal(&[(0, "oa1", 3)], &[stored("oa1", 1, Outcome::Pending)]);
+        assert_eq!(fields(&e), [at(0)]);
+        let e = race_refusal(&[(0, "oa1", 2)], &[stored("other", 1, Outcome::Pending)]);
+        assert_eq!(fields(&e), [at(0)]);
     }
 }

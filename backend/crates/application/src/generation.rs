@@ -1105,6 +1105,7 @@ impl GenerateLesson {
             job_id: job.id,
             meta,
             mission_version: brief.mission.version,
+            tutoring_mode: brief.topic.tutoring_mode,
             document,
             plan: plan.raw,
             component_requests,

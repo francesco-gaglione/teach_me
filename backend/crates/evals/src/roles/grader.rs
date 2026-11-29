@@ -214,6 +214,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             mission_version: 1,
             created_at: OffsetDateTime::UNIX_EPOCH,
             completed_at: None,
+            tutoring_mode: domain::TopicMode::Standard,
         };
         let mark = env.ledger.mark();
         let outcome = grader

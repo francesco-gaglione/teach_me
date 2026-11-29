@@ -144,6 +144,7 @@ fn lessons_of(case: &Case, topic: TopicId) -> anyhow::Result<Vec<Lesson>> {
                 mission_version: 1,
                 created_at: OffsetDateTime::UNIX_EPOCH,
                 completed_at: None,
+                tutoring_mode: domain::TopicMode::Standard,
             })
         })
         .collect()

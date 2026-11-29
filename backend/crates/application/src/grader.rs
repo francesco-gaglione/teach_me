@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use domain::llm::{LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, SystemBlock};
-use domain::{Exercise, FEEDBACK_MAX_CHARS, Grade, Lesson, MISCONCEPTION_MAX_CHARS, Verdict};
+use domain::{
+    Exercise, FEEDBACK_MAX_CHARS, FollowUp, Grade, Lesson, MISCONCEPTION_MAX_CHARS, Verdict,
+};
 
 use crate::lesson_context::{plain_question, rubric_text};
 use crate::prompts::{RolePrompts, TemplateError, render_template_in};
@@ -75,19 +77,14 @@ impl GraderMode {
     }
 }
 
-/// A follow-up question the Grader asked; `number` is the attempt it follows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FollowUp {
-    pub number: u8,
-    pub question: String,
-}
-
 /// The Grader's output, checked against the invariants of its mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraderOutput {
+    /// Carries `follow_up` and `explained` too, for storage.
     pub grade: Grade,
+    /// Same as `grade.follow_up`.
     pub follow_up: Option<FollowUp>,
-    /// Derived by the code, never read from the model.
+    /// Same as `grade.explained`: derived by the code, never read from the model.
     pub explained: bool,
     /// Indexes of the rubric points met, ascending; only in `integrated`.
     pub points_met: Option<Vec<usize>>,
@@ -341,6 +338,8 @@ pub fn parse_grade(
             verdict,
             feedback,
             misconception,
+            follow_up: follow_up.clone(),
+            explained,
         },
         follow_up,
         explained,
@@ -401,7 +400,7 @@ mod tests {
         assert_eq!(g.grade.feedback, "Hai colto `b`. Manca il perché.");
         assert_eq!(g.grade.misconception, None);
         assert_eq!(
-            (g.follow_up, g.explained, g.points_met),
+            (g.grade.follow_up, g.grade.explained, g.points_met),
             (None, false, None)
         );
         let g = parse(
@@ -449,13 +448,13 @@ mod tests {
         .unwrap();
         // The model's number is ignored: the attempt decides.
         assert_eq!(
-            out.follow_up,
+            out.grade.follow_up,
             Some(FollowUp {
                 number: 2,
                 question: "Perché? e poi?".into()
             })
         );
-        assert!(!out.explained);
+        assert!(!out.grade.explained);
         for bad in [
             json_out("incorrect", json!(null), false, json!(null)),
             json_out("incorrect", fu(1, "  "), false, json!(null)),
@@ -492,7 +491,11 @@ mod tests {
             } else {
                 with(verdict)
             };
-            assert_eq!(parse(&text, &mode).unwrap().follow_up, None, "{mode:?}");
+            assert_eq!(
+                parse(&text, &mode).unwrap().grade.follow_up,
+                None,
+                "{mode:?}"
+            );
         }
     }
 
@@ -501,21 +504,21 @@ mod tests {
         let fourth = |v: &str, claim: bool| {
             parse(&json_out(v, json!(null), claim, json!(null)), &practice(3)).unwrap()
         };
-        assert!(fourth("incorrect", false).explained);
-        assert!(fourth("partial", false).explained);
-        assert!(!fourth("correct", true).explained);
+        assert!(fourth("incorrect", false).grade.explained);
+        assert!(fourth("partial", false).grade.explained);
+        assert!(!fourth("correct", true).grade.explained);
         let third = parse(
             &json_out("incorrect", fu(3, "Perché?"), true, json!(null)),
             &practice(2),
         )
         .unwrap();
-        assert!(!third.explained);
+        assert!(!third.grade.explained);
         let strict = parse(
             &json_out("incorrect", json!(null), true, json!(null)),
             &GraderMode::Strict,
         )
         .unwrap();
-        assert!(!strict.explained);
+        assert!(!strict.grade.explained);
     }
 
     #[test]
@@ -558,6 +561,7 @@ mod tests {
             status: LessonStatus::NotStarted,
             catalog_version: 1,
             mission_version: 1,
+            tutoring_mode: domain::TopicMode::Standard,
             created_at: OffsetDateTime::UNIX_EPOCH,
             completed_at: None,
         }

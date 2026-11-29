@@ -38,6 +38,7 @@ fn lesson(number: u32) -> Lesson {
         status: LessonStatus::Completed,
         catalog_version: 1,
         mission_version: 1,
+        tutoring_mode: domain::TopicMode::Standard,
         created_at: datetime!(2026-11-09 10:00 UTC),
         completed_at: None,
     }

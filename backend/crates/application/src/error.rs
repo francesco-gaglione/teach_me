@@ -88,6 +88,8 @@ pub enum ConflictReason {
     /// The lesson is completed: it takes no more attempts and no second
     /// completion.
     LessonCompleted,
+    /// The previous attempt at the exercise is still being graded.
+    AttemptPending,
     /// A suspended card is not voted on.
     CardSuspended,
     /// The vote is on an old version of the card: it was already applied, or

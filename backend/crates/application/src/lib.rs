@@ -35,6 +35,7 @@ pub mod review_migration;
 pub mod review_optimization;
 pub mod reviews;
 pub mod skill_decomposition;
+pub mod skill_evidence;
 pub mod skill_job;
 mod skill_version;
 pub mod skills;
@@ -97,7 +98,7 @@ pub use documents::{DocumentService, ImportDocument, NewUpload};
 pub use error::{AppError, ConflictReason};
 pub use folders::FolderService;
 pub use generation::{GenerateLesson, LessonSettings};
-pub use grader::{EarlierAttempt, FollowUp, Grader, GraderMode, GraderOutput};
+pub use grader::{EarlierAttempt, Grader, GraderMode, GraderOutput};
 pub use highlights::HighlightService;
 pub use jobs::{
     Heartbeat, JobContext, JobFailure, JobHandler, JobRunner, JobService, JobSettings,
@@ -120,6 +121,7 @@ pub use skill_decomposition::{
     CurrentSkills, Decomposition, DecompositionError, DecompositionInput, ExistingTopic,
     RecordAssignment, SkillDecomposer, VAGUE_NAME_VERBS, normalise_skill_name,
 };
+pub use skill_evidence::{NewEvidence, RECHECK_AFTER, SkillEvidence};
 pub use skill_job::RunSkillDecomposition;
 pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,

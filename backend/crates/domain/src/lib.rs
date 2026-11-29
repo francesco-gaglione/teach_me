@@ -66,16 +66,17 @@ pub use learning::{
     CardSchedule, CardStatus, CardTarget, CardVotes, CompletionSave, CompletionSummary,
     ComponentRequest, ComponentRequestCursor, ComponentRequestDraft, ComponentRequestExample,
     ComponentRequestGroup, DueCursor, DueStats, DueTopic, Exercise, ExerciseKind,
-    FEEDBACK_MAX_CHARS, FIRST_REVIEW_DELAY, GeneratedLesson, GlossaryTerm, Grade, InProgressCursor,
-    InProgressLesson, LearningRecord, Lesson, LessonCursor, LessonExercises, LessonMeta,
-    LessonOutputs, LessonQualityWarning, LessonStatus, MISCONCEPTION_MAX_CHARS, MemoryBasis,
-    MemoryValues, NewCard, NewRecord, OptimizationAttempt, OptimizationOutcome, Outcome, Rating,
-    RatingIntervals, RecordCursor, RecordDraft, RecordKind, RecordStatus, RecorderContext,
-    RecorderDraft, ReviewCard, ReviewEvent, ReviewItem, ReviewLog, ReviewSample, ReviewState,
-    SECONDS_PER_CARD, SchedulerParameters, StoredLesson, SuspendedCursor, Suspension,
-    SuspensionReason, TermCursor, TermDraft, TermUpsert, UNDO_WINDOW, UnknownLearningValue,
-    UserWeights, Verdict, VoteRecord, component_request_drafts, derive_flashcard_outcome,
-    estimated_minutes, has_passed_attempt, is_to_consolidate, term_sort_key, validate_recorder,
+    FEEDBACK_MAX_CHARS, FIRST_REVIEW_DELAY, FollowUp, GeneratedLesson, GlossaryTerm, Grade,
+    InProgressCursor, InProgressLesson, LearningRecord, Lesson, LessonCursor, LessonExercises,
+    LessonMeta, LessonOutputs, LessonQualityWarning, LessonStatus, MISCONCEPTION_MAX_CHARS,
+    MemoryBasis, MemoryValues, NewCard, NewRecord, OptimizationAttempt, OptimizationOutcome,
+    Outcome, Rating, RatingIntervals, RecordCursor, RecordDraft, RecordKind, RecordStatus,
+    RecorderContext, RecorderDraft, ReviewCard, ReviewEvent, ReviewItem, ReviewLog, ReviewSample,
+    ReviewState, SECONDS_PER_CARD, SOCRATIC_MAX_ATTEMPTS, SchedulerParameters, StoredLesson,
+    SuspendedCursor, Suspension, SuspensionReason, TermCursor, TermDraft, TermUpsert, UNDO_WINDOW,
+    UnknownLearningValue, UserWeights, Verdict, VoteRecord, component_request_drafts,
+    derive_flashcard_outcome, estimated_minutes, has_passed_attempt, is_to_consolidate,
+    term_sort_key, validate_recorder,
 };
 pub use lesson::{
     BLOCK_TYPES, Highlight, HighlightColor, HighlightDraft, HighlightIssue, HighlightTargets,
@@ -98,14 +99,14 @@ pub use next_step::{
 pub use pagination::{Page, PageRequest};
 pub use ports::llm;
 pub use ports::{
-    AttemptRepository, AudioQueue, ChatRepository, ClipRepository, ClipStore, Clock, CryptoError,
-    DocumentRepository, EvidenceRepository, FolderRepository, HighlightRepository, IdGenerator,
-    JobRepository, LearningRepository, LessonRepository, LlmUsageRepository, MissionRepository,
-    OptimizerError, ParameterOptimizer, PasswordHasher, PreferenceRepository, RepositoryError,
-    ResourceRepository, ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository,
-    ReviewScheduler, SchedulerError, SecretCipher, SessionRepository, SkillRepository,
-    SpeechSynthesizer, StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher,
-    TopicRepository, UserRepository,
+    AttemptEvidence, AttemptRepository, AudioQueue, ChatRepository, ClipRepository, ClipStore,
+    Clock, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
+    HighlightRepository, IdGenerator, JobRepository, LearningRepository, LessonRepository,
+    LlmUsageRepository, MissionRepository, OptimizerError, ParameterOptimizer, PasswordHasher,
+    PreferenceRepository, RepositoryError, ResourceRepository, ReviewMigrationRepository,
+    ReviewOptimizationRepository, ReviewRepository, ReviewScheduler, SchedulerError, SecretCipher,
+    SessionRepository, SkillBasis, SkillRepository, SpeechSynthesizer, StoredFile,
+    StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{

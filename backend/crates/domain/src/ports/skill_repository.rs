@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use super::RepositoryError;
 use crate::evidence::EvidenceRecord;
 use crate::ids::{TopicId, UserId};
-use crate::skill::{BranchStatus, Skill, SkillBranch, SkillKey};
+use crate::skill::{BranchStatus, Skill, SkillBranch, SkillKey, SkillLevel};
 use time::OffsetDateTime;
 
 /// Branches and skills of a topic (`docs/contracts/skills.md` §4-§5).
@@ -71,6 +71,45 @@ pub trait SkillRepository: Send + Sync {
     ) -> Result<(), RepositoryError>;
 }
 
+/// What a level decision was computed from. `insert_for_attempt` applies the
+/// decision only if the skill still looks like this, so two concurrent
+/// attempts on one skill can never overwrite each other's level or recheck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillBasis {
+    pub level: SkillLevel,
+    pub peak_level: SkillLevel,
+    pub level_changed_at: Option<OffsetDateTime>,
+    pub recheck_due_at: Option<OffsetDateTime>,
+    /// Evidence rows on the skill when the history was read: `promote` reads
+    /// all of them, so a new row also makes the decision stale.
+    pub evidence_count: usize,
+}
+
+impl SkillBasis {
+    #[must_use]
+    pub fn of(skill: &Skill, evidence_count: usize) -> Self {
+        Self {
+            level: skill.level,
+            peak_level: skill.peak_level,
+            level_changed_at: skill.level_changed_at,
+            recheck_due_at: skill.recheck_due_at,
+            evidence_count,
+        }
+    }
+}
+
+/// What `insert_for_attempt` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptEvidence {
+    /// The evidence row and the new skill state are stored.
+    Written,
+    /// The attempt already had its row: nothing was written.
+    AlreadyRecorded,
+    /// The skill changed since `basis` was read: nothing was written, the
+    /// caller must read again and decide again.
+    Stale,
+}
+
 /// Evidence on skills (`docs/contracts/skills.md` §6). Append-only.
 #[async_trait]
 pub trait EvidenceRepository: Send + Sync {
@@ -83,6 +122,24 @@ pub trait EvidenceRepository: Send + Sync {
     /// [`RepositoryError::RuleViolated`] for a review-kind session that
     /// carries an id (reviews have none).
     async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError>;
+    /// Appends the evidence AND moves the skill, in ONE transaction, only if
+    /// no evidence exists yet for `record.attempt_id` ([`AttemptEvidence::AlreadyRecorded`]
+    /// otherwise, nothing written, so an attempt can never count twice) and
+    /// the stored skill still matches `basis` ([`AttemptEvidence::Stale`]
+    /// otherwise, nothing written, the evidence row included).
+    /// Only `level`, `peak_level`, `level_changed_at` and `recheck_due_at` of
+    /// `skill` are written; the rest of the skill is left as stored.
+    /// [`RepositoryError::RuleViolated`] when `skill.key` is not
+    /// `record.skill_key` or the record has no `attempt_id`;
+    /// [`RepositoryError::NotFound`] when the skill does not exist (nothing is
+    /// stored); the other errors as `insert`.
+    async fn insert_for_attempt(
+        &self,
+        user: UserId,
+        record: &EvidenceRecord,
+        basis: &SkillBasis,
+        skill: &Skill,
+    ) -> Result<AttemptEvidence, RepositoryError>;
     /// Evidence on one skill, oldest first (`created_at`, then `id`).
     async fn list_for_skill(
         &self,

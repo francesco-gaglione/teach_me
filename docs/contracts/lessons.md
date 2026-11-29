@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.11** (2026-11-29).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.12** (2026-11-29).
+> **v1.12:** follow-up format and guarantees, late grading, diagnostic re-send (§5.1, §6).
 > **v1.11 (ADR 0022):** the rubric of the integrated problem is `rubric_points` (2-6 points, §6.4), kept in the saved document and never in the document the app receives (`sdui.md` §7, §11.4). Modifica minore: nessun campo rimosso per le altre lezioni.
 > **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4) (superseded in v1.11: see §6.4).
 > **v1.9 (ADR 0019):** campo di sola lettura `language` in `LessonView` (§3.1): la lingua dell'argomento della lezione (`"it"` o `"en"`), per la lingua di default dei blocchi SDUI senza `lang` (`sdui.md` §3). Modifica additiva.
@@ -285,14 +286,18 @@ POST /lessons/{id}/attempts
 
 - Il backend chiama il Grader (domanda, `rubric` o, per l'integrated, `rubric_points` (§6.4), obiettivo della lezione, risposta) **dentro la richiesta**, con un tempo massimo di 20 s. Se riesce, il tentativo torna con `outcome` = `verdict` e `grade` compilato.
 - Se il Grader fallisce o va oltre il tempo, il tentativo viene salvato comunque con `outcome: "pending"` e `grade: null` (risposta `200`): l'app mostra «Risposta registrata». **Reinviare** lo stesso tentativo (stessa coppia) ritenta la valutazione di uno `pending`; uno già valutato non viene rivalutato.
+- (v1.12) **Verdict in the response:** the backend computes the `grade` within the request and returns it in the response. When the app shows the verdict and the feedback is a design rule, not part of this contract: in branch and final assessment lessons the app holds them until the last question is sent (`docs/design/screens/assessment-lessons.md` §4–§5).
 - I tentativi ancora `pending` alla chiusura li valuta il job `lesson_completion` (§6).
 - (v1.10) **Socratic follow-ups:** every attempt on an `open_answer` with `purpose = practice` in a socratic lesson is a new synchronous call to the Grader, with a 20 s budget; beyond the budget it stays `pending`, as above. Re-sending a `pending` attempt re-grades it; an already graded one is not (the first one wins).
 - (v1.10) **`grade`, new fields** (`open_answer` only):
   - `follow_up`: `{number: 1..3, question: string 1–400}` or `null`. Present only with `purpose = practice` in a socratic lesson, verdict `incorrect` or `partial`, and `attempt_number` ≤ 3. It is the narrower question, shown in the `graded` branch next to the feedback. It is not an SDUI block.
   - `explained`: bool. `true` at the fourth error: `feedback` contains the explanation and the recheck is triggered (`skills.md` §7.6).
+- (v1.12) `grade.follow_up.question` uses the same inline markdown as `grade.feedback` (one line, no blocks).
+- (v1.12) **Socratic guarantee:** in a socratic lesson, an `open_answer` with `purpose = practice`, an attempt with `attempt_number` ≤ 3 and verdict `partial` or `incorrect` always carries a non-null `grade.follow_up`. A Grader output without it is unusable and the attempt stays `pending`. `grade.explained` is `true` on the fourth attempt when the verdict is `partial` or `incorrect`, `false` otherwise; it is derived by the backend, not taken from the model.
+- (v1.12) **Diagnostic re-send:** an `open_answer` with `purpose = diagnostic` is saved `pending` with no Grader call; re-sending it returns the saved `pending` attempt and never grades it. It is graded only by the grading step of `lesson_completion` (§6).
 - (v1.10) `feedback` stays 1–800 characters; for the Grader the typical length is 200–500.
 - (v1.10) **Diagnosis as a lesson, declared exception to this §5.1:** with `kind = diagnostic` the attempts are saved `pending` without calling the Grader, and all of them are graded at the end of the lesson in the `lesson_completion` job (§6). This way the person sees no outcome before the summary. The placement rules are in `skills.md` §7.4 only.
-- (v1.10) **Assessments as lessons** (`kind = branch_assessment` or `final_assessment`): synchronous grading, one attempt, feedback immediately, no follow-up (`skills.md` §7.8).
+- (v1.10) **Assessments as lessons** (`kind = branch_assessment` or `final_assessment`): synchronous grading, one attempt, the attempt is graded immediately (the grade is in the response; when the app shows it, see the «Verdict in the response» bullet in §5.1), no follow-up (`skills.md` §7.8).
 - (v1.10) **Surprise check inside a lesson:** one attempt; `partial` counts as failed; no follow-up (`skills.md` §7.7).
 
 ## 6. Chiusura e job `lesson_completion`
@@ -301,6 +306,7 @@ POST /lessons/{id}/attempts
 - `progress.step`: `grading` (valuta gli `open_answer` `pending`) · `assessing` (v1.10: applies the skill placement for diagnosis or computes `assessment_result`; always listed; for `kind = lesson` it does nothing and passes immediately) · `recording` ("Registro cosa hai dimostrato") · `saving`.
 - `result` (quando `succeeded`): `{ "lesson_id": "…", "record_count": 2, "term_count": 3, "review_card_count": 4 }`.
 - Se un `open_answer` resta `pending` dopo la valutazione nel job, non conta come esercizio superato. (v1.10) For `kind = lesson` (standard or socratic, surprise check included) this rule stands and the job succeeds; the exception to job failure below applies only to the diagnosis and assessment kinds.
+- (v1.12) Attempts graded by the job are graded in the standard mode: the job never sets `grade.follow_up` and never sets `grade.explained = true`, also in a socratic lesson.
 - (v1.10) Step `assessing`, after `grading` and before `recording`; always listed in `progress.step` (stable list for the app). For `kind = lesson` it does nothing and passes immediately. Otherwise: with `kind = diagnostic` it applies the skill placement (`skills.md` §7.4); with `kind = branch_assessment` or `final_assessment` it computes `assessment_result` (`skills.md` §7.8). `assessment_result.status` stays `pending` until the step succeeds.
 - (v1.10) **Exception for diagnosis and assessment kinds:** only with `kind = diagnostic`, `branch_assessment` or `final_assessment`, if an attempt stays `pending` after the job's attempts, the job goes `failed`, because the placement or `assessment_result` depends on every grade. Resume with `POST /topics/{id}/jobs/{job_id}/retry` (`jobs.md` §3). For `kind = lesson` the job does not fail: the rule above applies.
 

@@ -9,7 +9,7 @@ use application::{
     JobService, JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget,
     LlmKeys, MissionService, PreferenceService, ResearchSettings, ResearcherPrompts,
     ResourceService, ReviewService, RunLessonCompletion, RunResearch, RunSkillDecomposition,
-    SkillDecomposer, SkillService, StrokeService, TopicService, TutorPrompts,
+    SkillDecomposer, SkillEvidence, SkillService, StrokeService, TopicService, TutorPrompts,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -20,12 +20,12 @@ use infrastructure::sqlite::Pool;
 use infrastructure::{
     Argon2idHasher, EventHub, EventHubConfig, FsrsScheduler, LocalDocumentFiles, OsTokenIssuer,
     ServerKey, SqliteAttemptRepository, SqliteAudioQueue, SqliteChatRepository,
-    SqliteClipRepository, SqliteDocumentRepository, SqliteFolderRepository,
-    SqliteHighlightRepository, SqliteJobRepository, SqliteLearningRepository,
-    SqliteLessonRepository, SqliteLlmUsageRepository, SqliteMissionRepository,
-    SqlitePreferenceRepository, SqliteResourceRepository, SqliteReviewRepository,
-    SqliteSessionRepository, SqliteSkillRepository, SqliteStrokeRepository, SqliteTopicRepository,
-    SqliteUserRepository, XChaChaSecretCipher,
+    SqliteClipRepository, SqliteDocumentRepository, SqliteEvidenceRepository,
+    SqliteFolderRepository, SqliteHighlightRepository, SqliteJobRepository,
+    SqliteLearningRepository, SqliteLessonRepository, SqliteLlmUsageRepository,
+    SqliteMissionRepository, SqlitePreferenceRepository, SqliteResourceRepository,
+    SqliteReviewRepository, SqliteSessionRepository, SqliteSkillRepository, SqliteStrokeRepository,
+    SqliteTopicRepository, SqliteUserRepository, XChaChaSecretCipher,
 };
 
 /// Knobs that have contract-mandated defaults but that tests need to turn.
@@ -353,7 +353,7 @@ impl AppState {
             topic_repo.clone(),
             mission_repo.clone(),
             resource_repo.clone(),
-            skill_repo,
+            skill_repo.clone(),
             events.clone(),
             SkillDecomposer::new(llm.clone(), application::prompts::skill_prompts()),
             clock.clone(),
@@ -430,16 +430,25 @@ impl AppState {
         });
         let highlights = Arc::new(HighlightService::new(lesson_repo.clone(), highlight_repo));
         let strokes = Arc::new(StrokeService::new(lesson_repo.clone(), stroke_repo));
-        let attempts = Arc::new(AttemptService::new(
-            lesson_repo.clone(),
-            topic_repo.clone(),
-            attempt_repo.clone(),
-            grader.clone(),
-            keys.clone(),
+        let skill_evidence = Arc::new(SkillEvidence::new(
+            skill_repo.clone(),
+            Arc::new(SqliteEvidenceRepository::new(pool.clone())),
             clock.clone(),
             ids.clone(),
-            options.lessons.grader_timeout,
         ));
+        let attempts = Arc::new(
+            AttemptService::new(
+                lesson_repo.clone(),
+                topic_repo.clone(),
+                attempt_repo.clone(),
+                grader.clone(),
+                keys.clone(),
+                clock.clone(),
+                ids.clone(),
+                options.lessons.grader_timeout,
+            )
+            .with_evidence(skill_evidence.clone()),
+        );
         let component_requests = Arc::new(ComponentRequestService::new(lesson_repo.clone()));
         let reviews = Arc::new(ReviewService::new(
             review_repo,
@@ -466,19 +475,22 @@ impl AppState {
             Some(audio) => generation.with_audio(audio.clone()),
             None => generation,
         });
-        let completion = Arc::new(RunLessonCompletion::new(
-            topic_repo.clone(),
-            mission_repo.clone(),
-            lesson_repo.clone(),
-            attempt_repo,
-            learning_repo,
-            grader,
-            llm.clone(),
-            lesson_prompts.recorder,
-            clock.clone(),
-            ids.clone(),
-            options.lessons,
-        ));
+        let completion = Arc::new(
+            RunLessonCompletion::new(
+                topic_repo.clone(),
+                mission_repo.clone(),
+                lesson_repo.clone(),
+                attempt_repo,
+                learning_repo,
+                grader,
+                llm.clone(),
+                lesson_prompts.recorder,
+                clock.clone(),
+                ids.clone(),
+                options.lessons,
+            )
+            .with_evidence(skill_evidence),
+        );
         let preferences = Arc::new(PreferenceService::new(
             preference_repo.clone(),
             events.clone(),

@@ -167,6 +167,7 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         ConflictReason::NothingToUndo => "nothing_to_undo",
         ConflictReason::UndoExpired => "undo_expired",
         ConflictReason::CardSuperseded => "card_superseded",
+        ConflictReason::AttemptPending => "attempt_pending",
         ConflictReason::TurnInProgress
         | ConflictReason::NotRetryable
         | ConflictReason::MissionNotOpen
@@ -217,6 +218,10 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::LessonCompleted => (
             "La lezione è già completata.",
             "The lesson is already completed.",
+        ),
+        ConflictReason::AttemptPending => (
+            "La risposta precedente è ancora in valutazione: riprova tra poco.",
+            "The previous answer is still being graded: try again shortly.",
         ),
         ConflictReason::CardSuspended => ("La scheda è sospesa.", "The card is suspended."),
         ConflictReason::CardSuperseded => (

@@ -152,6 +152,14 @@ struct GradeDto {
     verdict: &'static str,
     feedback: String,
     misconception: Option<String>,
+    follow_up: Option<FollowUpDto>,
+    explained: bool,
+}
+
+#[derive(Serialize)]
+struct FollowUpDto {
+    number: u8,
+    question: String,
 }
 
 #[derive(Serialize)]
@@ -180,6 +188,11 @@ impl From<&Attempt> for AttemptDto {
                 verdict: g.verdict.as_str(),
                 feedback: g.feedback.clone(),
                 misconception: g.misconception.clone(),
+                follow_up: g.follow_up.as_ref().map(|f| FollowUpDto {
+                    number: f.number,
+                    question: f.question.clone(),
+                }),
+                explained: g.explained,
             }),
             answered_at: format_instant(a.answered_at),
             created_at: format_instant(a.created_at),

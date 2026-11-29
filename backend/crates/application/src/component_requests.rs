@@ -66,6 +66,7 @@ mod tests {
             job_id: JobId::new(Uuid::from_u128(0x200 + n)),
             meta: LessonMeta::from_document(&document).unwrap(),
             mission_version: 1,
+            tutoring_mode: domain::TopicMode::Standard,
             document,
             plan: json!({}),
             component_requests: wanted

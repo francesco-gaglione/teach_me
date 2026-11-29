@@ -6,7 +6,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 
 - [`base-components.md`](base-components.md) · 36.1 KB — Specifica dei componenti base (Button, campi, Surface, TopBar, dialog) da costruire su Compose foundation.
   - Titoli: 1. Button · 2. Campo di testo (`TeachTextField`) · 3. Card / superficie (`Surface`) · 4. Lista / riga (`ListRow`) · 5. Indicatore di stato / esito (`StatusPanel` e `StatusChip`) · 6. Barra in alto (`TopBar`) · 7. Tab (`TabRow`) · 8. Dialog di conferma (`ConfirmDialog`) · 9. Altri componenti usati dalle schermate · 10. Dialog di input, menu, chip, skeleton ed errore · 11. Checklist per android-dev · 11. Dialog su expanded (tablet orizzontale) · 12. Componenti della Chat · 13. Componenti della Mission · 14. Componenti della Lezione e dei blocchi SDUI · 15. Componenti di Lezioni, Registro e Glossario · 16. Multiutenza: nessun componente nuovo
-- [`design-system.md`](design-system.md) · 38.7 KB — Design system v1: principi, tipografia, colori, spaziature, motion, accessibilità, terminologia.
+- [`design-system.md`](design-system.md) · 39.1 KB — Design system v1: principi, tipografia, colori, spaziature, motion, accessibilità, terminologia.
   - Titoli: 0. Struttura di `tokens.json` · 1. Principi, con la loro base · 2. Linguaggio visivo "carta e inchiostro" · 3. Tipografia · 4. Stati dei componenti (regole comuni) · 5. Spacing e layout · 6. Shape e stroke · 7. Elevazione · 8. Motion · 9. Accessibilità (checklist trasversale) · 10. Voce dell'interfaccia · 11. Terminologia dell'interfaccia (italiano) · 12. Indice
 - [`generator-guidelines.md`](generator-guidelines.md) · 23.8 KB — Linee guida per Grader e Recorder, lessico da usare e da evitare, controlli di qualità.
   - Titoli: 1. Lessico: parole da usare e da evitare (valido per tutti gli output visibili) · 2. Grader · 3. Recorder · 4. Note per il Planner (cosa l'interfaccia promette) · 5. Controlli di qualità (prima di consegnare un output) · 6. Lezioni dal PDF dell'utente · 7. Sintesi per il prompt del Generator: lezioni più ricche
@@ -22,7 +22,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 
 - [`components/README.md`](components/README.md) · 27.5 KB — Catalogo dei 17 blocchi SDUI: regole comuni e linee guida per il Generator.
   - Titoli: Indice · Regole comuni a tutti i blocchi · Linee guida generali per il Generator · Costanti di lezione (per android-dev)
-- [`components/_exercises.md`](components/_exercises.md) · 24.9 KB — Regole comuni a tutti gli esercizi: cornice, stati, feedback, riprova, tastiera, TalkBack.
+- [`components/_exercises.md`](components/_exercises.md) · 25.4 KB — Regole comuni a tutti gli esercizi: cornice, stati, feedback, riprova, tastiera, TalkBack.
   - Titoli: 1. Cornice: `ExerciseCard` · 2. Stati · 3. Azione di controllo · 4. Feedback (`StatusPanel`) · 5. Riprova (facoltativa) · 6. Tastiera fisica (tablet con tastiera) · 7. TalkBack · 8. Contenuti al limite · 9. Cosa il Generator deve evitare (comune) · 10. Codice di un esercizio (`code`, contratto `sdui.md` §4.1)
 - [`components/ask_agent.md`](components/ask_agent.md) · 6.5 KB — Blocco che apre la Chat del Topic dalla lezione: scopo, anatomia, stati.
   - Titoli: Scopo didattico · Anatomia · Cosa succede al tocco · Stati · Accessibilità · Contenuti al limite · Linee guida per il Generator
@@ -44,13 +44,15 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: 1. Scopo didattico · 2. Quando esiste qualcosa di visibile (regola «nessun elemento nuovo») · 3. Aspetto · 4. Il tratto (penna) · 5. Interazione con evidenziazioni esistenti (nuovo tratto con colore C) · 6. Tavolozza (strumento e colore) · 7. Gomma e tasto della penna · 8. «Rimuovi» con un tocco · 9. Selezione del testo di sistema · 10. Contrasti calcolati (WCAG 2.x, `tools/contrast_check.py`, 130 coppie per tema) · 11. Sincronizzazione e errori · 12. Accessibilità · 13. Per android-dev (riassunto) · 14. Per il Generator (linee guida) · Contenuti al limite e casi particolari
 - [`components/lesson_link.md`](components/lesson_link.md) · 2.4 KB — Blocco che collega la lezione alle altre dello stesso argomento.
 - [`components/missing_component.md`](components/missing_component.md) · 3.6 KB — Blocco missing_component e blocchi sconosciuti: fallback senza rompere la lezione.
-- [`components/open_answer.md`](components/open_answer.md) · 12.5 KB — Esercizio a risposta aperta con feedback del Grader e risposta in attesa.
-  - Titoli: Scopo didattico · Anatomia · Stati · Feedback del Grader · Risposta registrata (pending) e reinvio · Interazione e tastiera · Accessibilità · Contenuti al limite · Linee guida per il Generator · Linee guida per il Grader · Proposte ai contratti (per il tech lead; non applicate)
+- [`components/open_answer.md`](components/open_answer.md) · 43.7 KB — Esercizio a risposta aperta con feedback del Grader e risposta in attesa.
+  - Titoli: Scopo didattico · Anatomia · Stati · Feedback del Grader · Risposta registrata (pending) e reinvio · Interazione e tastiera · Accessibilità · Contenuti al limite · Linee guida per il Generator · Linee guida per il Grader · Proposte ai contratti (per il tech lead; non applicate) · Estensione socratica (S1–S9): ciclo di rilancio, domanda a sorpresa, valutazione rigorosa
 - [`components/order_steps.md`](components/order_steps.md) · 8.5 KB — Esercizio per riordinare una sequenza causale o procedurale.
   - Titoli: Scopo didattico · Anatomia · Misure e token · Stati · Interazione · Accessibilità · Contenuti al limite · Linee guida per il Generator
 - [`components/paragraph.md`](components/paragraph.md) · 6.4 KB — Blocco paragrafo e markdown inline dei campi testo.
   - Titoli: Scopo didattico · Anatomia e misure · Markdown inline (campi *md* di tutti i blocchi) · Stati · Interazioni · Contenuti al limite · Linee guida per il Generator
 - [`components/primary_source.md`](components/primary_source.md) · 4.3 KB — Blocco della fonte primaria in chiusura, anche per il PDF dell'utente.
+- [`components/prediction.md`](components/prediction.md) · 10.2 KB — Blocco `prediction` delle lezioni socratiche: previsione scritta prima della spiegazione, non valutata; «Continua» della sezione resta bloccato finché non è fissata o saltata; riga nel riepilogo.
+  - Titoli: Prediction block · Didactic purpose · Anatomy · States · Gating of «Continua» · Revisiting the prediction · Behaviour and accessibility · What the Generator must do and avoid · Contract status
 - [`components/quiz_multi.md`](components/quiz_multi.md) · 5.4 KB — Quiz a più risposte corrette: differenze rispetto a quiz_single.
   - Titoli: Scopo didattico · Anatomia · Differenze di stato/misura rispetto a `quiz_single` · Contenuti al limite · Linee guida per il Generator
 - [`components/quiz_single.md`](components/quiz_single.md) · 8.5 KB — Quiz a risposta singola con feedback spiegato su ogni opzione.
@@ -58,6 +60,8 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 
 ## Schermate (`screens/`)
 
+- [`screens/assessment-lessons.md`](screens/assessment-lessons.md) · 29.4 KB — Lezioni di verifica (`diagnostic`, `branch_assessment`, `final_assessment`): una domanda per passo, feedback trattenuto nella verifica finale, riepilogo con esito.
+  - Titoli: 1. Didactic purpose and principles · 2. Shared presentation: one question per step · 3. Diagnostic lesson · 4. Branch assessment · 5. Final assessment and the integrated problem · 6. Summary after «Termina…» · 7. Standard mode · 7b. Phone (compact) · 8. Accessibility · 9. What these screens must not do · 10. Rules for the Generator · 11. Decisions, contract status, notes for android-dev
 - [`screens/chat.md`](screens/chat.md) · 61.0 KB — Schermata Chat con il Tutor dentro l'Argomento: layout, messaggi, streaming, composer.
   - Titoli: 1. Scopo didattico · 2. Layout expanded (tablet orizzontale, riferimento 1280 × 800 dp) · 3. Layout compact (telefono) · 4. Lista dei messaggi · 5. Markdown del Tutor · 6. Risposta in arrivo e streaming · 7. Scroll · 8. Composer · 9. Stato vuoto, errori e casi limite · 10. Card nativa di proposta della mission · 10b. Card della lezione richiesta (`LessonRequestCard`) · 11. Accessibilità · 12. Indicazioni per il Generator/Tutor (da passare a llm-engineer) · 13. Costanti (non in `tokens.json`; metterle in codice con questi nomi) · Aggiunte del tech lead
 - [`screens/folder.md`](screens/folder.md) · 13.1 KB — Schermata Cartella: argomenti con stato in parole, creazione, rinomina, eliminazione.
@@ -66,7 +70,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: Scopo didattico · Layout (compact, 360 dp) · Stati · Crea cartella · Rinomina cartella · Elimina cartella · Accessibilità · Evitare · Expanded / tablet orizzontale (layout principale, ADR 0003) · Ripasso di oggi
 - [`screens/lesson-audio.md`](screens/lesson-audio.md) · 14.5 KB — Lettura ad alta voce: controllo Ascolta per blocco, lettura continua, impostazioni.
   - Titoli: 0. Principi · 1. Controllo «Ascolta» per blocco · 2. Segno «ora in lettura» · 3. «Ascolta la lezione» (lettura continua) · 4. Impostazioni → sezione «Ascolto» · 5. Cosa deve evitare il Generator · 6. Token e icone · 7. Aperto
-- [`screens/lesson.md`](screens/lesson.md) · 46.3 KB — Schermata Lezione: documento in sezioni, flusso, obbligatorietà, riepilogo, stati.
+- [`screens/lesson.md`](screens/lesson.md) · 49.2 KB — Schermata Lezione: documento in sezioni, flusso, obbligatorietà, riepilogo, stati.
   - Titoli: 1. Scopo didattico · 2. Modello: documento → sezioni · 3. Layout expanded (≥ 840 dp) di riferimento: 1280 × 800 dp · 4. Regole di flusso · 5. Obbligatorietà e sblocco · 6. Tastiera fisica (tablet con tastiera) · 7. Riepilogo (dopo «Completa lezione») · 8. Stati della schermata · 9. Accessibilità · 10. Proposte ai contratti (per il tech lead; non applicate)
 - [`screens/login.md`](screens/login.md) · 20.3 KB — Schermata di accesso: primo accesso, campi, errori, sessione finita.
   - Titoli: Scopo · Quando si vede · Layout (compact, 360 dp), primo accesso · Campi · Pulsante «Accedi» · Stati ed errori (testi definitivi) · Variante *Sessione finita* e *Aggiornamento*: l'avviso del motivo · Focus e tastiera: riepilogo · Accessibilità · Cosa non c'è (di proposito)
