@@ -277,7 +277,7 @@ POST /lessons/{id}/attempts
 - **Idempotenza, vince il primo**: la coppia (`block_id`, `attempt_number`) è unica per lezione. Un tentativo già registrato non viene sovrascritto: la risposta restituisce quello salvato. Così l'app può reinviare la sua coda senza duplicati.
 - Il primo tentativo registrato porta la lezione da `not_started` a `in_progress`.
 - La risposta contiene i tentativi della richiesta **come salvati**, nello stesso ordine.
-- (v1.10) **Socratic attempts:** `attempt_number` of an `open_answer` with `purpose = practice` in a lesson with `tutoring_mode = socratic` goes from 1 to **4**. In all other cases the rules of §2 apply. `purpose` and `probe` are defined in `sdui.md` (Socratic additions, ticket 22, pending).
+- (v1.10) **Socratic attempts:** `attempt_number` of an `open_answer` with `purpose = practice` in a lesson with `tutoring_mode = socratic` goes from 1 to **4**. In all other cases the rules of §2 apply. `purpose` and `probe` are defined in `sdui.md` §11.2.
 - (v1.10) Attempt N+1 is allowed only if attempt N exists and is `incorrect` or `partial`. If N is `pending`: `409 attempt_pending`. If it is missing or `correct`: `422 validation_failed`, issue `out_of_order`. Above the maximum: `422 validation_failed`, issue `attempt_limit` (`api-conventions.md` §7).
 
 ### 5.1 Valutazione di `open_answer`

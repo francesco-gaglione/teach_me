@@ -62,6 +62,11 @@
     }
   },
   "$defs": {
+    "skill_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,40}$",
+      "description": "Key of a skill of the Topic (skills.md §2). Mandatory in documents generated after decomposition: Validator rule, not expressed here (sdui.md §11.4)."
+    },
     "block_id": {
       "type": "string",
       "pattern": "^[a-z0-9_-]{1,40}$",
@@ -377,6 +382,9 @@
         "type": {
           "const": "quiz_single"
         },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
+        },
         "lang": {
           "$ref": "#/$defs/lang"
         },
@@ -444,6 +452,9 @@
         },
         "type": {
           "const": "quiz_multi"
+        },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
         },
         "lang": {
           "$ref": "#/$defs/lang"
@@ -516,6 +527,9 @@
         },
         "type": {
           "const": "fill_blank"
+        },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
         },
         "lang": {
           "$ref": "#/$defs/lang"
@@ -604,6 +618,9 @@
         "type": {
           "const": "order_steps"
         },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
+        },
         "lang": {
           "$ref": "#/$defs/lang"
         },
@@ -680,6 +697,9 @@
         "type": {
           "const": "flashcard"
         },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
+        },
         "lang": {
           "$ref": "#/$defs/lang"
         },
@@ -719,6 +739,26 @@
         },
         "type": {
           "const": "open_answer"
+        },
+        "skill": {
+          "$ref": "#/$defs/skill_key"
+        },
+        "purpose": {
+          "type": "string",
+          "enum": ["practice", "diagnostic", "assessment", "surprise_check", "integrated"],
+          "default": "practice",
+          "description": "Role of the open answer (sdui.md §11.2). The app renders assessment and surprise_check as today, with follow-ups disabled."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Only with purpose = diagnostic (sdui.md §11.4; Validator rule, not expressed here)."
+        },
+        "probe": {
+          "type": "string",
+          "enum": ["standard", "edge_case", "teach_back"],
+          "default": "standard",
+          "description": "Kind of question: edge_case and teach_back are the level-5 probes (skills.md §7.2; sdui.md §11.2)."
         },
         "lang": {
           "$ref": "#/$defs/lang"
@@ -1000,6 +1040,18 @@
         }
       }
     },
+    "prediction": {
+      "description": "Prediction before the explanation: no attempt, no grading, no evidence; the answer stays only on the device, as for checklist (sdui.md §11.3).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "prompt"],
+      "properties": {
+        "id": {"$ref": "#/$defs/block_id"},
+        "type": {"const": "prediction"},
+        "lang": {"$ref": "#/$defs/lang"},
+        "prompt": {"$ref": "#/$defs/md", "minLength": 1, "maxLength": 400}
+      }
+    },
     "missing_component": {
       "description": "Componente desiderato ma non nel catalogo, con fallback di blocchi esistenti.",
       "type": "object",
@@ -1069,6 +1121,7 @@
             "lesson_link",
             "ask_agent",
             "diagram",
+            "prediction",
             "missing_component"
           ]
         }
@@ -1121,6 +1174,9 @@
         },
         {
           "$ref": "#/$defs/diagram"
+        },
+        {
+          "$ref": "#/$defs/prediction"
         },
         {
           "$ref": "#/$defs/missing_component"
