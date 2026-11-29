@@ -118,16 +118,49 @@ pub enum BranchStatus {
     Passed,
 }
 
+impl BranchStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotStarted => "not_started",
+            Self::Diagnosing => "diagnosing",
+            Self::Learning => "learning",
+            Self::AssessmentReady => "assessment_ready",
+            Self::Passed => "passed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillStatus {
     Active,
     Retired,
 }
 
+impl SkillStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Retired => "retired",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillStructure {
     Flat,
     Tree,
+}
+
+impl SkillStructure {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Flat => "flat",
+            Self::Tree => "tree",
+        }
+    }
 }
 
 /// What the decomposition step proposes for one skill.

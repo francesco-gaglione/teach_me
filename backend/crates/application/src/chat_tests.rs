@@ -777,6 +777,7 @@ async fn patching_a_topic_publishes_topic_updated_only_on_change() {
             UpdateTopic {
                 title: Some("Rust avanzato".into()),
                 folder_id: None,
+                ..UpdateTopic::default()
             },
         )
         .await
@@ -788,6 +789,7 @@ async fn patching_a_topic_publishes_topic_updated_only_on_change() {
             UpdateTopic {
                 title: Some("Rust avanzato".into()),
                 folder_id: None,
+                ..UpdateTopic::default()
             },
         )
         .await

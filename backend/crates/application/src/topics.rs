@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use domain::{
     Clock, ContentLanguage, FolderId, FolderRepository, IdGenerator, IssueKind, Page, PageRequest,
-    RepositoryError, Topic, TopicCursor, TopicEvent, TopicEventPayload, TopicEventPublisher,
-    TopicId, TopicRepository, TopicTitle, UserId, ValidationIssue, parse_uuid,
+    RepositoryError, TargetLevel, Topic, TopicCursor, TopicEvent, TopicEventPayload,
+    TopicEventPublisher, TopicId, TopicMode, TopicRepository, TopicTitle, UserId, ValidationIssue,
+    parse_uuid,
 };
 
 use crate::error::AppError;
@@ -21,11 +22,24 @@ pub struct TopicService {
 
 /// PATCH input. `None` means "leave unchanged". The HTTP layer maps an
 /// explicit JSON `null` to `Some("")`, which fails validation the same way
-/// the contract wants (`empty` for the title, `invalid` for `folder_id`).
+/// the contract wants (`empty` for the title, `invalid` for `folder_id` and
+/// `tutoring_mode`).
 #[derive(Debug, Default, Clone)]
 pub struct UpdateTopic {
     pub title: Option<String>,
     pub folder_id: Option<String>,
+    /// Raw code: `socratic` or `standard`.
+    pub tutoring_mode: Option<String>,
+    pub target_level: Option<RawLevel>,
+}
+
+/// A `target_level` as it came in the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawLevel {
+    Value(i64),
+    /// An explicit JSON `null`, or a number that is not an integer: reported
+    /// as `invalid`, like any value other than 4 or 5.
+    Invalid,
 }
 
 impl TopicService {
@@ -165,12 +179,36 @@ impl TopicService {
                 }
             },
         };
+        let mode = match patch.tutoring_mode.as_deref().map(str::parse::<TopicMode>) {
+            None => None,
+            Some(Ok(mode)) => Some(mode),
+            Some(Err(_)) => {
+                issues.push(ValidationIssue::new("tutoring_mode", IssueKind::Invalid));
+                None
+            }
+        };
+        let target = match patch.target_level {
+            None => None,
+            Some(raw) => {
+                let level = match raw {
+                    RawLevel::Value(v) => u8::try_from(v).ok(),
+                    RawLevel::Invalid => None,
+                }
+                .and_then(|v| TargetLevel::parse(v).ok());
+                if level.is_none() {
+                    issues.push(ValidationIssue::new("target_level", IssueKind::Invalid));
+                }
+                level
+            }
+        };
         if !issues.is_empty() {
             return Err(AppError::Validation(issues));
         }
 
         let now = now_millis(self.clock.as_ref());
-        if topic.apply(title, destination, now) {
+        let moved = topic.apply(title, destination, now);
+        let retuned = topic.apply_tutoring(mode, target, now);
+        if moved || retuned {
             self.topics.update(&topic).await.map_err(|e| match e {
                 RepositoryError::Duplicate => duplicate_title(),
                 RepositoryError::MissingParent => {

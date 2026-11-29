@@ -33,6 +33,7 @@ pub mod retry;
 pub mod review_migration;
 pub mod review_optimization;
 pub mod reviews;
+pub mod skills;
 pub mod strokes;
 pub mod structured;
 pub mod topics;
@@ -66,6 +67,8 @@ mod retry_tests;
 mod review_optimization_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod skills_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -106,8 +109,12 @@ pub use retry::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 pub use review_migration::{MigrateReviewModel, MigrationReport};
 pub use review_optimization::{OptimizationSchedule, OptimizeReviewParameters, UserRun};
 pub use reviews::{DueReviews, ReviewService, ReviewView, SuspendedReviews, Vote};
+pub use skills::{
+    BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
+    SkillView,
+};
 pub use strokes::StrokeService;
-pub use topics::{TopicService, UpdateTopic};
+pub use topics::{RawLevel, TopicService, UpdateTopic};
 pub use users::{
     AccountService, AuthService, Authenticated, CreateUser, CreatedUser, LoggedIn, LoginLimiter,
     NewAccount, PasswordSet, UserAdmin,

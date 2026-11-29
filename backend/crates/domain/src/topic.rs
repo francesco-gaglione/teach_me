@@ -336,6 +336,31 @@ impl Topic {
         }
         changed
     }
+
+    /// Applies a change of tutoring mode and/or target level. Returns whether
+    /// anything changed, so a no-op leaves `updated_at` untouched. It only
+    /// writes those two fields: levels, evidence and `completion` stay as they
+    /// are (the mode takes effect from the next lesson, `skills.md` §8).
+    pub fn apply_tutoring(
+        &mut self,
+        mode: Option<TopicMode>,
+        target: Option<TargetLevel>,
+        now: OffsetDateTime,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(mode) = mode.filter(|m| *m != self.tutoring_mode) {
+            self.tutoring_mode = mode;
+            changed = true;
+        }
+        if let Some(target) = target.filter(|t| *t != self.target_level) {
+            self.target_level = target;
+            changed = true;
+        }
+        if changed {
+            self.updated_at = now;
+        }
+        changed
+    }
 }
 
 /// Keyset position in the topic ordering (`created_at`, then `id`).

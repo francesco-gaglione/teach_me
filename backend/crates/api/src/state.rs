@@ -8,8 +8,8 @@ use application::{
     FolderService, GenerateLesson, Grader, HighlightService, ImportDocument, JobHandler, JobRunner,
     JobService, JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget,
     LlmKeys, MissionService, PreferenceService, ResearchSettings, ResearcherPrompts,
-    ResourceService, ReviewService, RunLessonCompletion, RunResearch, StrokeService, TopicService,
-    TutorPrompts,
+    ResourceService, ReviewService, RunLessonCompletion, RunResearch, SkillService, StrokeService,
+    TopicService, TutorPrompts,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -24,8 +24,8 @@ use infrastructure::{
     SqliteHighlightRepository, SqliteJobRepository, SqliteLearningRepository,
     SqliteLessonRepository, SqliteLlmUsageRepository, SqliteMissionRepository,
     SqlitePreferenceRepository, SqliteResourceRepository, SqliteReviewRepository,
-    SqliteSessionRepository, SqliteStrokeRepository, SqliteTopicRepository, SqliteUserRepository,
-    XChaChaSecretCipher,
+    SqliteSessionRepository, SqliteSkillRepository, SqliteStrokeRepository, SqliteTopicRepository,
+    SqliteUserRepository, XChaChaSecretCipher,
 };
 
 /// Knobs that have contract-mandated defaults but that tests need to turn.
@@ -151,6 +151,7 @@ pub struct AppState {
     pub topics: Arc<TopicService>,
     pub chat: Arc<ChatService>,
     pub missions: Arc<MissionService>,
+    pub skills: Arc<SkillService>,
     pub preferences: Arc<PreferenceService>,
     pub jobs: Arc<JobService>,
     pub resources: Arc<ResourceService>,
@@ -329,6 +330,12 @@ impl AppState {
             ids.clone(),
             events.clone(),
         ));
+        let skills = Arc::new(SkillService::new(
+            topic_repo.clone(),
+            Arc::new(SqliteSkillRepository::new(pool.clone())),
+            events.clone(),
+            clock.clone(),
+        ));
         let jobs = Arc::new(JobService::new(
             job_repo,
             topic_repo.clone(),
@@ -490,6 +497,7 @@ impl AppState {
             topics,
             chat,
             missions,
+            skills,
             preferences,
             jobs,
             resources,

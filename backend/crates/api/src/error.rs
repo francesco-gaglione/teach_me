@@ -178,7 +178,8 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         | ConflictReason::LessonCompleted
         | ConflictReason::DocumentLimit
         | ConflictReason::ImportInProgress
-        | ConflictReason::ReadAloudOff => "conflict",
+        | ConflictReason::ReadAloudOff
+        | ConflictReason::SkillsNotOpen => "conflict",
     }
 }
 
@@ -245,6 +246,10 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::ReadAloudOff => (
             "La lettura ad alta voce non è attiva su questo server.",
             "Read-aloud is not enabled on this server.",
+        ),
+        ConflictReason::SkillsNotOpen => (
+            "La scomposizione in abilità non è aperta alla conferma: ricarica la mappa.",
+            "The skill decomposition is not open for confirmation: reload the map.",
         ),
         ConflictReason::MissionStateMismatch => (
             "L'argomento non è in uno stato che consente di confermare la mission.",

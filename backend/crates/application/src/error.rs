@@ -106,6 +106,9 @@ pub enum ConflictReason {
     ImportInProgress,
     /// Read-aloud is off on this server (no speech engine configured).
     ReadAloudOff,
+    /// The skill decomposition is not open for confirmation: none proposed,
+    /// already confirmed, or another version than the open one.
+    SkillsNotOpen,
 }
 
 impl AppError {

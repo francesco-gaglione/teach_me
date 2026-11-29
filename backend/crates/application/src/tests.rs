@@ -471,6 +471,7 @@ async fn move_topic_checks_destination_and_title_uniqueness_there() {
     let patch = |title: Option<&str>, folder: Option<String>| UpdateTopic {
         title: title.map(str::to_owned),
         folder_id: folder,
+        ..UpdateTopic::default()
     };
 
     let err = f
@@ -540,6 +541,7 @@ async fn update_topic_collects_all_problems() {
             UpdateTopic {
                 title: Some("  ".into()),
                 folder_id: Some(missing),
+                ..UpdateTopic::default()
             },
         )
         .await
@@ -561,6 +563,7 @@ async fn update_topic_collects_all_problems() {
                 UpdateTopic {
                     title: None,
                     folder_id: Some(bad.into()),
+                    ..UpdateTopic::default()
                 },
             )
             .await
@@ -593,6 +596,7 @@ async fn update_topic_noop_keeps_updated_at() {
             UpdateTopic {
                 title: Some("Rust".into()),
                 folder_id: Some(a.to_string()),
+                ..UpdateTopic::default()
             },
         )
         .await
@@ -629,6 +633,7 @@ async fn rename_topic_case_only_is_not_a_duplicate_of_itself() {
             UpdateTopic {
                 title: Some("Rust".into()),
                 folder_id: None,
+                ..UpdateTopic::default()
             },
         )
         .await

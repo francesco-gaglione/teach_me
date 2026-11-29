@@ -85,6 +85,8 @@ pub struct Store {
     /// Makes `save_completion` and `insert_generated` fail (storage outage).
     pub fail_learning_writes: bool,
     pub documents: Vec<DocumentRow>,
+    /// The decomposition of each topic, as the repository returns it.
+    pub skill_trees: Vec<(TopicId, Vec<domain::SkillBranch>)>,
 }
 
 /// A stored document with its pages.
@@ -225,6 +227,83 @@ impl FolderRepository for MemRepo {
         s.preferences
             .retain(|p| p.scope.topic_id().is_none_or(|t| !gone.contains(&t)));
         Ok(s.folders.len() != before)
+    }
+}
+
+#[async_trait]
+impl domain::SkillRepository for MemRepo {
+    async fn replace_tree(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[domain::SkillBranch],
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Err(RepositoryError::MissingParent);
+        }
+        s.skill_trees.retain(|(t, _)| *t != topic);
+        s.skill_trees.push((topic, branches.to_vec()));
+        Ok(())
+    }
+
+    async fn branches(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<domain::SkillBranch>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Ok(Vec::new());
+        }
+        Ok(s.skill_trees
+            .iter()
+            .find(|(t, _)| *t == topic)
+            .map_or_else(Vec::new, |(_, b)| b.clone()))
+    }
+
+    async fn update_skill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        skill: &domain::Skill,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Err(RepositoryError::NotFound);
+        }
+        let slot = s
+            .skill_trees
+            .iter_mut()
+            .filter(|(t, _)| *t == topic)
+            .flat_map(|(_, b)| b.iter_mut())
+            .flat_map(|b| b.skills.iter_mut())
+            .find(|k| k.key == skill.key)
+            .ok_or(RepositoryError::NotFound)?;
+        *slot = skill.clone();
+        Ok(())
+    }
+
+    async fn set_branch_status(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branch: &domain::SkillKey,
+        status: domain::BranchStatus,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Err(RepositoryError::NotFound);
+        }
+        let slot = s
+            .skill_trees
+            .iter_mut()
+            .filter(|(t, _)| *t == topic)
+            .flat_map(|(_, b)| b.iter_mut())
+            .find(|b| b.key == *branch)
+            .ok_or(RepositoryError::NotFound)?;
+        slot.status = status;
+        Ok(())
     }
 }
 
