@@ -261,7 +261,7 @@ impl App {
     /// with a confirmed mission and two knowledge sources.
     async fn make_ready(&self, topic: &str) {
         let at = "2026-11-09T14:00:00.000Z";
-        sqlx::query("UPDATE topics SET state = 'ready' WHERE id = ?")
+        sqlx::query("UPDATE topics SET state = 'ready', tutoring_mode = 'standard' WHERE id = ?")
             .bind(topic)
             .execute(&self.pool)
             .await

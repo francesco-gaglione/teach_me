@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use domain::{
     CardOrigin, CardSchedule, CardStatus, CardTarget, CompletionSave, CompletionSummary,
     GlossaryTerm, GlossaryTermId, LearningRecord, LearningRecordId, LearningRepository, LessonId,
-    LessonOutputs, Rating, RecordCursor, RecordKind, RecordStatus, RepositoryError, ReviewCard,
-    ReviewCardId, SkillKey, Suspension, SuspensionReason, TermCursor, TopicId, is_to_consolidate,
-    term_sort_key,
+    LessonOutputs, Rating, RecordCursor, RecordHistory, RecordKind, RecordReviewHistory,
+    RecordStatus, RepositoryError, ReviewCard, ReviewCardId, SkillKey, Suspension,
+    SuspensionReason, TermCursor, TopicId, is_to_consolidate, term_sort_key,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -287,6 +287,49 @@ impl LearningRepository for SqliteLearningRepository {
             terms: terms.iter().map(term_from_row).collect::<Result<_, _>>()?,
             review_card_count: count(cards, "card count", &lesson)?,
         })
+    }
+
+    async fn record_review_histories(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Vec<RecordReviewHistory>, RepositoryError> {
+        // Aggregated here, not in SQL: the timestamps are text and the
+        // "latest again" must compare as instants.
+        let rows = sqlx::query(
+            "SELECT c.record_id AS record_id, l.rating AS rating, l.reviewed_at AS reviewed_at \
+             FROM review_cards c JOIN review_logs l ON l.card_id = c.id \
+             WHERE c.topic_id = ? AND c.record_id IS NOT NULL AND l.undone_at IS NULL",
+        )
+        .bind(topic_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let mut by_record: std::collections::BTreeMap<String, RecordHistory> =
+            std::collections::BTreeMap::new();
+        for row in &rows {
+            let record: String = row.try_get("record_id").map_err(storage)?;
+            let rating: String = row.try_get("rating").map_err(storage)?;
+            let at: String = row.try_get("reviewed_at").map_err(storage)?;
+            let entry = by_record.entry(record).or_insert(RecordHistory {
+                successful_reviews: 0,
+                last_again_at: None,
+            });
+            if rating == "again" {
+                let at = parse_ts(&at)?;
+                entry.last_again_at = Some(entry.last_again_at.map_or(at, |old| old.max(at)));
+            } else {
+                entry.successful_reviews += 1;
+            }
+        }
+        by_record
+            .into_iter()
+            .map(|(id, history)| {
+                Ok(RecordReviewHistory {
+                    record_id: LearningRecordId::new(parse_id(&id)?),
+                    history,
+                })
+            })
+            .collect()
     }
 
     async fn review_cards(&self, topic_id: TopicId) -> Result<Vec<ReviewCard>, RepositoryError> {

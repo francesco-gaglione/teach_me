@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use domain::{
-    CardStatus, Clock, DueCursor, DueTopic, IdGenerator, MemoryBasis, Page, PageRequest, Rating,
-    RatingIntervals, RepositoryError, ReviewCardId, ReviewItem, ReviewLog, ReviewLogId,
-    ReviewRepository, ReviewScheduler, ReviewState, SchedulerParameters, SuspendedCursor, TopicId,
-    UNDO_WINDOW, UserId, estimated_minutes,
+    CardStatus, Clock, DueCursor, DueTopic, EvidenceSource, EvidenceVerdict, ExerciseClass,
+    IdGenerator, MemoryBasis, Page, PageRequest, Probe, Rating, RatingIntervals, Recall,
+    RepositoryError, ReviewCardId, ReviewItem, ReviewLog, ReviewLogId, ReviewRepository,
+    ReviewScheduler, ReviewState, SchedulerParameters, SuspendedCursor, TopicId, UNDO_WINDOW,
+    UserId, estimated_minutes,
 };
 use time::OffsetDateTime;
 
 use crate::error::{AppError, ConflictReason};
 use crate::paging::paginate;
+use crate::skill_evidence::{EvidenceOrigin, NewEvidence, SkillEvidence};
 use crate::time_util::now_millis;
 
 /// A card as the review screen shows it.
@@ -58,6 +60,8 @@ pub struct ReviewService {
     scheduler: Arc<dyn ReviewScheduler>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
+    /// Where a vote `again` on a record card lowers the skill's level.
+    evidence: Option<Arc<SkillEvidence>>,
 }
 
 impl ReviewService {
@@ -73,7 +77,16 @@ impl ReviewService {
             scheduler,
             clock,
             ids,
+            evidence: None,
         }
+    }
+
+    /// Lets an `again` on a card with a skill write evidence on that skill
+    /// (`reviews.md` §4), and its undo take that evidence back (§5).
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Arc<SkillEvidence>) -> Self {
+        self.evidence = Some(evidence);
+        self
     }
 
     /// The weights the user's cards are scheduled with.
@@ -249,12 +262,53 @@ impl ReviewService {
             }
             Err(e) => return Err(e.into()),
         }
+        self.record_again(user, &item, &log).await;
         let mut item = item;
         item.card.schedule = after;
         // The vote may have ended the consolidation: the flag comes from the
         // votes just stored, not from the card as read before.
         item.card.to_consolidate = self.item(user, id).await?.card.to_consolidate;
         self.view(item, now, &weights.parameters)
+    }
+
+    /// An `again` on a card with a skill is a `review`/`fail` evidence on it,
+    /// with the demotion rules (`skills.md` §6, §7.3). Term cards and the
+    /// other ratings write nothing.
+    ///
+    /// The vote is already saved when this runs, so a failure here is logged
+    /// and never returned: an error response would make the app retry, and the
+    /// retry would get `409` on the card's new `review_count`.
+    async fn record_again(&self, user: UserId, item: &ReviewItem, log: &ReviewLog) {
+        let (Some(evidence), Some(skill_key), Rating::Again) =
+            (&self.evidence, &item.card.skill_key, log.rating)
+        else {
+            return;
+        };
+        let new = NewEvidence {
+            skill_key: skill_key.clone(),
+            source: EvidenceSource::Review,
+            verdict: EvidenceVerdict::Again,
+            // A self-assessed grade: it can lower a level, never raise it.
+            recall: Recall::Unprompted,
+            exercise_class: ExerciseClass::Open,
+            probe: Probe::Standard,
+            session: None,
+            lesson_id: None,
+            block_id: None,
+            origin: EvidenceOrigin::Review {
+                card: item.card.id,
+                log: log.id,
+            },
+            // The time the backend applied the vote, not the app's `reviewed_at`.
+            answered_at: log.created_at,
+            explained: false,
+        };
+        if let Err(error) = evidence
+            .record_without_target(user, item.card.topic_id, new)
+            .await
+        {
+            tracing::error!(card = %item.card.id, log = %log.id, skill = %skill_key, %error, "review evidence not recorded");
+        }
     }
 
     /// Undoes the last vote of the card, if recent (`reviews.md` §5).
@@ -281,6 +335,13 @@ impl ReviewService {
                 return Err(AppError::Conflict(ConflictReason::UndoExpired));
             }
             Err(e) => return Err(e.into()),
+        }
+        // The undo is saved, so the evidence of the vote goes on a best-effort
+        // basis, for the reason given at `record_again`.
+        if let Some(evidence) = &self.evidence
+            && let Err(error) = evidence.undo_review(user, log.id).await
+        {
+            tracing::error!(card = %id, log = %log.id, %error, "review evidence not undone");
         }
         // What is stored now: the memory that comes back may not match the
         // weights in use any more, and then the preview is from a replay. The

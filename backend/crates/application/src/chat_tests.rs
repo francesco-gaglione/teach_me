@@ -53,6 +53,7 @@ pub(crate) async fn fixture_with(
     let topics = TopicService::new(
         repo.clone(),
         repo.clone(),
+        repo.clone(),
         clock.clone(),
         ids.clone(),
         events.clone(),

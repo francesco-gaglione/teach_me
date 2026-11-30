@@ -112,13 +112,29 @@ pub fn next_completion(
                 current
             }
         }
-        TopicCompletion::Completed => {
-            if skills_below_target(skills, target) >= RECHECK_THRESHOLD {
-                TopicCompletion::NeedsRecheck
-            } else {
-                TopicCompletion::Completed
-            }
-        }
+        TopicCompletion::Completed => completion_after_target_change(current, skills, target),
+    }
+}
+
+/// Completion state of a topic when the rule "`completed` -> `needs_recheck`"
+/// is evaluated against `target` (§8): 2 or more active skills below it. It
+/// is the only source of that rule: `next_completion` calls it too, and a PATCH
+/// carrying `target_level` applies it even when the value is unchanged, so a
+/// retried request converges. It never completes a topic (lowering the target
+/// must not, though `next_completion` would in standard mode): any other
+/// state is returned as is.
+#[must_use]
+pub fn completion_after_target_change(
+    current: TopicCompletion,
+    skills: &[Skill],
+    target: SkillLevel,
+) -> TopicCompletion {
+    if current == TopicCompletion::Completed
+        && skills_below_target(skills, target) >= RECHECK_THRESHOLD
+    {
+        TopicCompletion::NeedsRecheck
+    } else {
+        current
     }
 }
 
@@ -307,6 +323,52 @@ mod tests {
         let s = skills(&[5, 4, 4, 5]);
         assert_eq!(next(Completed, Socratic, &s, 5, Skills), NeedsRecheck);
         assert_eq!(skills_below_target(&s, lvl(5)), 2);
+    }
+
+    fn after(cur: TopicCompletion, s: &[Skill], new: u8) -> TopicCompletion {
+        completion_after_target_change(cur, s, lvl(new))
+    }
+
+    #[test]
+    fn raising_the_target_with_two_below_needs_recheck() {
+        let s = skills(&[5, 4, 4, 5]);
+        assert_eq!(after(Completed, &s, 5), NeedsRecheck);
+    }
+
+    #[test]
+    fn raising_the_target_with_one_below_stays_completed() {
+        let s = skills(&[5, 4, 5, 5]);
+        assert_eq!(after(Completed, &s, 5), Completed);
+    }
+
+    #[test]
+    fn raising_the_target_ignores_retired_skills() {
+        let mut s = skills(&[5, 4, 5, 5]);
+        s.push(skill(9, 0, SkillStatus::Retired));
+        assert_eq!(after(Completed, &s, 5), Completed);
+    }
+
+    #[test]
+    fn lowering_the_target_never_completes() {
+        let s = skills(&[4, 4, 4, 4]);
+        assert_eq!(after(InProgress, &s, 4), InProgress);
+        assert_eq!(after(NeedsRecheck, &s, 4), NeedsRecheck);
+    }
+
+    #[test]
+    fn other_states_and_an_unchanged_target_are_left_alone() {
+        let low = skills(&[3, 3, 3, 3]);
+        assert_eq!(after(InProgress, &low, 5), InProgress);
+        assert_eq!(after(NeedsRecheck, &low, 5), NeedsRecheck);
+        assert_eq!(after(Completed, &skills(&[4, 4, 4, 4]), 4), Completed);
+    }
+
+    #[test]
+    fn the_rule_is_applied_even_with_an_unchanged_or_lowered_target() {
+        // A retried PATCH converges; a lowered target still measures against it.
+        let low = skills(&[3, 3, 4, 4]);
+        assert_eq!(after(Completed, &low, 4), NeedsRecheck);
+        assert_eq!(after(Completed, &skills(&[4, 4, 3, 5]), 4), Completed);
     }
 
     fn t0() -> OffsetDateTime {

@@ -96,7 +96,7 @@ fn result_from_json(kind: JobKind, raw: &str, row_id: &str) -> Result<JobResult,
             lesson_id: lesson_id()?,
             lesson_number: count("lesson_number")?,
         }),
-        JobKind::SkillDecomposition => Ok(JobResult::Empty),
+        JobKind::SkillDecomposition | JobKind::SkillBackfill => Ok(JobResult::Empty),
         JobKind::LessonCompletion => Ok(JobResult::LessonCompletion {
             lesson_id: lesson_id()?,
             record_count: count("record_count")?,

@@ -223,6 +223,21 @@ pub struct EvidenceRecord {
     pub card_id: Option<ReviewCardId>,
     pub level_before: SkillLevel,
     pub level_after: SkillLevel,
+    /// The skill's `level_changed_at` before this evidence lowered its level;
+    /// only meaningful when `level_after < level_before`. Kept so the undo of a
+    /// review `again` can restore it (`reviews.md` §5).
+    pub previous_level_changed_at: Option<OffsetDateTime>,
+    /// The skill's `last_demoted_at` before this evidence lowered its level;
+    /// same use as `previous_level_changed_at`.
+    pub previous_last_demoted_at: Option<OffsetDateTime>,
+}
+
+impl EvidenceRecord {
+    /// Whether this evidence lowered the skill's level.
+    #[must_use]
+    pub fn demoted(&self) -> bool {
+        self.level_after < self.level_before
+    }
 }
 
 /// Outcome of `promote`.

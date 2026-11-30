@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 
 use crate::ContentLanguage;
+use crate::backfill::RecordReviewHistory;
 use crate::chat::{ChatCursor, ChatMessage, MessageError};
 use crate::completion::TopicCompletion;
 use crate::document::{Document, DocumentView, ImportedDocument};
@@ -485,6 +486,14 @@ pub trait LearningRepository: Send + Sync {
     ) -> Result<Vec<GlossaryTerm>, RepositoryError>;
     /// What the completion of the lesson stored.
     async fn lesson_outputs(&self, lesson_id: LessonId) -> Result<LessonOutputs, RepositoryError>;
+    /// The votes of the topic's cards that were not undone, summed per record
+    /// (the cards of terms have no record and are not counted). A record with
+    /// no card or no vote is absent: it has no history. Used by the estimate
+    /// for existing topics (`skills.md` §7.5).
+    async fn record_review_histories(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Vec<RecordReviewHistory>, RepositoryError>;
     /// Every review card of the topic, oldest first.
     async fn review_cards(&self, topic_id: TopicId) -> Result<Vec<ReviewCard>, RepositoryError>;
     /// Stores records, terms and cards of a completion, supersedes the

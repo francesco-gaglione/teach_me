@@ -1451,7 +1451,7 @@ async fn a_mission_change_whose_job_cannot_be_queued_still_confirms_and_restores
 }
 
 #[tokio::test]
-async fn a_conflict_on_a_mission_change_job_puts_the_state_back() {
+async fn a_conflict_on_a_mission_change_job_leaves_the_state_generating() {
     let f = fixture(vec![]).await;
     f.with_mission_draft().await;
     f.seed_version_one(domain::SkillsState::Proposed);
@@ -1461,14 +1461,12 @@ async fn a_conflict_on_a_mission_change_job_puts_the_state_back() {
         .unwrap();
     f.confirm_draft(f.jobs.clone()).await;
 
-    // The earlier job may be just finishing and would leave the map in
-    // `generating` for good: the state goes back to where it was.
+    // The earlier job is only finishing (or redoing): putting the state back
+    // would race with its own redo, so it stays `generating` and no second
+    // job is queued. The job's post-save check, or the next read of the map,
+    // finishes the work (tests below).
     assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
-    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
-    assert!(!f.events.snapshot().iter().any(|e| matches!(
-        &e.payload,
-        TopicEventPayload::TopicUpdated(t) if t.skills_state == domain::SkillsState::Generating
-    )));
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
 }
 
 /// The confirmed mission of the topic changes (a new version) after the
@@ -1619,6 +1617,501 @@ async fn a_mission_confirmed_while_the_job_runs_is_decomposed_again() {
     );
     assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
     assert_eq!(f.stored_skill_count(), 6);
+    assert_eq!(f.built_from(), Some(3));
+}
+
+#[tokio::test]
+async fn a_mission_changed_after_the_last_reread_is_decomposed_again_after_the_save() {
+    // Window 1: reads 0 and 1 (start, re-read) see version 2; the change lands
+    // before the save, so the post-save read (2) sees version 3 and the job
+    // runs a second round on it, saved as map version 2 built from mission 3.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    let prompts = f.decompose_with_changing_mission(2, false).await;
+
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("Voglio leggere codice axum"));
+    assert!(prompts[1].contains("Voglio pubblicare una libreria"));
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    let t = f.topic_row();
+    assert_eq!(t.skills_state, domain::SkillsState::Proposed);
+    assert_eq!(t.skills_version, Some(2));
+    assert_eq!(f.built_from(), Some(3));
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+}
+
+#[tokio::test]
+async fn a_mission_confirmed_after_the_save_before_the_job_ends_is_not_lost() {
+    // Window 2: the confirmation lands right after the save, while the job is
+    // still active. Its enqueue conflicts and must not put the map back: the
+    // job's post-save read finds the newer mission and redoes it in place.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.with_mission_draft().await;
+    f.start_generating_job().await;
+    let missions = Arc::new(HookedMission {
+        repo: f.repo.clone(),
+        reads: std::sync::atomic::AtomicU32::new(0),
+        fail_at: None,
+        confirm_at: Some(2),
+        confirmer: Some(Arc::new(f.missions_with(f.jobs.clone()))),
+        confirm_map_and_bump_at: None,
+        topic: f.topic,
+    });
+    f.run_skill_job(missions).await;
+
+    assert_eq!(f.requests().len(), 2);
+    let jobs = f.jobs_of(JobKind::SkillDecomposition);
+    assert_eq!(jobs.len(), 1, "no second job while the first is active");
+    assert_eq!(jobs[0].status, JobStatus::Succeeded);
+    let t = f.topic_row();
+    assert_eq!(t.skills_state, domain::SkillsState::Proposed);
+    assert_eq!(t.skills_version, Some(2));
+    assert_eq!(f.built_from(), Some(3));
+}
+
+#[tokio::test]
+async fn a_map_confirmed_just_after_the_save_is_reopened_for_a_newer_mission() {
+    // The learner confirms the saved map and a newer mission lands before the
+    // post-save read: the state to reopen is `confirmed`, not `proposed`.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.researching();
+    f.start_generating_job().await;
+    let missions = Arc::new(HookedMission {
+        repo: f.repo.clone(),
+        reads: std::sync::atomic::AtomicU32::new(0),
+        fail_at: None,
+        confirm_at: None,
+        confirmer: None,
+        confirm_map_and_bump_at: Some(2),
+        topic: f.topic,
+    });
+    f.run_skill_job(missions).await;
+
+    assert_eq!(f.requests().len(), 2);
+    assert!(f.events.snapshot().iter().any(|e| matches!(
+        &e.payload,
+        TopicEventPayload::TopicUpdated(t) if t.skills_state == domain::SkillsState::Generating
+    )));
+    let t = f.topic_row();
+    assert_eq!(t.skills_state, domain::SkillsState::Proposed);
+    assert_eq!(t.skills_version, Some(2));
+    assert_eq!(f.built_from(), Some(3));
+}
+
+#[tokio::test]
+async fn a_spent_redo_budget_after_the_save_leaves_a_stamp_the_next_read_catches_up() {
+    // The mission changes on every read: the job spends its budget, saves a
+    // map stamped with an old version and ends. A later read sees the newer
+    // confirmed mission and queues a new job.
+    let f = fixture(vec![
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+        text(skills_output("Predict outcome 0")),
+    ])
+    .await;
+    f.decompose_with_changing_mission(0, true).await;
+    assert_eq!(f.built_from(), Some(5));
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    f.set_current_mission_version(6);
+    let (service, _) = f.catch_up_services();
+
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    let jobs = f.jobs_of(JobKind::SkillDecomposition);
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].status, JobStatus::Succeeded);
+    assert_eq!(jobs[1].status, JobStatus::Queued);
+}
+
+#[tokio::test]
+async fn next_step_catches_up_a_socratic_topic_but_not_a_standard_one() {
+    for (mode, queued) in [
+        (domain::TopicMode::Socratic, 1),
+        (domain::TopicMode::Standard, 0),
+    ] {
+        let f = fixture(vec![]).await;
+        f.stale_map(domain::SkillsState::Confirmed);
+        f.repo
+            .0
+            .lock()
+            .unwrap()
+            .topics
+            .iter_mut()
+            .find(|t| t.id == f.topic)
+            .unwrap()
+            .tutoring_mode = mode;
+        let (_, catch_up) = f.catch_up_services();
+        let service = crate::NextStepService::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            Arc::new(crate::review_tests::FakeReviews::default()),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.clock.clone(),
+        )
+        .with_catch_up(catch_up);
+
+        let _ = service.next(domain::UserId::OWNER, f.topic).await;
+
+        assert_eq!(
+            f.jobs_of(JobKind::SkillDecomposition).len(),
+            queued,
+            "{mode:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_mission_read_error_in_the_reread_loop_saves_the_map_it_has() {
+    // Read 1 (the re-read) fails: the round's map is saved, stamped with the
+    // mission it used; the post-save read (2) works and sees nothing newer.
+    let f = fixture(vec![text(skills_output("Predict outcome 0"))]).await;
+    f.researching();
+    f.start_generating_job().await;
+    let missions = Arc::new(HookedMission {
+        repo: f.repo.clone(),
+        reads: std::sync::atomic::AtomicU32::new(0),
+        fail_at: Some(1),
+        confirm_at: None,
+        confirmer: None,
+        confirm_map_and_bump_at: None,
+        topic: f.topic,
+    });
+    f.run_skill_job(missions).await;
+
+    assert_eq!(f.requests().len(), 1);
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.stored_skill_count(), 6);
+    assert_eq!(f.built_from(), Some(2));
+}
+
+#[tokio::test]
+async fn a_mission_read_error_after_the_save_keeps_the_saved_map() {
+    let f = fixture(vec![text(skills_output("Predict outcome 0"))]).await;
+    f.researching();
+    f.start_generating_job().await;
+    let missions = Arc::new(HookedMission {
+        repo: f.repo.clone(),
+        reads: std::sync::atomic::AtomicU32::new(0),
+        fail_at: Some(2),
+        confirm_at: None,
+        confirmer: None,
+        confirm_map_and_bump_at: None,
+        topic: f.topic,
+    });
+    f.run_skill_job(missions).await;
+
+    assert_eq!(
+        f.jobs_of(JobKind::SkillDecomposition)[0].status,
+        JobStatus::Succeeded
+    );
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.built_from(), Some(2));
+}
+
+impl Fixture {
+    /// The mission of the topic becomes version `version` (confirmed), as if a
+    /// confirmation had landed without going through the mission service.
+    fn set_current_mission_version(&self, version: u32) {
+        let mut s = self.repo.0.lock().unwrap();
+        let topic = self.topic;
+        s.missions
+            .iter_mut()
+            .filter(|m| m.topic_id == topic)
+            .max_by_key(|m| m.version)
+            .unwrap()
+            .version = version;
+    }
+
+    fn built_from(&self) -> Option<u32> {
+        let s = self.repo.0.lock().unwrap();
+        s.skill_mission_versions
+            .iter()
+            .find(|(t, _)| *t == self.topic)
+            .map(|(_, v)| *v)
+    }
+
+    /// The topic is `generating` with its decomposition job queued.
+    async fn start_generating_job(&self) {
+        self.repo
+            .0
+            .lock()
+            .unwrap()
+            .topics
+            .iter_mut()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .skills_state = domain::SkillsState::Generating;
+        self.jobs
+            .enqueue(
+                domain::UserId::OWNER,
+                self.topic,
+                JobKind::SkillDecomposition,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Runs the queued decomposition job through the runner (the job stays
+    /// active while its handler runs, as in production).
+    async fn run_skill_job(&self, missions: Arc<dyn domain::MissionRepository>) {
+        let handler = Arc::new(crate::RunSkillDecomposition::new(
+            self.repo.clone(),
+            missions,
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            crate::SkillDecomposer::new(self.llm.clone(), crate::prompts::skill_prompts()),
+            self.clock.clone(),
+        ));
+        let runner = self.runner_for(vec![(JobKind::SkillDecomposition, handler)]);
+        assert!(runner.run_next().await.unwrap());
+    }
+
+    fn catch_up_services(&self) -> (crate::SkillService, Arc<crate::DecompositionCatchUp>) {
+        let catch_up = Arc::new(crate::DecompositionCatchUp::new(
+            self.jobs.clone(),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            self.clock.clone(),
+        ));
+        let service = crate::SkillService::new(
+            self.repo.clone(),
+            self.repo.clone(),
+            self.events.clone(),
+            self.clock.clone(),
+        )
+        .with_jobs(self.jobs.clone())
+        .with_catch_up(catch_up.clone());
+        (service, catch_up)
+    }
+
+    /// A map built from mission 1 while the confirmed one is version 2.
+    fn stale_map(&self, state: domain::SkillsState) {
+        self.researching();
+        self.seed_version_one(state);
+        self.repo
+            .0
+            .lock()
+            .unwrap()
+            .skill_mission_versions
+            .push((self.topic, 1));
+    }
+}
+
+/// A mission repository that fails, or confirms a newer mission, on a given
+/// read (counted from 0), to hit the windows of the decomposition job.
+struct HookedMission {
+    repo: Arc<crate::fakes::MemRepo>,
+    reads: std::sync::atomic::AtomicU32,
+    fail_at: Option<u32>,
+    confirm_at: Option<u32>,
+    confirmer: Option<Arc<crate::MissionService>>,
+    /// On this read the map is confirmed by the learner and the mission moves
+    /// to version 3 with no job queued (a change that never reached
+    /// `start_after_mission_change`).
+    confirm_map_and_bump_at: Option<u32>,
+    topic: TopicId,
+}
+
+#[async_trait::async_trait]
+impl domain::MissionRepository for HookedMission {
+    async fn insert_draft(
+        &self,
+        topic_id: TopicId,
+        content: &MissionContent,
+        at: time::OffsetDateTime,
+        topic_change: Option<domain::StateChange>,
+    ) -> Result<Mission, domain::RepositoryError> {
+        self.repo
+            .insert_draft(topic_id, content, at, topic_change)
+            .await
+    }
+
+    async fn current(&self, topic_id: TopicId) -> Result<Option<Mission>, domain::RepositoryError> {
+        let read = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail_at == Some(read) {
+            return Err(domain::RepositoryError::Storage("read failed".into()));
+        }
+        if self.confirm_map_and_bump_at == Some(read) {
+            let mut s = self.repo.0.lock().unwrap();
+            let topic = self.topic;
+            s.topics
+                .iter_mut()
+                .find(|t| t.id == topic)
+                .unwrap()
+                .skills_state = domain::SkillsState::Confirmed;
+            s.missions
+                .iter_mut()
+                .filter(|m| m.topic_id == topic)
+                .max_by_key(|m| m.version)
+                .unwrap()
+                .version = 3;
+        }
+        if self.confirm_at == Some(read)
+            && let Some(service) = &self.confirmer
+        {
+            service
+                .confirm(domain::UserId::OWNER, self.topic, Some(3))
+                .await
+                .unwrap();
+        }
+        self.repo.current(topic_id).await
+    }
+
+    async fn open_draft(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Option<Mission>, domain::RepositoryError> {
+        self.repo.open_draft(topic_id).await
+    }
+
+    async fn confirm(
+        &self,
+        mission: &Mission,
+        superseded_at: time::OffsetDateTime,
+        topic_change: Option<domain::StateChange>,
+        follow_up: Option<&Job>,
+    ) -> Result<(), domain::RepositoryError> {
+        self.repo
+            .confirm(mission, superseded_at, topic_change, follow_up)
+            .await
+    }
+
+    async fn list_versions(
+        &self,
+        topic_id: TopicId,
+        after: Option<domain::MissionCursor>,
+        limit: u32,
+    ) -> Result<Vec<Mission>, domain::RepositoryError> {
+        self.repo.list_versions(topic_id, after, limit).await
+    }
+}
+
+#[tokio::test]
+async fn reading_a_map_older_than_the_mission_queues_one_decomposition() {
+    for from in [
+        domain::SkillsState::Proposed,
+        domain::SkillsState::Confirmed,
+    ] {
+        let f = fixture(vec![]).await;
+        f.stale_map(from);
+        let (service, _) = f.catch_up_services();
+
+        let first = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+        let second = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+        assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+        assert_eq!(first.status, second.status);
+        assert_eq!(first.status, crate::skills::MapStatus::Generating);
+    }
+}
+
+#[tokio::test]
+async fn reading_a_map_built_from_the_current_mission_queues_nothing() {
+    let f = fixture(vec![]).await;
+    f.stale_map(domain::SkillsState::Proposed);
+    f.repo.0.lock().unwrap().skill_mission_versions[0].1 = 2;
+    let (service, _) = f.catch_up_services();
+
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+}
+
+#[tokio::test]
+async fn reading_a_map_with_no_stamp_queues_nothing() {
+    let f = fixture(vec![]).await;
+    f.researching();
+    f.seed_version_one(domain::SkillsState::Confirmed);
+    let (service, _) = f.catch_up_services();
+
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+}
+
+#[tokio::test]
+async fn a_generating_map_is_caught_up_only_when_its_last_job_succeeded() {
+    // An orphan (a change raced the end of a job that succeeded) is queued; a
+    // running job reads the mission itself; a failed one waits for the retry.
+    for (status, queued) in [
+        (JobStatus::Succeeded, 1),
+        (JobStatus::Running, 0),
+        (JobStatus::Failed, 0),
+    ] {
+        let f = fixture(vec![]).await;
+        f.stale_map(domain::SkillsState::Generating);
+        f.jobs
+            .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+            .await
+            .unwrap();
+        {
+            let mut s = f.repo.0.lock().unwrap();
+            s.jobs
+                .iter_mut()
+                .find(|j| j.kind == JobKind::SkillDecomposition)
+                .unwrap()
+                .status = status;
+        }
+        let (service, _) = f.catch_up_services();
+
+        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        let total = f.jobs_of(JobKind::SkillDecomposition).len();
+        // A succeeded job is no longer active, so the new one is the second.
+        assert_eq!(total, 1 + queued, "{status:?}");
+        assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    }
+}
+
+#[tokio::test]
+async fn a_read_without_a_model_key_changes_nothing() {
+    let f = fixture(vec![]).await;
+    f.stale_map(domain::SkillsState::Proposed);
+    let catch_up = Arc::new(crate::DecompositionCatchUp::new(
+        f.keyless_jobs(),
+        f.repo.clone(),
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+    ));
+    let service = crate::SkillService::new(
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+    )
+    .with_catch_up(catch_up);
+
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
 }
 
 #[tokio::test]
@@ -1638,6 +2131,12 @@ async fn a_mission_that_keeps_changing_stops_after_two_extra_rounds() {
         JobStatus::Succeeded
     );
     assert_eq!(f.skills_state(), domain::SkillsState::Proposed);
+    // The map saved is the last round's, built from the mission it used
+    // (version 5 here), not from the newer one read after it: the stamp stays
+    // behind so the catch-up on the next read redoes it.
+    assert_eq!(f.stored_skill_count(), 6);
+    assert_eq!(f.topic_row().skills_version, Some(1));
+    assert_eq!(f.built_from(), Some(5));
 }
 
 #[tokio::test]
@@ -1718,6 +2217,7 @@ async fn a_save_for_a_map_that_is_not_generating_writes_nothing() {
         f.topic,
         tree.branches(),
         2,
+        3,
         datetime!(2026-11-11 10:00:00 UTC),
     )
     .await
@@ -1725,4 +2225,368 @@ async fn a_save_for_a_map_that_is_not_generating_writes_nothing() {
 
     assert!(!applied);
     assert_eq!((skill_keys(&f), f.topic_row()), before);
+}
+
+// --- Ticket 41b: the once-only skill_backfill trigger of the two GETs ---
+
+impl Fixture {
+    /// An existing topic: research done, no map, no job ever created.
+    fn ready_without_map(&self) {
+        let mut s = self.repo.0.lock().unwrap();
+        s.topics
+            .iter_mut()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .state = TopicState::Ready;
+    }
+
+    fn next_step_service(
+        &self,
+        catch_up: Arc<crate::DecompositionCatchUp>,
+    ) -> crate::NextStepService {
+        crate::NextStepService::new(
+            self.repo.clone(),
+            self.repo.clone(),
+            Arc::new(crate::review_tests::FakeReviews::default()),
+            self.repo.clone(),
+            self.repo.clone(),
+            self.clock.clone(),
+        )
+        .with_catch_up(catch_up)
+    }
+
+    fn set_job_status(&self, kind: JobKind, status: JobStatus) {
+        let mut s = self.repo.0.lock().unwrap();
+        s.jobs.iter_mut().find(|j| j.kind == kind).unwrap().status = status;
+    }
+}
+
+#[tokio::test]
+async fn reading_the_map_of_a_ready_topic_starts_the_backfill_once() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+
+    let first = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    let second = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    let jobs = f.jobs_of(JobKind::SkillBackfill);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].status, JobStatus::Queued);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    assert_eq!(first.job_id, Some(jobs[0].id));
+    assert_eq!(second.job_id, Some(jobs[0].id));
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+}
+
+#[tokio::test]
+async fn reading_the_next_step_starts_the_backfill_in_any_mode() {
+    for mode in [domain::TopicMode::Socratic, domain::TopicMode::Standard] {
+        let f = fixture(vec![]).await;
+        f.ready_without_map();
+        f.set_mode(mode);
+        let (_, catch_up) = f.catch_up_services();
+        let service = f.next_step_service(catch_up);
+
+        let step = service.next(domain::UserId::OWNER, f.topic).await.unwrap();
+        service.next(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        let jobs = f.jobs_of(JobKind::SkillBackfill);
+        assert_eq!(jobs.len(), 1, "{mode:?}");
+        assert_eq!(
+            f.skills_state(),
+            domain::SkillsState::Generating,
+            "{mode:?}"
+        );
+        if mode == domain::TopicMode::Socratic {
+            assert_eq!(step.job_id, Some(jobs[0].id));
+        }
+    }
+}
+
+#[tokio::test]
+async fn concurrent_reads_create_one_backfill_job() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+
+    let (a, b, c) = tokio::join!(
+        service.map(domain::UserId::OWNER, f.topic),
+        service.map(domain::UserId::OWNER, f.topic),
+        service.map(domain::UserId::OWNER, f.topic),
+    );
+    a.unwrap();
+    b.unwrap();
+    c.unwrap();
+
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_backfill_is_not_restarted_by_a_read() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    f.set_job_status(JobKind::SkillBackfill, JobStatus::Failed);
+
+    let view = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    // Also with the state put back to none by hand: a job ever created counts.
+    f.repo
+        .0
+        .lock()
+        .unwrap()
+        .topics
+        .iter_mut()
+        .find(|t| t.id == f.topic)
+        .unwrap()
+        .skills_state = domain::SkillsState::None;
+    let again = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    let jobs = f.jobs_of(JobKind::SkillBackfill);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].status, JobStatus::Failed);
+    assert_eq!(view.job_id, Some(jobs[0].id));
+    assert_eq!(again.job_id, Some(jobs[0].id));
+}
+
+#[tokio::test]
+async fn a_topic_not_ready_or_with_a_map_starts_no_backfill() {
+    // Research running.
+    let f = fixture(vec![]).await;
+    f.researching();
+    let (service, _) = f.catch_up_services();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
+    assert_eq!(f.skills_state(), domain::SkillsState::None);
+
+    // Ready with a map, in every state that has one.
+    for state in [
+        domain::SkillsState::Proposed,
+        domain::SkillsState::Confirmed,
+    ] {
+        let f = fixture(vec![]).await;
+        f.ready_without_map();
+        f.seed_version_one(state);
+        let (service, _) = f.catch_up_services();
+        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+        assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0, "{state:?}");
+        assert_eq!(f.skills_state(), state);
+    }
+}
+
+#[tokio::test]
+async fn without_a_key_the_backfill_writes_nothing_until_a_key_is_added() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let users = crate::fakes::MemUsers::with_owner();
+    let cipher = Arc::new(crate::fakes::FakeCipher);
+    let jobs = Arc::new(crate::JobService::new(
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+        Arc::new(crate::fakes::SeqIds::default()),
+        Arc::new(crate::LlmKeys::new(users.clone(), cipher.clone())),
+    ));
+    let catch_up = Arc::new(crate::DecompositionCatchUp::new(
+        jobs.clone(),
+        f.repo.clone(),
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+    ));
+    let service = crate::SkillService::new(
+        f.repo.clone(),
+        f.repo.clone(),
+        f.events.clone(),
+        f.clock.clone(),
+    )
+    .with_jobs(jobs)
+    .with_catch_up(catch_up);
+
+    let view = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
+    assert_eq!(f.skills_state(), domain::SkillsState::None);
+    assert_eq!(view.job_id, None);
+
+    users.give_key(domain::UserId::OWNER, &cipher, "sk-owner");
+    let view = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    let jobs = f.jobs_of(JobKind::SkillBackfill);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    assert_eq!(view.job_id, Some(jobs[0].id));
+}
+
+#[tokio::test]
+async fn the_map_job_is_the_newer_of_decomposition_and_backfill() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    f.set_job_status(JobKind::SkillDecomposition, JobStatus::Failed);
+    f.clock.set(datetime!(2026-11-08 10:05:00 UTC));
+    let backfill = f
+        .jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillBackfill)
+        .await
+        .unwrap();
+    f.repo
+        .0
+        .lock()
+        .unwrap()
+        .topics
+        .iter_mut()
+        .find(|t| t.id == f.topic)
+        .unwrap()
+        .skills_state = domain::SkillsState::Generating;
+
+    let view = service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(view.job_id, Some(backfill.id));
+}
+
+#[tokio::test]
+async fn the_mission_catch_up_does_not_misfire_on_backfill_states() {
+    // A generating map whose latest job is a backfill: queued, running or
+    // failed waits; only a succeeded one is an orphan, as for a decomposition.
+    for (status, queued) in [
+        (JobStatus::Queued, 0),
+        (JobStatus::Running, 0),
+        (JobStatus::Failed, 0),
+        (JobStatus::Succeeded, 1),
+    ] {
+        let f = fixture(vec![]).await;
+        f.stale_map(domain::SkillsState::Generating);
+        f.jobs
+            .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillBackfill)
+            .await
+            .unwrap();
+        f.set_job_status(JobKind::SkillBackfill, status);
+        let (service, _) = f.catch_up_services();
+
+        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        assert_eq!(
+            f.jobs_of(JobKind::SkillDecomposition).len(),
+            queued,
+            "{status:?}"
+        );
+        assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 1, "{status:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_backfill_queued_before_the_end_of_the_research_blocks_the_decomposition() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 1);
+    let topic = f.repo.0.lock().unwrap().topics[0].clone();
+
+    crate::skill_job::start_after_research(
+        &f.jobs,
+        f.repo.as_ref(),
+        f.events.as_ref(),
+        f.clock.as_ref(),
+        &topic,
+    )
+    .await;
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 0);
+}
+
+#[tokio::test]
+async fn a_failed_backfill_does_not_block_the_decomposition_after_research() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    let (service, _) = f.catch_up_services();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    f.set_job_status(JobKind::SkillBackfill, JobStatus::Failed);
+    // The failed job left the state generating; research starts from none.
+    let topic = {
+        let mut s = f.repo.0.lock().unwrap();
+        s.topics[0].skills_state = domain::SkillsState::None;
+        s.topics[0].clone()
+    };
+
+    crate::skill_job::start_after_research(
+        &f.jobs,
+        f.repo.as_ref(),
+        f.events.as_ref(),
+        f.clock.as_ref(),
+        &topic,
+    )
+    .await;
+
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
+}
+
+#[tokio::test]
+async fn a_decomposition_or_a_running_research_blocks_the_backfill() {
+    for kind in [JobKind::SkillDecomposition, JobKind::Research] {
+        let f = fixture(vec![]).await;
+        f.ready_without_map();
+        f.jobs
+            .enqueue(domain::UserId::OWNER, f.topic, kind)
+            .await
+            .unwrap();
+        let (service, _) = f.catch_up_services();
+
+        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0, "{kind:?}");
+        assert_eq!(f.skills_state(), domain::SkillsState::None, "{kind:?}");
+    }
+    // A decomposition of any status, a finished research no longer blocks.
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::Research)
+        .await
+        .unwrap();
+    f.set_job_status(JobKind::Research, JobStatus::Succeeded);
+    let (service, _) = f.catch_up_services();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_decomposition_blocks_the_backfill_too() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    f.set_job_status(JobKind::SkillDecomposition, JobStatus::Failed);
+    let (service, _) = f.catch_up_services();
+
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
+}
+
+#[tokio::test]
+async fn a_conflict_keeps_generating_and_another_enqueue_error_goes_back_to_none() {
+    for (fault, expected) in [
+        (true, domain::SkillsState::Generating),
+        (false, domain::SkillsState::None),
+    ] {
+        let f = fixture(vec![]).await;
+        f.ready_without_map();
+        f.repo.0.lock().unwrap().job_insert_fault = Some(fault);
+        let (service, _) = f.catch_up_services();
+
+        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+
+        assert_eq!(f.skills_state(), expected, "conflict: {fault}");
+        assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
+    }
 }

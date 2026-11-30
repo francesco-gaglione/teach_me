@@ -359,6 +359,8 @@ async fn generate(
 ) -> Result<Response, ApiError> {
     // No body is read: an empty one and `{}` are both fine.
     let topic_id = TopicId::new(path_id(&topic_id)?);
+    // Socratic mode: a lesson only when the next step is one (`lessons.md` §3).
+    state.next_step.require_lesson_step(user, topic_id).await?;
     let job = state.lessons.request_generation(user, topic_id).await?;
     Ok((StatusCode::ACCEPTED, Json(JobDto::from(&job))).into_response())
 }

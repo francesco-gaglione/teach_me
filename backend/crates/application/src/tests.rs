@@ -27,6 +27,7 @@ fn fixture() -> Fixture {
         ),
         topics: TopicService::new(
             repo.clone(),
+            repo.clone(),
             repo,
             clock.clone(),
             ids,

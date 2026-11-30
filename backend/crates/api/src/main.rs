@@ -165,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
             JobKind::SkillDecomposition,
             state.skill_decomposition_handler(),
         ),
+        (JobKind::SkillBackfill, state.skill_backfill_handler()),
     ]));
     let recovery = runner
         .recover_interrupted()

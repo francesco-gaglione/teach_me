@@ -1,6 +1,7 @@
 //! Domain layer: entities, rules and ports. No framework dependencies.
 
 pub mod audio;
+pub mod backfill;
 pub mod chat;
 pub mod completion;
 pub mod demotion;
@@ -22,6 +23,7 @@ pub mod preference;
 pub mod resource;
 pub mod secret;
 pub mod skill;
+pub mod surprise;
 pub mod topic;
 pub mod user;
 pub mod validation;
@@ -30,13 +32,15 @@ pub use audio::{
     AudioRequest, BlockAudioState, CLIP_MAX_IDLE, Clip, EngineInfo, GRANT_REFRESH, QueuedAudio,
     SpeechError, SynthesizedClip, Voice, clip_key, text_hash,
 };
+pub use backfill::{AGAIN_WINDOW, RecordHistory, RecordReviewHistory, backfill_estimate};
 pub use chat::{
     ChatCursor, ChatErrorCode, ChatMessage, ChatRuleError, MessageError, MessagePart, MessageRole,
     MessageStatus, MessageText, has_active_turn,
 };
 pub use completion::{
     ASSESSMENT_COOLDOWN, AssessmentRetry, CompletionTrigger, RECHECK_THRESHOLD, TopicCompletion,
-    UnknownTopicCompletion, all_at_target, assessment_retry, next_completion, skills_below_target,
+    UnknownTopicCompletion, all_at_target, assessment_retry, completion_after_target_change,
+    next_completion, skills_below_target,
 };
 pub use demotion::{DEMOTION_WINDOW, Demotion, demote};
 pub use document::{
@@ -92,9 +96,9 @@ pub use mission::{
     UnknownMissionStatus,
 };
 pub use next_step::{
-    ActionRefusal, AssessmentScope, FailedAssessment, NextStep, NextStepInput, NextStepKind,
-    NextStepReason, NoActiveSkills, OpenLesson, OpenLessonKind, RequestedAction, check_action,
-    next_step,
+    ActionRefusal, AssessmentScope, FailedAssessment, FinalAvailability, NextStep, NextStepInput,
+    NextStepKind, NextStepReason, NoActiveSkills, OpenLesson, OpenLessonKind, RequestedAction,
+    check_action, final_availability, next_step,
 };
 pub use pagination::{Page, PageRequest};
 pub use ports::llm;
@@ -103,10 +107,11 @@ pub use ports::{
     Clock, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
     HighlightRepository, IdGenerator, JobRepository, LearningRepository, LessonRepository,
     LlmUsageRepository, MissionRepository, OptimizerError, ParameterOptimizer, PasswordHasher,
-    PreferenceRepository, RepositoryError, ResourceRepository, ReviewMigrationRepository,
-    ReviewOptimizationRepository, ReviewRepository, ReviewScheduler, SchedulerError, SecretCipher,
-    SessionRepository, SkillBasis, SkillRepository, SpeechSynthesizer, StoredFile,
-    StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, UserRepository,
+    PreferenceRepository, RecordSkill, RepositoryError, ResourceRepository,
+    ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
+    SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
+    SpeechSynthesizer, StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher,
+    TopicRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{
@@ -118,6 +123,7 @@ pub use skill::{
     BranchDraft, BranchStatus, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus,
     SkillStructure, SkillTree, TargetLevel,
 };
+pub use surprise::{SURPRISE_GAP, chat_surprise_due, surprise_candidate, surprise_probe};
 pub use topic::{
     CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicMode,
     TopicRuleError, TopicState, TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,

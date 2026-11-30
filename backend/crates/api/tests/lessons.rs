@@ -142,7 +142,15 @@ impl App {
             )
             .await;
         assert_eq!(t.status, StatusCode::CREATED, "{}", t.body);
-        t.body["id"].as_str().unwrap().to_owned()
+        let topic = t.body["id"].as_str().unwrap().to_owned();
+        // Lessons are requested freely in standard mode; the socratic path
+        // (a lesson only when it is the next step) has its own tests.
+        sqlx::query("UPDATE topics SET tutoring_mode = 'standard' WHERE id = ?")
+            .bind(&topic)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        topic
     }
 
     /// The state a topic has after the mission and the research: `ready`,
@@ -287,6 +295,13 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
     assert_eq!(job["result"]["lesson_number"], 1);
     let lesson_id = job["result"]["lesson_id"].as_str().unwrap().to_owned();
+    // This test grades with follow-ups, a socratic lesson's behaviour; the
+    // helper made the topic standard so the lesson could be requested.
+    sqlx::query("UPDATE lessons SET tutoring_mode = 'socratic' WHERE id = ?")
+        .bind(&lesson_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
 
     let list = app.get(&format!("/api/v1/topics/{topic}/lessons")).await;
     assert_eq!(list.body["items"].as_array().unwrap().len(), 1);
@@ -1126,6 +1141,22 @@ async fn lesson_in_mode(mode: &str, grades: Vec<Vec<Step>>) -> (App, String) {
     scripts.extend(grades);
     let app = App::new(scripts).await;
     let topic = app.topic("F").await;
+    app.make_ready(&topic).await;
+    let r = app
+        .post(&format!("/api/v1/topics/{topic}/lessons"), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
+    let lesson = job["result"]["lesson_id"].as_str().unwrap().to_owned();
+    // A socratic lesson is only generated on the lesson step, which needs a
+    // whole skill map: the lesson is generated in standard mode and the mode
+    // is set afterwards, on the lesson (it snapshots it) and on the topic.
+    sqlx::query("UPDATE lessons SET tutoring_mode = ? WHERE id = ?")
+        .bind(mode)
+        .bind(&lesson)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     let r = app
         .call(
             Method::PATCH,
@@ -1134,13 +1165,6 @@ async fn lesson_in_mode(mode: &str, grades: Vec<Vec<Step>>) -> (App, String) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    app.make_ready(&topic).await;
-    let r = app
-        .post(&format!("/api/v1/topics/{topic}/lessons"), json!({}))
-        .await;
-    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
-    let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
-    let lesson = job["result"]["lesson_id"].as_str().unwrap().to_owned();
     (app, lesson)
 }
 

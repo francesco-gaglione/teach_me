@@ -491,11 +491,9 @@ async fn exercises_without_a_known_skill_and_other_kinds_write_no_evidence() {
         attempt_of("fc1", 1, json!({"rating": "good"}), None),
     )
     .await;
-    // Surprise checks and diagnostics have their own rules (tickets 35, 38).
-    for block in ["sc", "dg"] {
-        let stored = env.send(&lesson, open_attempt_on(block)).await;
-        assert_eq!(stored[0].outcome, Outcome::Correct, "{block} was graded");
-    }
+    // Diagnostics have their own rules (§7.4).
+    let stored = env.send(&lesson, open_attempt_on("dg")).await;
+    assert_eq!(stored[0].outcome, Outcome::Correct, "dg was graded");
     assert!(env.evidence_rows().is_empty());
 
     // An exercise with no skill at all.
@@ -506,6 +504,42 @@ async fn exercises_without_a_known_skill_and_other_kinds_write_no_evidence() {
     )
     .await;
     assert!(env.evidence_rows().is_empty());
+}
+
+#[tokio::test]
+async fn a_partial_surprise_check_fails_unprompted_and_clears_the_recheck() {
+    let env = LessonEnv::new(vec![say(&grade_json("partial", json!(null)))])
+        .await
+        .with_photo_skills()
+        .await;
+    {
+        let mut s = env.f.repo.0.lock().unwrap();
+        let skill = s.skill_trees[0]
+            .1
+            .iter_mut()
+            .flat_map(|b| b.skills.iter_mut())
+            .find(|k| k.key.as_str() == "stops")
+            .unwrap();
+        skill.level = domain::SkillLevel::new(2).unwrap();
+        skill.recheck_due_at = Some(at(10, 9));
+    }
+    let lesson = env.store_lesson(skilled_doc()).await;
+    env.send(&lesson, open_attempt_on("sc")).await;
+    let rows = env.evidence_rows();
+    assert_eq!(rows.len(), 1);
+    let e = &rows[0].evidence;
+    assert_eq!(
+        (e.source, e.result, e.recall, e.exercise_class),
+        (
+            EvidenceSource::SurpriseCheck,
+            EvidenceResult::Fail,
+            Recall::Unprompted,
+            ExerciseClass::Open
+        )
+    );
+    let skill = env.skill("stops");
+    assert_eq!(skill.level.get(), 1);
+    assert_eq!(skill.recheck_due_at, None);
 }
 
 fn open_attempt_on(block: &str) -> Value {

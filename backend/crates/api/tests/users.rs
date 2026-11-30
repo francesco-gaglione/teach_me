@@ -339,8 +339,11 @@ async fn the_llm_key_is_written_checked_and_never_read_back() {
 const AT: &str = "2026-11-09T14:00:00.000Z";
 
 async fn make_ready(h: &Harness, topic: &str) {
-    h.sql("UPDATE topics SET state = 'ready' WHERE id = ?", &[topic])
-        .await;
+    h.sql(
+        "UPDATE topics SET state = 'ready', tutoring_mode = 'standard' WHERE id = ?",
+        &[topic],
+    )
+    .await;
     h.sql(
         "INSERT INTO missions (topic_id, version, status, why, success_criteria, mission_constraints, \
          out_of_scope, created_at, confirmed_at) VALUES (?, 1, 'confirmed', 'w', '[\"c\"]', '[]', '[]', ?, ?)",

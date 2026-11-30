@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use domain::{
     AttemptEvidence, AttemptId, BranchStatus, Evidence, EvidenceId, EvidenceRecord,
     EvidenceRepository, EvidenceSource, EvidenceVerdict, ExerciseClass, LessonId, Probe, Recall,
-    RepositoryError, ReviewCardId, SessionKind, SessionRef, Skill, SkillBasis, SkillBranch,
-    SkillKey, SkillLevel, SkillRepository, SkillStatus, TopicId, UserId,
+    RecordSkill, RepositoryError, ReviewCardId, SessionKind, SessionRef, Skill, SkillBasis,
+    SkillBranch, SkillKey, SkillLevel, SkillRepository, SkillStatus, TopicId, UserId,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -129,6 +129,99 @@ fn skill_from_row(row: &SqliteRow) -> Result<Skill, RepositoryError> {
     })
 }
 
+/// The body of `save_version`, on a transaction the caller commits (only when
+/// it returns `true`).
+async fn save_version_in(
+    conn: &mut sqlx::SqliteConnection,
+    user: UserId,
+    topic: TopicId,
+    branches: &[SkillBranch],
+    version: u32,
+    mission_version: u32,
+    proposed_at: OffsetDateTime,
+) -> Result<bool, RepositoryError> {
+    let owned: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM topics WHERE id = ? AND user_id = ?")
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(storage)?;
+    if owned.is_none() {
+        return Err(RepositoryError::MissingParent);
+    }
+    // The transition comes first and decides: no row moved, nothing is
+    // written (the transaction is dropped, i.e. rolled back). `confirmed_at`
+    // is cleared here, which `transition_skills_state` cannot do.
+    let moved = sqlx::query(
+        "UPDATE topics SET skills_state = 'proposed', updated_at = ?, skills_version = ?, \
+         skills_proposed_at = ?, skills_confirmed_at = NULL, skills_mission_version = ? \
+         WHERE id = ? AND user_id = ? AND skills_state = 'generating'",
+    )
+    .bind(format_ts(proposed_at))
+    .bind(i64::from(version))
+    .bind(format_ts(proposed_at))
+    .bind(i64::from(mission_version))
+    .bind(topic.to_string())
+    .bind(user.to_string())
+    .execute(&mut *conn)
+    .await
+    .map_err(storage)?;
+    if moved.rows_affected() == 0 {
+        return Ok(false);
+    }
+    // Branches first: a skill may move to a branch that is new.
+    for branch in branches {
+        sqlx::query(
+            "INSERT INTO skill_branches (topic_id, user_id, key, name, position, status) \
+             VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (topic_id, key) DO UPDATE SET name = excluded.name, \
+             position = excluded.position",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(branch.key.as_str())
+        .bind(&branch.name)
+        .bind(i64::from(branch.position))
+        .bind(branch_status_str(branch.status))
+        .execute(&mut *conn)
+        .await
+        .map_err(write_error)?;
+    }
+    for branch in branches {
+        for skill in &branch.skills {
+            // The level columns are not in the `DO UPDATE`: a kept skill
+            // keeps what it has stored now, not what the job read earlier.
+            sqlx::query(
+                "INSERT INTO skills (topic_id, user_id, key, branch_key, name, description, \
+                 position, status, level, peak_level, estimated, level_changed_at, \
+                 recheck_due_at, last_demoted_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (topic_id, key) DO UPDATE SET branch_key = excluded.branch_key, \
+                 name = excluded.name, description = excluded.description, \
+                 position = excluded.position, status = excluded.status",
+            )
+            .bind(topic.to_string())
+            .bind(user.to_string())
+            .bind(skill.key.as_str())
+            .bind(branch.key.as_str())
+            .bind(&skill.name)
+            .bind(&skill.description)
+            .bind(i64::from(skill.position))
+            .bind(skill_status_str(skill.status))
+            .bind(i64::from(skill.level.get()))
+            .bind(i64::from(skill.peak_level.get()))
+            .bind(i64::from(skill.estimated))
+            .bind(skill.level_changed_at.map(format_ts))
+            .bind(skill.recheck_due_at.map(format_ts))
+            .bind(skill.last_demoted_at.map(format_ts))
+            .execute(&mut *conn)
+            .await
+            .map_err(write_error)?;
+        }
+    }
+    Ok(true)
+}
+
 #[async_trait]
 impl SkillRepository for SqliteSkillRepository {
     async fn replace_tree(
@@ -205,90 +298,103 @@ impl SkillRepository for SqliteSkillRepository {
         topic: TopicId,
         branches: &[SkillBranch],
         version: u32,
+        mission_version: u32,
         proposed_at: OffsetDateTime,
     ) -> Result<bool, RepositoryError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let owned: Option<(i64,)> =
-            sqlx::query_as("SELECT 1 FROM topics WHERE id = ? AND user_id = ?")
-                .bind(topic.to_string())
-                .bind(user.to_string())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-        if owned.is_none() {
-            return Err(RepositoryError::MissingParent);
-        }
-        // The transition comes first and decides: no row moved, nothing is
-        // written (the transaction is dropped, i.e. rolled back). `confirmed_at`
-        // is cleared here, which `transition_skills_state` cannot do.
-        let moved = sqlx::query(
-            "UPDATE topics SET skills_state = 'proposed', updated_at = ?, skills_version = ?, \
-             skills_proposed_at = ?, skills_confirmed_at = NULL \
-             WHERE id = ? AND user_id = ? AND skills_state = 'generating'",
+        let moved = save_version_in(
+            &mut tx,
+            user,
+            topic,
+            branches,
+            version,
+            mission_version,
+            proposed_at,
         )
-        .bind(format_ts(proposed_at))
-        .bind(i64::from(version))
-        .bind(format_ts(proposed_at))
-        .bind(topic.to_string())
-        .bind(user.to_string())
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
-        if moved.rows_affected() == 0 {
+        .await?;
+        if moved {
+            tx.commit().await.map_err(storage)?;
+        }
+        Ok(moved)
+    }
+
+    async fn save_backfill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[SkillBranch],
+        version: u32,
+        mission_version: u32,
+        proposed_at: OffsetDateTime,
+        assignments: &[RecordSkill],
+    ) -> Result<bool, RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let moved = save_version_in(
+            &mut tx,
+            user,
+            topic,
+            branches,
+            version,
+            mission_version,
+            proposed_at,
+        )
+        .await?;
+        if !moved {
             return Ok(false);
         }
-        // Branches first: a skill may move to a branch that is new.
-        for branch in branches {
+        // `save_version` keeps the levels of rows that exist; here the estimate
+        // wins, so a row left over from an earlier map gets it too.
+        for skill in branches.iter().flat_map(|b| &b.skills) {
             sqlx::query(
-                "INSERT INTO skill_branches (topic_id, user_id, key, name, position, status) \
-                 VALUES (?, ?, ?, ?, ?, ?) \
-                 ON CONFLICT (topic_id, key) DO UPDATE SET name = excluded.name, \
-                 position = excluded.position",
+                "UPDATE skills SET level = ?, peak_level = ?, estimated = ? \
+                 WHERE topic_id = ? AND key = ?",
             )
+            .bind(i64::from(skill.level.get()))
+            .bind(i64::from(skill.peak_level.get()))
+            .bind(i64::from(skill.estimated))
             .bind(topic.to_string())
-            .bind(user.to_string())
-            .bind(branch.key.as_str())
-            .bind(&branch.name)
-            .bind(i64::from(branch.position))
-            .bind(branch_status_str(branch.status))
+            .bind(skill.key.as_str())
             .execute(&mut *tx)
             .await
             .map_err(write_error)?;
         }
-        for branch in branches {
-            for skill in &branch.skills {
-                // The level columns are not in the `DO UPDATE`: a kept skill
-                // keeps what it has stored now, not what the job read earlier.
-                sqlx::query(
-                    "INSERT INTO skills (topic_id, user_id, key, branch_key, name, description, \
-                     position, status, level, peak_level, estimated, level_changed_at, \
-                     recheck_due_at, last_demoted_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-                     ON CONFLICT (topic_id, key) DO UPDATE SET branch_key = excluded.branch_key, \
-                     name = excluded.name, description = excluded.description, \
-                     position = excluded.position, status = excluded.status",
-                )
+        for a in assignments {
+            sqlx::query("UPDATE learning_records SET skill_key = ? WHERE id = ? AND topic_id = ?")
+                .bind(a.skill_key.as_str())
+                .bind(a.record_id.to_string())
                 .bind(topic.to_string())
-                .bind(user.to_string())
-                .bind(skill.key.as_str())
-                .bind(branch.key.as_str())
-                .bind(&skill.name)
-                .bind(&skill.description)
-                .bind(i64::from(skill.position))
-                .bind(skill_status_str(skill.status))
-                .bind(i64::from(skill.level.get()))
-                .bind(i64::from(skill.peak_level.get()))
-                .bind(i64::from(skill.estimated))
-                .bind(skill.level_changed_at.map(format_ts))
-                .bind(skill.recheck_due_at.map(format_ts))
-                .bind(skill.last_demoted_at.map(format_ts))
                 .execute(&mut *tx)
                 .await
                 .map_err(write_error)?;
-            }
+            // The card copies the record's key (`reviews.md` §2).
+            sqlx::query(
+                "UPDATE review_cards SET skill_key = ? WHERE record_id = ? AND topic_id = ?",
+            )
+            .bind(a.skill_key.as_str())
+            .bind(a.record_id.to_string())
+            .bind(topic.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(write_error)?;
         }
         tx.commit().await.map_err(storage)?;
         Ok(true)
+    }
+
+    async fn built_from_mission(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Option<u32>, RepositoryError> {
+        let row: Option<(Option<i64>,)> = sqlx::query_as(
+            "SELECT skills_mission_version FROM topics WHERE id = ? AND user_id = ?",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(row.and_then(|(v,)| v).and_then(|v| u32::try_from(v).ok()))
     }
 
     async fn branches(
@@ -559,6 +665,8 @@ fn evidence_from_row(row: &SqliteRow) -> Result<EvidenceRecord, RepositoryError>
         card_id: opt_uuid(row, "card_id")?.map(ReviewCardId::new),
         level_before: level_of(row, "level_before", &id_raw)?,
         level_after: level_of(row, "level_after", &id_raw)?,
+        previous_level_changed_at: opt_ts(row, "previous_level_changed_at")?,
+        previous_last_demoted_at: opt_ts(row, "previous_last_demoted_at")?,
     })
 }
 
@@ -569,8 +677,9 @@ macro_rules! evidence_insert {
         concat!(
             "INSERT INTO skill_evidence (id, topic_id, user_id, skill_key, source, verdict, \
              result, recall, exercise_class, probe, session_kind, session_id, lesson_id, \
-             block_id, attempt_id, slot_id, card_id, level_before, level_after, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             block_id, attempt_id, slot_id, card_id, level_before, level_after, created_at, \
+             previous_level_changed_at, previous_last_demoted_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             $tail
         )
     };
@@ -614,42 +723,31 @@ fn bind_evidence<'q>(
         .bind(record.card_id.map(|v| v.to_string()))
         .bind(i64::from(record.level_before.get()))
         .bind(i64::from(record.level_after.get()))
-        .bind(format_ts(e.created_at)))
+        .bind(format_ts(e.created_at))
+        .bind(record.previous_level_changed_at.map(format_ts))
+        .bind(record.previous_last_demoted_at.map(format_ts)))
 }
 
-#[async_trait]
-impl EvidenceRepository for SqliteEvidenceRepository {
-    async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError> {
-        bind_evidence(sqlx::query(evidence_insert!("")), user, record)?
-            .execute(&self.pool)
-            .await
-            .map_err(constraint)?;
-        Ok(())
-    }
-
-    async fn insert_for_attempt(
+impl SqliteEvidenceRepository {
+    /// Inserts the evidence (`insert_sql` skips a row already counted) and
+    /// moves the skill in one transaction, only if the stored skill still
+    /// matches `basis`.
+    async fn insert_guarded(
         &self,
         user: UserId,
         record: &EvidenceRecord,
         basis: &SkillBasis,
         skill: &Skill,
+        insert_sql: &'static str,
     ) -> Result<AttemptEvidence, RepositoryError> {
-        if skill.key != record.skill_key || record.attempt_id.is_none() {
+        if skill.key != record.skill_key {
             return Err(RepositoryError::RuleViolated);
         }
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        // The target repeats the partial index's WHERE, as SQLite requires; a
-        // conflict on the id or a CHECK is still an error, never swallowed.
-        let inserted = bind_evidence(
-            sqlx::query(evidence_insert!(
-                " ON CONFLICT (attempt_id) WHERE attempt_id IS NOT NULL DO NOTHING"
-            )),
-            user,
-            record,
-        )?
-        .execute(&mut *tx)
-        .await
-        .map_err(constraint)?;
+        let inserted = bind_evidence(sqlx::query(insert_sql), user, record)?
+            .execute(&mut *tx)
+            .await
+            .map_err(constraint)?;
         if inserted.rows_affected() == 0 {
             return Ok(AttemptEvidence::AlreadyRecorded);
         }
@@ -658,8 +756,9 @@ impl EvidenceRepository for SqliteEvidenceRepository {
         // count includes the row just inserted in this transaction.
         let moved = sqlx::query(
             "UPDATE skills SET level = ?, peak_level = ?, level_changed_at = ?, \
-             recheck_due_at = ? WHERE topic_id = ? AND user_id = ? AND key = ? \
+             recheck_due_at = ?, last_demoted_at = ? WHERE topic_id = ? AND user_id = ? AND key = ? \
              AND level = ? AND peak_level = ? AND level_changed_at IS ? AND recheck_due_at IS ? \
+             AND last_demoted_at IS ? \
              AND (SELECT COUNT(*) FROM skill_evidence \
                   WHERE topic_id = ? AND user_id = ? AND skill_key = ?) = ?",
         )
@@ -667,6 +766,7 @@ impl EvidenceRepository for SqliteEvidenceRepository {
         .bind(i64::from(skill.peak_level.get()))
         .bind(skill.level_changed_at.map(format_ts))
         .bind(skill.recheck_due_at.map(format_ts))
+        .bind(skill.last_demoted_at.map(format_ts))
         .bind(record.topic_id.to_string())
         .bind(user.to_string())
         .bind(skill.key.as_str())
@@ -674,6 +774,7 @@ impl EvidenceRepository for SqliteEvidenceRepository {
         .bind(i64::from(basis.peak_level.get()))
         .bind(basis.level_changed_at.map(format_ts))
         .bind(basis.recheck_due_at.map(format_ts))
+        .bind(basis.last_demoted_at.map(format_ts))
         .bind(record.topic_id.to_string())
         .bind(user.to_string())
         .bind(skill.key.as_str())
@@ -701,6 +802,160 @@ impl EvidenceRepository for SqliteEvidenceRepository {
         }
         tx.commit().await.map_err(storage)?;
         Ok(AttemptEvidence::Written)
+    }
+}
+
+#[async_trait]
+impl EvidenceRepository for SqliteEvidenceRepository {
+    async fn insert(&self, user: UserId, record: &EvidenceRecord) -> Result<(), RepositoryError> {
+        bind_evidence(sqlx::query(evidence_insert!("")), user, record)?
+            .execute(&self.pool)
+            .await
+            .map_err(constraint)?;
+        Ok(())
+    }
+
+    async fn insert_for_attempt(
+        &self,
+        user: UserId,
+        record: &EvidenceRecord,
+        basis: &SkillBasis,
+        skill: &Skill,
+    ) -> Result<AttemptEvidence, RepositoryError> {
+        if record.attempt_id.is_none() {
+            return Err(RepositoryError::RuleViolated);
+        }
+        // The target repeats the partial index's WHERE, as SQLite requires; a
+        // conflict on the id or a CHECK is still an error, never swallowed.
+        self.insert_guarded(
+            user,
+            record,
+            basis,
+            skill,
+            evidence_insert!(" ON CONFLICT (attempt_id) WHERE attempt_id IS NOT NULL DO NOTHING"),
+        )
+        .await
+    }
+
+    async fn insert_for_review(
+        &self,
+        user: UserId,
+        record: &EvidenceRecord,
+        basis: &SkillBasis,
+        skill: &Skill,
+    ) -> Result<AttemptEvidence, RepositoryError> {
+        if record.evidence.source != EvidenceSource::Review || record.card_id.is_none() {
+            return Err(RepositoryError::RuleViolated);
+        }
+        // The id is the id of the review log: the same vote never counts twice.
+        self.insert_guarded(
+            user,
+            record,
+            basis,
+            skill,
+            evidence_insert!(" ON CONFLICT (id) DO NOTHING"),
+        )
+        .await
+    }
+
+    async fn insert_for_chat(
+        &self,
+        user: UserId,
+        record: &EvidenceRecord,
+        basis: &SkillBasis,
+        skill: &Skill,
+    ) -> Result<AttemptEvidence, RepositoryError> {
+        if !matches!(
+            record.evidence.session,
+            Some(SessionRef {
+                kind: SessionKind::Chat,
+                ..
+            })
+        ) {
+            return Err(RepositoryError::RuleViolated);
+        }
+        // The id is the id of the learner's answer: it never counts twice.
+        self.insert_guarded(
+            user,
+            record,
+            basis,
+            skill,
+            evidence_insert!(" ON CONFLICT (id) DO NOTHING"),
+        )
+        .await
+    }
+
+    async fn undo_review(&self, user: UserId, id: EvidenceId) -> Result<bool, RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let Some(row) = sqlx::query(
+            "SELECT topic_id, skill_key, level_before, level_after, created_at, \
+             previous_level_changed_at, previous_last_demoted_at FROM skill_evidence \
+             WHERE id = ? AND user_id = ? AND source = 'review'",
+        )
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?
+        else {
+            return Ok(false);
+        };
+        let raw = id.to_string();
+        let level_before = level_of(&row, "level_before", &raw)?;
+        let level_after = level_of(&row, "level_after", &raw)?;
+        let topic: String = row.try_get("topic_id").map_err(storage)?;
+        let created_at: String = row.try_get("created_at").map_err(storage)?;
+        sqlx::query("DELETE FROM skill_evidence WHERE id = ? AND user_id = ?")
+            .bind(&raw)
+            .bind(user.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        if level_after < level_before {
+            // A demotion sets both timestamps to the evidence's time, so a
+            // skill that still carries them and the lowered level has not
+            // changed since (a down-up-down sequence would differ in
+            // `level_changed_at`). When the guard misses, only the row goes.
+            sqlx::query(
+                "UPDATE skills SET level = ?, level_changed_at = ?, last_demoted_at = ? \
+                 WHERE topic_id = ? AND user_id = ? AND key = ? AND level = ? \
+                 AND level_changed_at = ? AND last_demoted_at = ?",
+            )
+            .bind(i64::from(level_before.get()))
+            .bind(opt_ts(&row, "previous_level_changed_at")?.map(format_ts))
+            .bind(opt_ts(&row, "previous_last_demoted_at")?.map(format_ts))
+            .bind(&topic)
+            .bind(user.to_string())
+            .bind(row.try_get::<String, _>("skill_key").map_err(storage)?)
+            .bind(i64::from(level_after.get()))
+            .bind(&created_at)
+            .bind(&created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(constraint)?;
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(true)
+    }
+
+    async fn last_surprise_check_at(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        kind: SessionKind,
+    ) -> Result<Option<OffsetDateTime>, RepositoryError> {
+        // Timestamps are stored in one fixed-width format, so MAX is the latest.
+        let last: Option<String> = sqlx::query_scalar(
+            "SELECT MAX(created_at) FROM skill_evidence WHERE topic_id = ? AND user_id = ? \
+             AND source = 'surprise_check' AND session_kind = ?",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(session_kind_str(kind))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(storage)?;
+        last.as_deref().map(parse_ts).transpose()
     }
 
     async fn list_for_skill(
@@ -854,6 +1109,8 @@ mod tests {
             card_id: None,
             level_before: SkillLevel::new(1).unwrap(),
             level_after: SkillLevel::new(2).unwrap(),
+            previous_level_changed_at: None,
+            previous_last_demoted_at: None,
         }
     }
 
@@ -944,7 +1201,7 @@ mod tests {
         let at = datetime!(2026-11-12 10:00 UTC);
         let applied = f
             .skills
-            .save_version(ALICE, topic_id(1), &version_two(), 2, at)
+            .save_version(ALICE, topic_id(1), &version_two(), 2, 1, at)
             .await
             .unwrap();
         assert!(applied);
@@ -954,6 +1211,21 @@ mod tests {
         assert_eq!(topic.skills_version, Some(2));
         assert_eq!(topic.skills_proposed_at, Some(at));
         assert_eq!(topic.skills_confirmed_at, None);
+        // The stamp is written with the map and read back through the port.
+        assert_eq!(
+            f.skills
+                .built_from_mission(ALICE, topic_id(1))
+                .await
+                .unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            f.skills
+                .built_from_mission(bob(), topic_id(1))
+                .await
+                .unwrap(),
+            None
+        );
 
         let stored = f.skills.branches(ALICE, topic_id(1)).await.unwrap();
         assert_eq!(stored.len(), 1);
@@ -992,7 +1264,7 @@ mod tests {
 
         let applied = f
             .skills
-            .save_version(ALICE, topic_id(1), &version_two(), 2, at)
+            .save_version(ALICE, topic_id(1), &version_two(), 2, 1, at)
             .await
             .unwrap();
         assert!(!applied);
@@ -1004,7 +1276,7 @@ mod tests {
         // Another user's topic is not theirs to write.
         assert!(matches!(
             f.skills
-                .save_version(bob(), topic_id(1), &version_two(), 2, at)
+                .save_version(bob(), topic_id(1), &version_two(), 2, 1, at)
                 .await,
             Err(RepositoryError::MissingParent)
         ));
@@ -1020,7 +1292,7 @@ mod tests {
         let at = datetime!(2026-11-12 10:00 UTC);
         let err = f
             .skills
-            .save_version(ALICE, topic_id(1), &branches, 2, at)
+            .save_version(ALICE, topic_id(1), &branches, 2, 1, at)
             .await;
         assert!(matches!(err, Err(RepositoryError::Duplicate)), "{err:?}");
         let topic = f.topics.get(ALICE, topic_id(1)).await.unwrap().unwrap();
@@ -1672,6 +1944,321 @@ mod tests {
                 .list_for_skill(ALICE, topic_id(1), &key("s0"))
                 .await,
             Err(RepositoryError::Storage(_))
+        ));
+    }
+
+    /// A review `again` on skill `s0` of topic 1 that lowers it from 3 to 2,
+    /// written through the port; returns the id of the evidence.
+    async fn demoting_review(f: &Fixture, at: OffsetDateTime) -> EvidenceId {
+        seeded(f, domain::SkillsState::Proposed).await;
+        let mut skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        skill.level = SkillLevel::new(3).unwrap();
+        skill.peak_level = SkillLevel::new(3).unwrap();
+        skill.level_changed_at = Some(datetime!(2026-11-05 10:00 UTC));
+        skill.last_demoted_at = Some(datetime!(2026-11-01 10:00 UTC));
+        sqlx::query(
+            "UPDATE skills SET level = 3, peak_level = 3, level_changed_at = ?, last_demoted_at = ? WHERE key = 's0'",
+        )
+        .bind(format_ts(skill.level_changed_at.unwrap()))
+        .bind(format_ts(skill.last_demoted_at.unwrap()))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let basis = SkillBasis::of(&skill, 0);
+        let mut r = record(
+            9,
+            1,
+            "s0",
+            EvidenceSource::Review,
+            EvidenceVerdict::Again,
+            0,
+        );
+        r.evidence.created_at = at;
+        r.card_id = Some(ReviewCardId::new(Uuid::from_u128(40)));
+        r.lesson_id = None;
+        r.block_id = None;
+        r.slot_id = None;
+        r.level_before = SkillLevel::new(3).unwrap();
+        r.level_after = SkillLevel::new(2).unwrap();
+        r.previous_level_changed_at = skill.level_changed_at;
+        r.previous_last_demoted_at = skill.last_demoted_at;
+        let mut moved = skill.clone();
+        moved.level = SkillLevel::new(2).unwrap();
+        moved.level_changed_at = Some(at);
+        moved.last_demoted_at = Some(at);
+        assert_eq!(
+            f.evidence
+                .insert_for_review(ALICE, &r, &basis, &moved)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        // The same vote again writes nothing.
+        assert_eq!(
+            f.evidence
+                .insert_for_review(ALICE, &r, &SkillBasis::of(&moved, 1), &moved)
+                .await
+                .unwrap(),
+            AttemptEvidence::AlreadyRecorded
+        );
+        r.id
+    }
+
+    #[tokio::test]
+    async fn a_review_demotion_keeps_the_previous_values_on_the_row() {
+        let f = fixture().await;
+        let at = datetime!(2026-11-10 10:00 UTC);
+        let id = demoting_review(&f, at).await;
+        let rows = f
+            .evidence
+            .list_for_skill(ALICE, topic_id(1), &key("s0"))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert!(rows[0].demoted());
+        assert_eq!(
+            (
+                rows[0].previous_level_changed_at,
+                rows[0].previous_last_demoted_at
+            ),
+            (
+                Some(datetime!(2026-11-05 10:00 UTC)),
+                Some(datetime!(2026-11-01 10:00 UTC))
+            )
+        );
+        let s = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (s.level.get(), s.level_changed_at, s.last_demoted_at),
+            (2, Some(at), Some(at))
+        );
+        // A review row is not an attempt row: a record that is not a review is refused.
+        let mut not_review = rows[0].clone();
+        not_review.evidence.source = EvidenceSource::Exercise;
+        assert!(matches!(
+            f.evidence
+                .insert_for_review(ALICE, &not_review, &SkillBasis::of(s, 1), s)
+                .await,
+            Err(RepositoryError::RuleViolated)
+        ));
+    }
+
+    #[tokio::test]
+    async fn undoing_a_review_demotion_restores_the_skill_with_the_delete() {
+        let f = fixture().await;
+        let id = demoting_review(&f, datetime!(2026-11-10 10:00 UTC)).await;
+        assert!(f.evidence.undo_review(ALICE, id).await.unwrap());
+        assert_eq!(count(&f.pool, "skill_evidence").await, 0);
+        let s = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (
+                s.level.get(),
+                s.peak_level.get(),
+                s.level_changed_at,
+                s.last_demoted_at
+            ),
+            (
+                3,
+                3,
+                Some(datetime!(2026-11-05 10:00 UTC)),
+                Some(datetime!(2026-11-01 10:00 UTC))
+            )
+        );
+        // A second undo finds nothing.
+        assert!(!f.evidence.undo_review(ALICE, id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn undoing_after_a_later_level_change_only_deletes_the_row() {
+        let f = fixture().await;
+        let id = demoting_review(&f, datetime!(2026-11-10 10:00 UTC)).await;
+        // The skill climbed back to 3 and was demoted again since.
+        sqlx::query(
+            "UPDATE skills SET level = 2, level_changed_at = ?, last_demoted_at = ? WHERE key = 's0'",
+        )
+        .bind(format_ts(datetime!(2026-11-20 10:00 UTC)))
+        .bind(format_ts(datetime!(2026-11-20 10:00 UTC)))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        assert!(f.evidence.undo_review(ALICE, id).await.unwrap());
+        assert_eq!(count(&f.pool, "skill_evidence").await, 0);
+        let s = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (s.level.get(), s.level_changed_at, s.last_demoted_at),
+            (
+                2,
+                Some(datetime!(2026-11-20 10:00 UTC)),
+                Some(datetime!(2026-11-20 10:00 UTC))
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn another_user_cannot_undo_a_review_evidence() {
+        let f = fixture().await;
+        let id = demoting_review(&f, datetime!(2026-11-10 10:00 UTC)).await;
+        assert!(!f.evidence.undo_review(bob(), id).await.unwrap());
+        assert_eq!(count(&f.pool, "skill_evidence").await, 1);
+    }
+
+    /// A review row on `s0` that lowers nothing (inside the demotion window).
+    fn kept_level_review(skill: &Skill) -> EvidenceRecord {
+        let mut r = record(
+            11,
+            1,
+            "s0",
+            EvidenceSource::Review,
+            EvidenceVerdict::Again,
+            0,
+        );
+        r.card_id = Some(ReviewCardId::new(Uuid::from_u128(41)));
+        r.level_before = skill.level;
+        r.level_after = skill.level;
+        r
+    }
+
+    #[tokio::test]
+    async fn undoing_a_review_that_lowered_nothing_deletes_it_and_leaves_the_skill() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let mut skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        skill.level = SkillLevel::new(2).unwrap();
+        skill.peak_level = skill.level;
+        skill.last_demoted_at = Some(datetime!(2026-11-09 08:00 UTC));
+        skill.level_changed_at = Some(datetime!(2026-11-09 08:00 UTC));
+        f.skills
+            .update_skill(ALICE, topic_id(1), &skill)
+            .await
+            .unwrap();
+        let basis = SkillBasis::of(&skill, 0);
+        let r = kept_level_review(&skill);
+        assert_eq!(
+            f.evidence
+                .insert_for_review(ALICE, &r, &basis, &skill)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        assert!(f.evidence.undo_review(ALICE, r.id).await.unwrap());
+        assert_eq!(count(&f.pool, "skill_evidence").await, 0);
+        let s = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert_eq!(
+            (s.level, s.level_changed_at, s.last_demoted_at),
+            (skill.level, skill.level_changed_at, skill.last_demoted_at)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_review_write_stores_nothing() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        let r = kept_level_review(&skill);
+        // The basis says two rows exist on the skill; none does.
+        let stale = SkillBasis::of(&skill, 2);
+        assert_eq!(
+            f.evidence
+                .insert_for_review(ALICE, &r, &stale, &skill)
+                .await
+                .unwrap(),
+            AttemptEvidence::Stale
+        );
+        assert_eq!(count(&f.pool, "skill_evidence").await, 0);
+    }
+
+    fn surprise(n: u128, topic: u128, kind: SessionKind, secs: i64) -> EvidenceRecord {
+        let mut r = record(
+            n,
+            topic,
+            "s0",
+            EvidenceSource::SurpriseCheck,
+            EvidenceVerdict::Incorrect,
+            secs,
+        );
+        r.evidence.session = Some(SessionRef {
+            kind,
+            id: Uuid::from_u128(500 + n),
+        });
+        r.level_after = r.level_before;
+        r
+    }
+
+    #[tokio::test]
+    async fn the_last_surprise_check_is_the_latest_one_of_that_session_kind() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let last = |user, topic, kind| {
+            let evidence = &f.evidence;
+            async move {
+                evidence
+                    .last_surprise_check_at(user, topic_id(topic), kind)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(last(ALICE, 1, SessionKind::Chat).await, None);
+        let rows = [
+            surprise(1, 1, SessionKind::Chat, 10),
+            surprise(2, 1, SessionKind::Chat, 30),
+            surprise(3, 1, SessionKind::Lesson, 50),
+            // Other sources in a chat, and the other topic's checks, do not count.
+            record(
+                4,
+                1,
+                "s0",
+                EvidenceSource::Exercise,
+                EvidenceVerdict::Correct,
+                70,
+            ),
+            surprise(5, 2, SessionKind::Chat, 90),
+        ];
+        for mut r in rows {
+            if r.id.as_uuid() == Uuid::from_u128(4) {
+                r.evidence.session = Some(SessionRef {
+                    kind: SessionKind::Chat,
+                    id: Uuid::from_u128(600),
+                });
+            }
+            f.evidence.insert(ALICE, &r).await.unwrap();
+        }
+        let at = |secs| datetime!(2026-11-09 10:00 UTC) + time::Duration::seconds(secs);
+        assert_eq!(last(ALICE, 1, SessionKind::Chat).await, Some(at(30)));
+        assert_eq!(last(ALICE, 1, SessionKind::Lesson).await, Some(at(50)));
+        assert_eq!(last(ALICE, 2, SessionKind::Lesson).await, None);
+        // Another user sees nothing of alice's topic.
+        assert_eq!(last(bob(), 1, SessionKind::Chat).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_chat_answer_counts_once_by_its_id() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        let r = surprise(21, 1, SessionKind::Chat, 0);
+        let basis = SkillBasis::of(&skill, 0);
+        assert_eq!(
+            f.evidence
+                .insert_for_chat(ALICE, &r, &basis, &skill)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        assert_eq!(
+            f.evidence
+                .insert_for_chat(ALICE, &r, &SkillBasis::of(&skill, 1), &skill)
+                .await
+                .unwrap(),
+            AttemptEvidence::AlreadyRecorded
+        );
+        assert_eq!(count(&f.pool, "skill_evidence").await, 1);
+        // A lesson session is not a chat answer.
+        let lesson = surprise(22, 1, SessionKind::Lesson, 0);
+        assert!(matches!(
+            f.evidence
+                .insert_for_chat(ALICE, &lesson, &SkillBasis::of(&skill, 1), &skill)
+                .await,
+            Err(RepositoryError::RuleViolated)
         ));
     }
 }

@@ -502,7 +502,7 @@ async fn generation_needs_a_ready_topic_and_no_active_generation() {
 
 // ----------------------------------------------------------- skills
 
-fn skill_tree() -> domain::SkillTree {
+pub(super) fn skill_tree() -> domain::SkillTree {
     let title = domain::TopicTitle::parse("Fotografia").unwrap();
     let draft = |k: &str| domain::SkillDraft {
         key: k.into(),
@@ -516,7 +516,7 @@ fn skill_tree() -> domain::SkillTree {
     .unwrap()
 }
 
-fn with_skill_keys(mut plan: Value, keys: &[&str]) -> Value {
+pub(super) fn with_skill_keys(mut plan: Value, keys: &[&str]) -> Value {
     for (i, c) in plan["concepts"]
         .as_array_mut()
         .unwrap()

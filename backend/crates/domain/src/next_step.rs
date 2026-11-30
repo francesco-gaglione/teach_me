@@ -50,6 +50,8 @@ pub enum NextStepReason {
     ReviewsDue,
     RecheckDue,
     BranchStart,
+    /// A diagnostic whose branch has skills still estimated by the backfill.
+    EstimatesToConfirm,
     SkillsBelowTarget,
     BranchReady,
     TopicReady,
@@ -69,6 +71,7 @@ impl NextStepReason {
             Self::ReviewsDue => "reviews_due",
             Self::RecheckDue => "recheck_due",
             Self::BranchStart => "branch_start",
+            Self::EstimatesToConfirm => "estimates_to_confirm",
             Self::SkillsBelowTarget => "skills_below_target",
             Self::BranchReady => "branch_ready",
             Self::TopicReady => "topic_ready",
@@ -78,6 +81,40 @@ impl NextStepReason {
             Self::AllDone => "all_done",
             Self::StandardMode => "standard_mode",
         }
+    }
+}
+
+impl NextStepKind {
+    /// Parses the wire name; `None` for anything the contract does not list.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "confirm_skills" => Self::ConfirmSkills,
+            "reviews" => Self::Reviews,
+            "recheck" => Self::Recheck,
+            "diagnostic" => Self::Diagnostic,
+            "lesson" => Self::Lesson,
+            "branch_assessment" => Self::BranchAssessment,
+            "final_assessment" => Self::FinalAssessment,
+            "wait" => Self::Wait,
+            "completed" => Self::Completed,
+            "unguided" => Self::Unguided,
+            _ => return None,
+        })
+    }
+
+    /// Whether `start` can ever begin it (`skills.md` §10 check 1): the
+    /// other kinds are screens or waits, not actions.
+    #[must_use]
+    pub const fn is_startable(self) -> bool {
+        matches!(
+            self,
+            Self::Recheck
+                | Self::Diagnostic
+                | Self::Lesson
+                | Self::BranchAssessment
+                | Self::FinalAssessment
+        )
     }
 }
 
@@ -290,6 +327,57 @@ fn latest_failure(input: &NextStepInput<'_>, scope: &AssessmentScope) -> Option<
         .max()
 }
 
+/// Whether the final assessment can be started now (`skills.md` §3, §7.8);
+/// reviews due are ignored on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalAvailability {
+    Locked,
+    Available,
+    Cooldown { available_at: OffsetDateTime },
+}
+
+/// The one rule behind `SkillMap.final_assessment.status` and the standard
+/// mode's `start`: every active skill at target and, in socratic mode, every
+/// branch with an active skill passed, then the cooldown of the last failed
+/// final assessment. `skills_confirmed` is false while the map is not the
+/// confirmed one (socratic only: standard mode needs no confirmation).
+#[must_use]
+pub fn final_availability(
+    mode: TopicMode,
+    skills_confirmed: bool,
+    branches: &[SkillBranch],
+    target: TargetLevel,
+    failed: &[FailedAssessment],
+    now: OffsetDateTime,
+) -> FinalAvailability {
+    let socratic = mode == TopicMode::Socratic;
+    if socratic && !skills_confirmed {
+        return FinalAvailability::Locked;
+    }
+    let all_skills: Vec<Skill> = branches.iter().flat_map(active).cloned().collect();
+    if !all_at_target(&all_skills, target.level()) {
+        return FinalAvailability::Locked;
+    }
+    if socratic
+        && branches
+            .iter()
+            .any(|b| active(b).next().is_some() && b.status != BranchStatus::Passed)
+    {
+        return FinalAvailability::Locked;
+    }
+    let latest = failed
+        .iter()
+        .filter(|f| f.scope == AssessmentScope::Final)
+        .map(|f| f.ended_at)
+        .max();
+    match latest.map(|ended| assessment_retry(&all_skills, target.level(), ended, now)) {
+        Some(AssessmentRetry::CoolingDown { available_at }) => {
+            FinalAvailability::Cooldown { available_at }
+        }
+        _ => FinalAvailability::Available,
+    }
+}
+
 /// Rule 6 for the current branch.
 fn branch_step(input: &NextStepInput<'_>, branch: &SkillBranch) -> NextStep {
     let target = input.target.level();
@@ -306,8 +394,15 @@ fn branch_step(input: &NextStepInput<'_>, branch: &SkillBranch) -> NextStep {
         None => AssessmentRetry::SkillsBelowTarget,
     };
     let (mut s, lesson_kind) = if diagnosis_pending && branch.status != BranchStatus::Passed {
+        // §9 rule 6: estimated skills (an existing topic after the backfill)
+        // are confirmed by the diagnostic, which says so.
+        let reason = if skills.iter().any(|s| s.estimated) {
+            NextStepReason::EstimatesToConfirm
+        } else {
+            NextStepReason::BranchStart
+        };
         (
-            step(NextStepKind::Diagnostic, NextStepReason::BranchStart, BOTH),
+            step(NextStepKind::Diagnostic, reason, BOTH),
             OpenLessonKind::Diagnostic,
         )
     } else {
@@ -385,7 +480,16 @@ fn open_lesson(
     input
         .open_lessons
         .iter()
-        .filter(|l| l.branch_key.as_ref() == branch && l.kind == kind)
+        .filter(|l| {
+            l.kind == kind
+                && (l.branch_key.as_ref() == branch
+                    // Interim rule until lessons store their branch (ticket
+                    // 38): a learning lesson with no branch is offered on a
+                    // lesson step of any branch.
+                    || (kind == OpenLessonKind::Learning
+                        && l.branch_key.is_none()
+                        && branch.is_some()))
+        })
         .max_by_key(|l| l.created_at)
         .map(|l| l.lesson_id)
 }
@@ -935,6 +1039,27 @@ mod tests {
     }
 
     #[test]
+    fn learning_lesson_without_branch_is_offered_on_any_branch_lesson_step() {
+        use OpenLessonKind::{Diagnostic as Di, Learning as Le};
+        let mut fx = Fx::new(vec![
+            branch("a", 0, Passed, &[4]),
+            branch("b", 1, Learning, &[1]),
+        ]);
+        fx.open.push(open_of(None, Le, 1, NOW));
+        let s = fx.step();
+        assert_eq!(s.kind, NextStepKind::Lesson);
+        assert_eq!(s.lesson_id, Some(lesson(1)));
+        // Only learning lessons: a branchless one of another kind is not.
+        let mut fx = Fx::new(vec![branch("a", 0, Learning, &[1])]);
+        fx.open.push(open_of(None, Di, 2, NOW));
+        assert_eq!(fx.step().lesson_id, None);
+        // And not on a diagnostic step.
+        let mut fx = Fx::new(vec![branch("a", 0, NotStarted, &[0])]);
+        fx.open.push(open_of(None, Le, 3, NOW));
+        assert_eq!(fx.step().lesson_id, None);
+    }
+
+    #[test]
     fn most_recent_open_lesson_wins() {
         let mut fx = Fx::new(vec![branch("a", 0, Learning, &[1])]);
         fx.open.push(open_of(
@@ -1029,6 +1154,30 @@ mod tests {
             ended_at: NOW - Duration::hours(1),
         });
         assert_eq!(fx.step().kind, NextStepKind::Lesson);
+    }
+
+    #[test]
+    fn diagnostic_with_an_estimated_skill_says_estimates_to_confirm() {
+        // Started branch, one skill estimated: the diagnostic confirms it.
+        let mut b = branch("a", 0, Learning, &[3, 2]);
+        b.skills[1].estimated = true;
+        let s = Fx::new(vec![b]).step();
+        assert_eq!(
+            kr(&s),
+            (NextStepKind::Diagnostic, NextStepReason::EstimatesToConfirm)
+        );
+        assert_eq!(s.reason.as_str(), "estimates_to_confirm");
+        assert_eq!(s.via, BOTH);
+
+        // Not started and nothing estimated: still branch_start.
+        let s = Fx::new(vec![branch("a", 0, NotStarted, &[0])]).step();
+        assert_eq!(s.reason, NextStepReason::BranchStart);
+
+        // A retired estimated skill does not count.
+        let mut b = branch("a", 0, NotStarted, &[0, 0]);
+        b.skills[1].estimated = true;
+        b.skills[1].status = SkillStatus::Retired;
+        assert_eq!(Fx::new(vec![b]).step().reason, NextStepReason::BranchStart);
     }
 
     #[test]
@@ -1153,5 +1302,114 @@ mod tests {
         assert_eq!(fx.step().kind, NextStepKind::BranchAssessment);
         fx.target = TargetLevel::Five;
         assert_eq!(fx.step().kind, NextStepKind::Lesson);
+    }
+
+    #[test]
+    fn kind_names_round_trip_and_only_actions_are_startable() {
+        for k in [
+            NextStepKind::ConfirmSkills,
+            NextStepKind::Reviews,
+            NextStepKind::Recheck,
+            NextStepKind::Diagnostic,
+            NextStepKind::Lesson,
+            NextStepKind::BranchAssessment,
+            NextStepKind::FinalAssessment,
+            NextStepKind::Wait,
+            NextStepKind::Completed,
+            NextStepKind::Unguided,
+        ] {
+            assert_eq!(NextStepKind::parse(k.as_str()), Some(k));
+        }
+        assert_eq!(NextStepKind::parse("nope"), None);
+        assert!(NextStepKind::Lesson.is_startable());
+        assert!(NextStepKind::FinalAssessment.is_startable());
+        assert!(!NextStepKind::Wait.is_startable());
+        assert!(!NextStepKind::Unguided.is_startable());
+    }
+
+    fn avail(
+        mode: TopicMode,
+        confirmed: bool,
+        branches: &[SkillBranch],
+        failed: &[FinalFailure],
+    ) -> FinalAvailability {
+        let failed: Vec<FailedAssessment> = failed
+            .iter()
+            .map(|f| FailedAssessment {
+                scope: f.0.clone(),
+                ended_at: f.1,
+            })
+            .collect();
+        final_availability(mode, confirmed, branches, TargetLevel::Four, &failed, NOW)
+    }
+    type FinalFailure = (AssessmentScope, OffsetDateTime);
+
+    #[test]
+    fn final_availability_socratic_needs_skills_at_target_and_every_branch_passed() {
+        let s = TopicMode::Socratic;
+        let passed = [
+            branch("a", 0, Passed, &[4]),
+            branch("b", 1, Passed, &[4, 5]),
+        ];
+        assert_eq!(avail(s, true, &passed, &[]), FinalAvailability::Available);
+        // A skill below target.
+        let low = [
+            branch("a", 0, Passed, &[4]),
+            branch("b", 1, Passed, &[4, 3]),
+        ];
+        assert_eq!(avail(s, true, &low, &[]), FinalAvailability::Locked);
+        // A branch not passed, skills at target.
+        let open = [
+            branch("a", 0, Passed, &[4]),
+            branch("b", 1, AssessmentReady, &[4]),
+        ];
+        assert_eq!(avail(s, true, &open, &[]), FinalAvailability::Locked);
+        // The map is not confirmed.
+        assert_eq!(avail(s, false, &passed, &[]), FinalAvailability::Locked);
+        // No active skill at all.
+        assert_eq!(avail(s, true, &[], &[]), FinalAvailability::Locked);
+        // A branch with only retired skills does not hold it back.
+        let mut empty = branch("c", 2, NotStarted, &[0]);
+        empty.skills[0].status = SkillStatus::Retired;
+        let with_empty = [branch("a", 0, Passed, &[4]), empty];
+        assert_eq!(
+            avail(s, true, &with_empty, &[]),
+            FinalAvailability::Available
+        );
+    }
+
+    #[test]
+    fn final_availability_standard_needs_the_skills_alone() {
+        let st = TopicMode::Standard;
+        let open = [branch("a", 0, Learning, &[4, 4])];
+        assert_eq!(avail(st, false, &open, &[]), FinalAvailability::Available);
+        let low = [branch("a", 0, Learning, &[4, 2])];
+        assert_eq!(avail(st, false, &low, &[]), FinalAvailability::Locked);
+    }
+
+    #[test]
+    fn final_availability_cooldown_ends_at_exactly_24h_and_ignores_branch_failures() {
+        let s = TopicMode::Socratic;
+        let b = [branch("a", 0, Passed, &[4])];
+        let recent = NOW - Duration::hours(1);
+        assert_eq!(
+            avail(s, true, &b, &[(AssessmentScope::Final, recent)]),
+            FinalAvailability::Cooldown {
+                available_at: recent + ASSESSMENT_COOLDOWN
+            }
+        );
+        assert_eq!(
+            avail(
+                s,
+                true,
+                &b,
+                &[(AssessmentScope::Final, NOW - ASSESSMENT_COOLDOWN)]
+            ),
+            FinalAvailability::Available
+        );
+        assert_eq!(
+            avail(s, true, &b, &[(AssessmentScope::Branch(key("a")), recent)]),
+            FinalAvailability::Available
+        );
     }
 }

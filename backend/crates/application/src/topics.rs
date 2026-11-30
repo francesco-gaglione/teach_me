@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use domain::{
     Clock, ContentLanguage, FolderId, FolderRepository, IdGenerator, IssueKind, Page, PageRequest,
-    RepositoryError, TargetLevel, Topic, TopicCursor, TopicEvent, TopicEventPayload,
-    TopicEventPublisher, TopicId, TopicMode, TopicRepository, TopicTitle, UserId, ValidationIssue,
-    parse_uuid,
+    RepositoryError, Skill, SkillRepository, TargetLevel, Topic, TopicCompletion, TopicCursor,
+    TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId, TopicMode, TopicRepository,
+    TopicTitle, UserId, ValidationIssue, completion_after_target_change, parse_uuid,
 };
 
 use crate::error::AppError;
@@ -15,6 +15,7 @@ use crate::time_util::now_millis;
 pub struct TopicService {
     topics: Arc<dyn TopicRepository>,
     folders: Arc<dyn FolderRepository>,
+    skills: Arc<dyn SkillRepository>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     events: Arc<dyn TopicEventPublisher>,
@@ -47,6 +48,7 @@ impl TopicService {
     pub fn new(
         topics: Arc<dyn TopicRepository>,
         folders: Arc<dyn FolderRepository>,
+        skills: Arc<dyn SkillRepository>,
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
         events: Arc<dyn TopicEventPublisher>,
@@ -54,6 +56,7 @@ impl TopicService {
         Self {
             topics,
             folders,
+            skills,
             clock,
             ids,
             events,
@@ -208,7 +211,8 @@ impl TopicService {
         let now = now_millis(self.clock.as_ref());
         let moved = topic.apply(title, destination, now);
         let retuned = topic.apply_tutoring(mode, target, now);
-        if moved || retuned {
+        let mut changed = moved || retuned;
+        if changed {
             self.topics.update(&topic).await.map_err(|e| match e {
                 RepositoryError::Duplicate => duplicate_title(),
                 RepositoryError::MissingParent => {
@@ -217,6 +221,32 @@ impl TopicService {
                 }
                 other => other.into(),
             })?;
+        }
+        // A PATCH carrying `target_level` re-applies the recheck rule against
+        // it, even if the value is unchanged (a retry converges). Completion is
+        // written by the system path, not by `update`, and re-read here so the
+        // decision never rests on a stale entity.
+        if target.is_some() {
+            let fresh = self.get(user, id).await?;
+            topic.completion = fresh.completion;
+            topic.completed_at = fresh.completed_at;
+            if topic.completion == TopicCompletion::Completed {
+                let branches = self.skills.branches(user, id).await?;
+                let all: Vec<Skill> = branches.into_iter().flat_map(|b| b.skills).collect();
+                let next = completion_after_target_change(
+                    topic.completion,
+                    &all,
+                    topic.target_level.level(),
+                );
+                if next != topic.completion {
+                    self.topics.update_completion(user, id, next, None).await?;
+                    topic.completion = next;
+                    topic.completed_at = None;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
             self.events.publish(TopicEvent {
                 topic_id: topic.id,
                 at: now,

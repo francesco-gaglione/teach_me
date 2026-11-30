@@ -25,4 +25,6 @@ pub use repository::{
     TopicRepository, UserRepository,
 };
 pub use review_scheduler::{ReviewScheduler, SchedulerError};
-pub use skill_repository::{AttemptEvidence, EvidenceRepository, SkillBasis, SkillRepository};
+pub use skill_repository::{
+    AttemptEvidence, EvidenceRepository, RecordSkill, SkillBasis, SkillRepository,
+};

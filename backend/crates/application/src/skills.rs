@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use domain::{
-    BranchStatus, IssueKind, Skill, SkillBranch, SkillKey, SkillRepository, SkillStatus,
-    SkillStructure, SkillsState, TargetLevel, Topic, TopicCompletion, TopicEvent,
+    BranchStatus, FinalAvailability, IssueKind, Skill, SkillBranch, SkillKey, SkillRepository,
+    SkillStatus, SkillStructure, SkillsState, TargetLevel, Topic, TopicCompletion, TopicEvent,
     TopicEventPayload, TopicEventPublisher, TopicId, TopicMode, TopicRepository, UserId,
-    ValidationIssue, all_at_target,
+    ValidationIssue, final_availability,
 };
 
 use crate::error::{AppError, ConflictReason};
@@ -39,13 +39,13 @@ impl MapStatus {
     }
 }
 
-/// `SkillMap.final_assessment.status`. Only what can be derived from the
-/// stored data: there is no stored assessment outcome yet, so `cooldown` and
-/// `passed` do not appear.
+/// `SkillMap.final_assessment.status`. `passed` does not appear: there is no
+/// stored assessment outcome yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinalAssessmentStatus {
     Locked,
     Available,
+    Cooldown,
 }
 
 impl FinalAssessmentStatus {
@@ -54,6 +54,7 @@ impl FinalAssessmentStatus {
         match self {
             Self::Locked => "locked",
             Self::Available => "available",
+            Self::Cooldown => "cooldown",
         }
     }
 }
@@ -89,9 +90,14 @@ pub struct SkillMapView {
     pub tutoring_mode: TopicMode,
     pub target_level: TargetLevel,
     pub completion: TopicCompletion,
+    /// Mean of the `percent` of every active skill of every branch (same
+    /// formula as the branch's); 0 when there are none.
+    pub average_percent: u8,
     pub branches: Vec<BranchView>,
     pub final_assessment: FinalAssessmentStatus,
-    /// The latest `skill_decomposition` job while `status` is `generating`
+    /// End of the cooldown, only when `final_assessment` is `Cooldown`.
+    pub final_assessment_available_at: Option<OffsetDateTime>,
+    /// The latest `skill_decomposition` or `skill_backfill` job while `status` is `generating`
     /// (a failed one too, so the app can offer the retry), else `None`.
     pub job_id: Option<domain::JobId>,
     pub proposed_at: Option<OffsetDateTime>,
@@ -105,6 +111,7 @@ pub struct SkillService {
     events: Arc<dyn TopicEventPublisher>,
     clock: Arc<dyn Clock>,
     jobs: Option<Arc<crate::JobService>>,
+    catch_up: Option<Arc<crate::DecompositionCatchUp>>,
 }
 
 impl SkillService {
@@ -121,6 +128,7 @@ impl SkillService {
             events,
             clock,
             jobs: None,
+            catch_up: None,
         }
     }
 
@@ -131,10 +139,24 @@ impl SkillService {
         self
     }
 
-    /// A pure read: it never starts the decomposition. A topic without one
-    /// answers `generating` with no branches.
+    /// Lets a read queue the decomposition of a map older than the confirmed
+    /// mission (the only write a read can make, `skills.md` §3).
+    #[must_use]
+    pub fn with_catch_up(mut self, catch_up: Arc<crate::DecompositionCatchUp>) -> Self {
+        self.catch_up = Some(catch_up);
+        self
+    }
+
+    /// The one write of a read is the catch-up: `skill_backfill` once for a
+    /// ready topic with no map, a decomposition for a map built from an older
+    /// mission. A topic without a map answers `generating` with no branches.
     pub async fn map(&self, user: UserId, topic_id: TopicId) -> Result<SkillMapView, AppError> {
-        let topic = self.topic(user, topic_id).await?;
+        let mut topic = self.topic(user, topic_id).await?;
+        if let Some(catch_up) = &self.catch_up
+            && catch_up.run(&topic, true, true).await
+        {
+            topic = self.topic(user, topic_id).await?;
+        }
         self.view(&topic).await
     }
 
@@ -182,20 +204,17 @@ impl SkillService {
 
     async fn view(&self, topic: &Topic) -> Result<SkillMapView, AppError> {
         let branches = self.skills.branches(topic.user_id, topic.id).await?;
-        let mut view = build_map(topic, &branches);
+        let mut view = build_map(topic, &branches, self.clock.now());
         if view.status == MapStatus::Generating
             && let Some(jobs) = &self.jobs
         {
-            view.job_id = jobs
-                .latest(topic.id, domain::JobKind::SkillDecomposition)
-                .await?
-                .map(|j| j.id);
+            view.job_id = jobs.latest_skill_job(topic.id).await?.map(|j| j.id);
         }
         Ok(view)
     }
 }
 
-fn build_map(topic: &Topic, branches: &[SkillBranch]) -> SkillMapView {
+fn build_map(topic: &Topic, branches: &[SkillBranch], now: OffsetDateTime) -> SkillMapView {
     let target = topic.target_level;
     let (status, version) = match topic.skills_state {
         SkillsState::None | SkillsState::Generating => (MapStatus::Generating, None),
@@ -208,12 +227,39 @@ fn build_map(topic: &Topic, branches: &[SkillBranch]) -> SkillMapView {
         .filter(|b| b.skills.iter().any(|s| s.status == SkillStatus::Active))
         .collect();
     let structure = crate::plan_skills::structure_of(branches);
-    let all_skills: Vec<Skill> = branches.iter().flat_map(|b| b.skills.clone()).collect();
-    let final_assessment = if all_at_target(&all_skills, target.level()) {
-        FinalAssessmentStatus::Available
+    // No failed assessment is stored yet (ticket 38), so no cooldown shows.
+    let availability = final_availability(
+        topic.tutoring_mode,
+        topic.skills_state == SkillsState::Confirmed,
+        branches,
+        target,
+        &[],
+        now,
+    );
+    // A completed socratic topic has no next step to start: `start` would
+    // answer `not_next_step`, so the map does not offer it.
+    let availability = if topic.tutoring_mode == TopicMode::Socratic
+        && topic.completion == TopicCompletion::Completed
+    {
+        FinalAvailability::Locked
     } else {
-        FinalAssessmentStatus::Locked
+        availability
     };
+    let (final_assessment, final_assessment_available_at) = match availability {
+        FinalAvailability::Locked => (FinalAssessmentStatus::Locked, None),
+        FinalAvailability::Available => (FinalAssessmentStatus::Available, None),
+        FinalAvailability::Cooldown { available_at } => {
+            (FinalAssessmentStatus::Cooldown, Some(available_at))
+        }
+    };
+    let branches: Vec<BranchView> = shown.into_iter().map(|b| branch_view(b, target)).collect();
+    let average_percent = mean_percent(
+        branches
+            .iter()
+            .flat_map(|b| &b.skills)
+            .filter(|s| s.skill.status == SkillStatus::Active)
+            .map(|s| s.percent),
+    );
     SkillMapView {
         topic_id: topic.id,
         version,
@@ -222,8 +268,10 @@ fn build_map(topic: &Topic, branches: &[SkillBranch]) -> SkillMapView {
         tutoring_mode: topic.tutoring_mode,
         target_level: target,
         completion: topic.completion,
-        branches: shown.into_iter().map(|b| branch_view(b, target)).collect(),
+        average_percent,
+        branches,
         final_assessment,
+        final_assessment_available_at,
         job_id: None,
         // The stored stamps belong to the previous version while a new one is
         // generated; the read model hides them (`skills.md` §3).
@@ -253,14 +301,7 @@ fn branch_view(branch: &SkillBranch, target: TargetLevel) -> BranchView {
         .iter()
         .filter(|s| s.skill.status == SkillStatus::Active)
         .collect();
-    let average_percent = if active.is_empty() {
-        0
-    } else {
-        let sum: u32 = active.iter().map(|s| u32::from(s.percent)).sum();
-        let n = u32::try_from(active.len()).unwrap_or(u32::MAX);
-        // Integer round-half-up of sum / n; at most 100 by construction.
-        u8::try_from((2 * sum + n) / (2 * n)).unwrap_or(100)
-    };
+    let average_percent = mean_percent(active.iter().map(|s| s.percent));
     // Lowest level wins; `min_by_key` keeps the first of equals, and the
     // skills come in `position` order.
     let weakest_skill_key = active
@@ -276,6 +317,17 @@ fn branch_view(branch: &SkillBranch, target: TargetLevel) -> BranchView {
         weakest_skill_key,
         skills,
     }
+}
+
+/// Integer round-half-up mean of skill percents; 0 for none. The one formula
+/// behind both the branch and the map average.
+fn mean_percent(percents: impl Iterator<Item = u8>) -> u8 {
+    let (sum, n) = percents.fold((0u32, 0u32), |(s, n), p| (s + u32::from(p), n + 1));
+    if n == 0 {
+        return 0;
+    }
+    // At most 100 by construction.
+    u8::try_from((2 * sum + n) / (2 * n)).unwrap_or(100)
 }
 
 fn skill_view(skill: &Skill, target: TargetLevel) -> SkillView {

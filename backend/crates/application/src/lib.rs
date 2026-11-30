@@ -23,6 +23,8 @@ pub mod lesson_plan;
 pub mod lessons;
 pub mod llm_keys;
 pub mod mission;
+pub mod next_step;
+pub mod next_step_start;
 pub mod paging;
 pub mod plan_skills;
 pub mod planned_visual;
@@ -34,6 +36,7 @@ pub mod retry;
 pub mod review_migration;
 pub mod review_optimization;
 pub mod reviews;
+pub mod skill_backfill;
 pub mod skill_decomposition;
 pub mod skill_evidence;
 pub mod skill_job;
@@ -41,6 +44,7 @@ mod skill_version;
 pub mod skills;
 pub mod strokes;
 pub mod structured;
+pub mod surprise;
 pub mod topics;
 pub mod tutor_tools;
 pub mod users;
@@ -65,6 +69,8 @@ mod llm_tests;
 #[cfg(test)]
 mod mission_tests;
 #[cfg(test)]
+mod next_step_tests;
+#[cfg(test)]
 mod research_tests;
 #[cfg(test)]
 mod retry_tests;
@@ -73,9 +79,13 @@ mod review_optimization_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
+mod skill_backfill_tests;
+#[cfg(test)]
 mod skill_decomposition_tests;
 #[cfg(test)]
 mod skills_tests;
+#[cfg(test)]
+mod surprise_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -108,6 +118,8 @@ pub use lesson_plan::{PlanDocument, PlanFacts, ValidPlan, validate_plan};
 pub use lessons::{CompletionView, InProgressItem, LessonItem, LessonService, LessonView};
 pub use llm_keys::{KeyError, KeyScopedLlm, LlmKeys, key_context, with_key};
 pub use mission::MissionService;
+pub use next_step::{ComputedStep, NextStepService};
+pub use next_step_start::{StartOutcome, StepStarter};
 pub use paging::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, clamp_limit};
 pub use plan_skills::{active_skill_keys, skills_section as planner_skills_section};
 pub use preferences::PreferenceService;
@@ -117,17 +129,19 @@ pub use retry::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 pub use review_migration::{MigrateReviewModel, MigrationReport};
 pub use review_optimization::{OptimizationSchedule, OptimizeReviewParameters, UserRun};
 pub use reviews::{DueReviews, ReviewService, ReviewView, SuspendedReviews, Vote};
+pub use skill_backfill::RunSkillBackfill;
 pub use skill_decomposition::{
     CurrentSkills, Decomposition, DecompositionError, DecompositionInput, ExistingTopic,
     RecordAssignment, SkillDecomposer, VAGUE_NAME_VERBS, normalise_skill_name,
 };
-pub use skill_evidence::{NewEvidence, RECHECK_AFTER, SkillEvidence};
-pub use skill_job::RunSkillDecomposition;
+pub use skill_evidence::{EvidenceOrigin, NewEvidence, RECHECK_AFTER, SkillEvidence};
+pub use skill_job::{DecompositionCatchUp, RunSkillDecomposition};
 pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,
 };
 pub use strokes::StrokeService;
+pub use surprise::{SurpriseChecks, SurpriseChoice, SurpriseOutcome, SurpriseSession};
 pub use topics::{RawLevel, TopicService, UpdateTopic};
 pub use users::{
     AccountService, AuthService, Authenticated, CreateUser, CreatedUser, LoggedIn, LoginLimiter,

@@ -30,6 +30,7 @@ async fn fixture() -> Fixture {
     let topics = TopicService::new(
         repo.clone(),
         repo.clone(),
+        repo.clone(),
         clock.clone(),
         ids.clone(),
         events.clone(),
@@ -152,6 +153,7 @@ async fn the_map_carries_percent_average_and_weakest_skill() {
     let percents: Vec<u8> = branch.skills.iter().map(|s| s.percent).collect();
     assert_eq!(percents, vec![100, 50, 50, 100]);
     assert_eq!(branch.average_percent, 75);
+    assert_eq!(map.average_percent, 75);
     // Tie between b and c: the lowest position wins.
     assert_eq!(branch.weakest_skill_key.as_ref().unwrap().as_str(), "b");
     let below: Vec<bool> = branch.skills.iter().map(|s| s.below_target).collect();
@@ -198,6 +200,7 @@ async fn retired_skills_are_listed_but_left_out_of_the_aggregates() {
     assert!(!branch.skills[3].below_target);
     // a: 100, b and c: 0, d retired: (100 + 0 + 0) / 3 = 33.
     assert_eq!(branch.average_percent, 33);
+    assert_eq!(map.average_percent, 33);
     assert_eq!(branch.weakest_skill_key.as_ref().unwrap().as_str(), "b");
 }
 
@@ -226,20 +229,30 @@ async fn a_tree_has_branches_in_order_and_unlocks_the_final_assessment_at_target
     for key in ["a", "b", "c", "d", "e", "f"] {
         f.set_level(key, 4).await;
     }
+    // Socratic: skills at target are not enough, every branch must be passed.
     let map = f.skills.map(USER, f.topic).await.unwrap();
-    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Locked);
     assert!(map.branches.iter().all(|b| b.average_percent == 100));
-    f.repo
-        .set_branch_status(
-            USER,
-            f.topic,
-            &SkillKey::parse("basics").unwrap(),
-            BranchStatus::Passed,
-        )
-        .await
-        .unwrap();
+    #[allow(clippy::items_after_statements)] // next to its only uses
+    async fn pass(f: &Fixture, key: &str) {
+        f.repo
+            .set_branch_status(
+                USER,
+                f.topic,
+                &SkillKey::parse(key).unwrap(),
+                BranchStatus::Passed,
+            )
+            .await
+            .unwrap();
+    }
+    pass(&f, "basics").await;
     let map = f.skills.map(USER, f.topic).await.unwrap();
     assert_eq!(map.branches[0].status, BranchStatus::Passed);
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Locked);
+    pass(&f, "advanced").await;
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+    assert_eq!(map.final_assessment_available_at, None);
 }
 
 #[tokio::test]
@@ -384,6 +397,128 @@ async fn changing_mode_and_target_keeps_levels_evidence_and_completion() {
     assert_eq!(back.completion, TopicCompletion::InProgress);
     assert_eq!(back.skills_state, SkillsState::Confirmed);
     assert_eq!(back.state, standard.state);
+}
+
+impl Fixture {
+    /// A confirmed flat topic marked completed, with the given levels.
+    async fn completed_with(&self, levels: [u8; 4]) {
+        self.store(&flat_tree(), SkillsState::Confirmed).await;
+        for (key, n) in ["a", "b", "c", "d"].into_iter().zip(levels) {
+            self.set_level(key, n).await;
+        }
+        let at = datetime!(2026-11-08 10:00:00 UTC);
+        self.repo
+            .update_completion(USER, self.topic, TopicCompletion::Completed, Some(at))
+            .await
+            .unwrap();
+    }
+
+    async fn retarget(&self, target: i64) -> Topic {
+        let patch = UpdateTopic {
+            target_level: Some(RawLevel::Value(target)),
+            ..UpdateTopic::default()
+        };
+        self.topics.update(USER, self.topic, patch).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn raising_the_target_of_a_completed_topic_with_two_below_needs_recheck() {
+    let f = fixture().await;
+    f.completed_with([5, 4, 4, 5]).await;
+    let before = f.events.snapshot().len();
+    let updated = f.retarget(5).await;
+    assert_eq!(updated.completion, TopicCompletion::NeedsRecheck);
+    assert_eq!(updated.completed_at, None);
+    let stored = f.topic().await;
+    assert_eq!(stored.completion, TopicCompletion::NeedsRecheck);
+    assert_eq!(stored.target_level, TargetLevel::Five);
+    let events = f.events.snapshot();
+    assert_eq!(events.len(), before + 1);
+    let TopicEventPayload::TopicUpdated(t) = &events.last().unwrap().payload else {
+        panic!("expected topic_updated");
+    };
+    assert_eq!(t.completion, TopicCompletion::NeedsRecheck);
+}
+
+#[tokio::test]
+async fn raising_the_target_with_one_skill_below_keeps_the_topic_completed() {
+    let f = fixture().await;
+    f.completed_with([5, 4, 5, 5]).await;
+    let updated = f.retarget(5).await;
+    assert_eq!(updated.completion, TopicCompletion::Completed);
+    assert_eq!(f.topic().await.completion, TopicCompletion::Completed);
+    assert!(f.topic().await.completed_at.is_some());
+}
+
+#[tokio::test]
+async fn raising_the_target_of_an_in_progress_topic_changes_no_completion() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    for key in ["a", "b", "c", "d"] {
+        f.set_level(key, 4).await;
+    }
+    let updated = f.retarget(5).await;
+    assert_eq!(updated.completion, TopicCompletion::InProgress);
+    assert_eq!(f.topic().await.completion, TopicCompletion::InProgress);
+}
+
+#[tokio::test]
+async fn a_retried_patch_with_the_same_target_ends_needs_recheck() {
+    let f = fixture().await;
+    // Completed although two skills are below the (unchanged) target: the state
+    // a first PATCH that failed halfway would leave behind.
+    f.completed_with([4, 4, 3, 3]).await;
+    let updated = f.retarget(4).await;
+    assert_eq!(updated.completion, TopicCompletion::NeedsRecheck);
+    assert_eq!(f.topic().await.completion, TopicCompletion::NeedsRecheck);
+    // Retrying again changes nothing.
+    assert_eq!(
+        f.retarget(4).await.completion,
+        TopicCompletion::NeedsRecheck
+    );
+}
+
+#[tokio::test]
+async fn a_mode_only_patch_leaves_completion_alone() {
+    let f = fixture().await;
+    f.completed_with([4, 4, 3, 3]).await;
+    let patch = UpdateTopic {
+        tutoring_mode: Some("standard".into()),
+        ..UpdateTopic::default()
+    };
+    let updated = f.topics.update(USER, f.topic, patch).await.unwrap();
+    assert_eq!(updated.completion, TopicCompletion::Completed);
+    assert_eq!(f.topic().await.completion, TopicCompletion::Completed);
+}
+
+#[tokio::test]
+async fn a_map_without_active_skills_averages_zero() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    for skill in f.repo.branches(USER, f.topic).await.unwrap()[0]
+        .skills
+        .clone()
+    {
+        let mut retired = skill;
+        retired.status = SkillStatus::Retired;
+        f.repo.update_skill(USER, f.topic, &retired).await.unwrap();
+    }
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.average_percent, 0);
+}
+
+#[tokio::test]
+async fn lowering_the_target_never_completes_the_topic() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    f.retarget(5).await;
+    for key in ["a", "b", "c", "d"] {
+        f.set_level(key, 4).await;
+    }
+    let lowered = f.retarget(4).await;
+    assert_eq!(lowered.completion, TopicCompletion::InProgress);
+    assert_eq!(f.topic().await.completion, TopicCompletion::InProgress);
 }
 
 #[tokio::test]
@@ -600,4 +735,85 @@ async fn while_generating_after_a_change_version_and_stamps_are_null_but_branche
         r,
         Err(AppError::Conflict(ConflictReason::SkillsNotOpen))
     ));
+}
+
+#[tokio::test]
+async fn standard_mode_unlocks_the_final_assessment_with_the_skills_alone() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Confirmed).await;
+    f.topics
+        .update(
+            USER,
+            f.topic,
+            UpdateTopic {
+                tutoring_mode: Some("standard".into()),
+                ..UpdateTopic::default()
+            },
+        )
+        .await
+        .unwrap();
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Locked);
+    for key in ["a", "b", "c", "d"] {
+        f.set_level(key, 4).await;
+    }
+    // The branch is not passed and nothing else is needed.
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_ne!(map.branches[0].status, BranchStatus::Passed);
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+}
+
+#[tokio::test]
+async fn the_final_assessment_is_locked_until_the_map_is_confirmed_in_socratic_mode() {
+    let f = fixture().await;
+    f.store(&flat_tree(), SkillsState::Proposed).await;
+    for key in ["a", "b", "c", "d"] {
+        f.set_level(key, 4).await;
+    }
+    f.repo
+        .set_branch_status(
+            USER,
+            f.topic,
+            &SkillKey::parse("main").unwrap(),
+            BranchStatus::Passed,
+        )
+        .await
+        .unwrap();
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Locked);
+    f.set_state(SkillsState::Confirmed).await;
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+}
+
+#[tokio::test]
+async fn a_completed_socratic_topic_does_not_offer_the_final_assessment() {
+    let f = fixture().await;
+    f.completed_with([4, 4, 4, 4]).await;
+    f.repo
+        .set_branch_status(
+            USER,
+            f.topic,
+            &SkillKey::parse("main").unwrap(),
+            BranchStatus::Passed,
+        )
+        .await
+        .unwrap();
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.completion, TopicCompletion::Completed);
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Locked);
+    // Standard mode has no path, so the skills alone decide.
+    f.topics
+        .update(
+            USER,
+            f.topic,
+            UpdateTopic {
+                tutoring_mode: Some("standard".into()),
+                ..UpdateTopic::default()
+            },
+        )
+        .await
+        .unwrap();
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
 }

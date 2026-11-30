@@ -22,6 +22,9 @@ pub enum JobKind {
     DocumentImport,
     /// Split the topic into skills once its research is done.
     SkillDecomposition,
+    /// Decompose a topic that existed before skills, assign its records and
+    /// cards to the skills and estimate the levels (`skills.md` §7.5).
+    SkillBackfill,
 }
 
 impl JobKind {
@@ -39,6 +42,7 @@ impl JobKind {
             Self::LessonCompletion => "lesson_completion",
             Self::DocumentImport => "document_import",
             Self::SkillDecomposition => "skill_decomposition",
+            Self::SkillBackfill => "skill_backfill",
         }
     }
 }
@@ -57,6 +61,7 @@ impl FromStr for JobKind {
             "lesson_completion" => Ok(Self::LessonCompletion),
             "document_import" => Ok(Self::DocumentImport),
             "skill_decomposition" => Ok(Self::SkillDecomposition),
+            "skill_backfill" => Ok(Self::SkillBackfill),
             other => Err(UnknownJobValue(other.to_owned())),
         }
     }

@@ -74,6 +74,9 @@ pub struct Store {
     pub fail_finishing_jobs: u32,
     /// Makes `transition_state` fail, like a storage outage would.
     pub fail_transitions: bool,
+    /// Makes the next `JobRepository::insert` calls answer `Conflict`
+    /// (`true`) or a storage error (`false`), as a lost race or an outage.
+    pub job_insert_fault: Option<bool>,
     pub lessons: Vec<LessonRow>,
     pub attempts: Vec<Attempt>,
     pub highlights: Vec<(LessonId, Vec<Highlight>)>,
@@ -81,16 +84,22 @@ pub struct Store {
     pub records: Vec<LearningRecord>,
     pub terms: Vec<GlossaryTerm>,
     pub cards: Vec<ReviewCard>,
+    /// Votes on the cards, undone ones included.
+    pub review_logs: Vec<domain::ReviewLog>,
     pub completions: Vec<(LessonId, CompletionSummary)>,
     /// Makes `save_completion` and `insert_generated` fail (storage outage).
     pub fail_learning_writes: bool,
     pub documents: Vec<DocumentRow>,
     /// The decomposition of each topic, as the repository returns it.
     pub skill_trees: Vec<(TopicId, Vec<domain::SkillBranch>)>,
+    /// The mission version each stored map was built from.
+    pub skill_mission_versions: Vec<(TopicId, u32)>,
     /// Evidence rows with the user they belong to, in insertion order.
     pub evidence: Vec<(UserId, domain::EvidenceRecord)>,
     /// How many next `insert_for_attempt` calls lose a race (report `Stale`).
     pub stale_evidence_writes: u32,
+    /// How many next evidence `undo_review` calls fail (storage outage).
+    pub fail_evidence_undos: u32,
 }
 
 /// A stored document with its pages.
@@ -234,6 +243,60 @@ impl FolderRepository for MemRepo {
     }
 }
 
+impl MemRepo {
+    /// The shared write of the two `insert_for_*` ports: the evidence and the
+    /// skill move together, only if the skill still matches `basis`.
+    fn insert_guarded(
+        &self,
+        user: UserId,
+        record: &domain::EvidenceRecord,
+        basis: &domain::SkillBasis,
+        skill: &domain::Skill,
+    ) -> Result<domain::AttemptEvidence, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.stale_evidence_writes > 0 {
+            // A scripted lost race: another writer moved the skill meanwhile.
+            s.stale_evidence_writes -= 1;
+            return Ok(domain::AttemptEvidence::Stale);
+        }
+        if skill.key != record.skill_key {
+            return Err(RepositoryError::RuleViolated);
+        }
+        if !s.owns(user, record.topic_id) {
+            return Err(RepositoryError::MissingParent);
+        }
+        if s.evidence.iter().any(|(_, r)| match record.attempt_id {
+            Some(_) => r.attempt_id == record.attempt_id,
+            None => r.id == record.id,
+        }) {
+            return Ok(domain::AttemptEvidence::AlreadyRecorded);
+        }
+        let on_skill = s
+            .evidence
+            .iter()
+            .filter(|(_, r)| r.topic_id == record.topic_id && r.skill_key == skill.key)
+            .count();
+        let slot = s
+            .skill_trees
+            .iter_mut()
+            .filter(|(t, _)| *t == record.topic_id)
+            .flat_map(|(_, b)| b.iter_mut())
+            .flat_map(|b| b.skills.iter_mut())
+            .find(|k| k.key == skill.key)
+            .ok_or(RepositoryError::NotFound)?;
+        if domain::SkillBasis::of(slot, on_skill) != *basis {
+            return Ok(domain::AttemptEvidence::Stale);
+        }
+        slot.level = skill.level;
+        slot.peak_level = skill.peak_level;
+        slot.level_changed_at = skill.level_changed_at;
+        slot.recheck_due_at = skill.recheck_due_at;
+        slot.last_demoted_at = skill.last_demoted_at;
+        s.evidence.push((user, record.clone()));
+        Ok(domain::AttemptEvidence::Written)
+    }
+}
+
 #[async_trait]
 impl domain::EvidenceRepository for MemRepo {
     async fn insert(
@@ -259,46 +322,98 @@ impl domain::EvidenceRepository for MemRepo {
         basis: &domain::SkillBasis,
         skill: &domain::Skill,
     ) -> Result<domain::AttemptEvidence, RepositoryError> {
-        let mut s = self.0.lock().unwrap();
-        if s.stale_evidence_writes > 0 {
-            // A scripted lost race: another writer moved the skill meanwhile.
-            s.stale_evidence_writes -= 1;
-            return Ok(domain::AttemptEvidence::Stale);
-        }
-        if skill.key != record.skill_key || record.attempt_id.is_none() {
+        if record.attempt_id.is_none() {
             return Err(RepositoryError::RuleViolated);
         }
-        if !s.owns(user, record.topic_id) {
-            return Err(RepositoryError::MissingParent);
+        self.insert_guarded(user, record, basis, skill)
+    }
+
+    async fn insert_for_review(
+        &self,
+        user: UserId,
+        record: &domain::EvidenceRecord,
+        basis: &domain::SkillBasis,
+        skill: &domain::Skill,
+    ) -> Result<domain::AttemptEvidence, RepositoryError> {
+        if record.evidence.source != domain::EvidenceSource::Review || record.card_id.is_none() {
+            return Err(RepositoryError::RuleViolated);
         }
-        if s.evidence
+        self.insert_guarded(user, record, basis, skill)
+    }
+
+    async fn insert_for_chat(
+        &self,
+        user: UserId,
+        record: &domain::EvidenceRecord,
+        basis: &domain::SkillBasis,
+        skill: &domain::Skill,
+    ) -> Result<domain::AttemptEvidence, RepositoryError> {
+        if !matches!(
+            record.evidence.session,
+            Some(domain::SessionRef {
+                kind: domain::SessionKind::Chat,
+                ..
+            })
+        ) {
+            return Err(RepositoryError::RuleViolated);
+        }
+        self.insert_guarded(user, record, basis, skill)
+    }
+
+    async fn last_surprise_check_at(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        kind: domain::SessionKind,
+    ) -> Result<Option<OffsetDateTime>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        Ok(s.evidence
             .iter()
-            .any(|(_, r)| r.attempt_id == record.attempt_id)
-        {
-            return Ok(domain::AttemptEvidence::AlreadyRecorded);
+            .filter(|(u, r)| {
+                *u == user
+                    && r.topic_id == topic
+                    && r.evidence.source == domain::EvidenceSource::SurpriseCheck
+                    && r.evidence.session.is_some_and(|x| x.kind == kind)
+            })
+            .map(|(_, r)| r.evidence.created_at)
+            .max())
+    }
+
+    async fn undo_review(
+        &self,
+        user: UserId,
+        id: domain::EvidenceId,
+    ) -> Result<bool, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.fail_evidence_undos > 0 {
+            s.fail_evidence_undos -= 1;
+            return Err(RepositoryError::Storage("scripted outage".into()));
         }
-        let on_skill = s
-            .evidence
-            .iter()
-            .filter(|(_, r)| r.topic_id == record.topic_id && r.skill_key == skill.key)
-            .count();
-        let slot = s
-            .skill_trees
-            .iter_mut()
-            .filter(|(t, _)| *t == record.topic_id)
-            .flat_map(|(_, b)| b.iter_mut())
-            .flat_map(|b| b.skills.iter_mut())
-            .find(|k| k.key == skill.key)
-            .ok_or(RepositoryError::NotFound)?;
-        if domain::SkillBasis::of(slot, on_skill) != *basis {
-            return Ok(domain::AttemptEvidence::Stale);
+        let Some(at) = s.evidence.iter().position(|(u, r)| {
+            *u == user && r.id == id && r.evidence.source == domain::EvidenceSource::Review
+        }) else {
+            return Ok(false);
+        };
+        let (_, row) = s.evidence.remove(at);
+        if row.demoted() {
+            let stamp = Some(row.evidence.created_at);
+            if let Some(slot) = s
+                .skill_trees
+                .iter_mut()
+                .filter(|(t, _)| *t == row.topic_id)
+                .flat_map(|(_, b)| b.iter_mut())
+                .flat_map(|b| b.skills.iter_mut())
+                .find(|k| k.key == row.skill_key)
+                && slot.level == row.level_after
+                && slot.level_changed_at == stamp
+                && slot.last_demoted_at == stamp
+            {
+                slot.level = row.level_before;
+                slot.level_changed_at = row.previous_level_changed_at;
+                slot.last_demoted_at = row.previous_last_demoted_at;
+            }
         }
-        slot.level = skill.level;
-        slot.peak_level = skill.peak_level;
-        slot.level_changed_at = skill.level_changed_at;
-        slot.recheck_due_at = skill.recheck_due_at;
-        s.evidence.push((user, record.clone()));
-        Ok(domain::AttemptEvidence::Written)
+        Ok(true)
     }
 
     async fn list_for_skill(
@@ -336,12 +451,66 @@ impl domain::SkillRepository for MemRepo {
         Ok(())
     }
 
+    async fn built_from_mission(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Option<u32>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Ok(None);
+        }
+        Ok(s.skill_mission_versions
+            .iter()
+            .find(|(t, _)| *t == topic)
+            .map(|(_, v)| *v))
+    }
+
+    async fn save_backfill(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        branches: &[domain::SkillBranch],
+        version: u32,
+        mission_version: u32,
+        proposed_at: OffsetDateTime,
+        assignments: &[domain::RecordSkill],
+    ) -> Result<bool, RepositoryError> {
+        // Not atomic like the SQL adapter, but the map is saved first and the
+        // assignments only follow a saved map, which is the order that matters.
+        if !self
+            .save_version(user, topic, branches, version, mission_version, proposed_at)
+            .await?
+        {
+            return Ok(false);
+        }
+        let mut s = self.0.lock().unwrap();
+        for a in assignments {
+            for r in s
+                .records
+                .iter_mut()
+                .filter(|r| r.id == a.record_id && r.topic_id == topic)
+            {
+                r.skill_key = Some(a.skill_key.clone());
+            }
+            for c in s
+                .cards
+                .iter_mut()
+                .filter(|c| c.topic_id == topic && c.origin == CardOrigin::Record(a.record_id))
+            {
+                c.skill_key = Some(a.skill_key.clone());
+            }
+        }
+        Ok(true)
+    }
+
     async fn save_version(
         &self,
         user: UserId,
         topic: TopicId,
         branches: &[domain::SkillBranch],
         version: u32,
+        mission_version: u32,
         proposed_at: OffsetDateTime,
     ) -> Result<bool, RepositoryError> {
         let mut s = self.0.lock().unwrap();
@@ -360,6 +529,8 @@ impl domain::SkillRepository for MemRepo {
         t.skills_proposed_at = Some(proposed_at);
         t.skills_confirmed_at = None;
         t.updated_at = proposed_at;
+        s.skill_mission_versions.retain(|(id, _)| *id != topic);
+        s.skill_mission_versions.push((topic, mission_version));
         if !s.skill_trees.iter().any(|(t, _)| *t == topic) {
             s.skill_trees.push((topic, Vec::new()));
         }
@@ -967,6 +1138,11 @@ fn active_twin(other: &Job, job: &Job) -> bool {
 impl JobRepository for MemRepo {
     async fn insert(&self, job: &Job) -> Result<(), RepositoryError> {
         let mut s = self.0.lock().unwrap();
+        match s.job_insert_fault {
+            Some(true) => return Err(RepositoryError::Conflict),
+            Some(false) => return Err(RepositoryError::Storage("injected".into())),
+            None => {}
+        }
         if !s.topics.iter().any(|t| t.id == job.topic_id) {
             return Err(RepositoryError::MissingParent);
         }
@@ -1868,6 +2044,49 @@ impl LearningRepository for MemRepo {
             terms,
             review_card_count: u32::try_from(cards).unwrap_or(u32::MAX),
         })
+    }
+
+    async fn record_review_histories(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Vec<domain::RecordReviewHistory>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        let mut out: Vec<domain::RecordReviewHistory> = Vec::new();
+        for log in s.review_logs.iter().filter(|l| l.undone_at.is_none()) {
+            let Some(card) = s
+                .cards
+                .iter()
+                .find(|c| c.id == log.card_id && c.topic_id == topic_id)
+            else {
+                continue;
+            };
+            let CardOrigin::Record(record_id) = card.origin else {
+                continue;
+            };
+            let at = if let Some(i) = out.iter().position(|h| h.record_id == record_id) {
+                i
+            } else {
+                out.push(domain::RecordReviewHistory {
+                    record_id,
+                    history: domain::RecordHistory {
+                        successful_reviews: 0,
+                        last_again_at: None,
+                    },
+                });
+                out.len() - 1
+            };
+            let history = &mut out[at].history;
+            if log.rating == domain::Rating::Again {
+                history.last_again_at = Some(
+                    history
+                        .last_again_at
+                        .map_or(log.reviewed_at, |old| old.max(log.reviewed_at)),
+                );
+            } else {
+                history.successful_reviews += 1;
+            }
+        }
+        Ok(out)
     }
 
     async fn review_cards(&self, topic_id: TopicId) -> Result<Vec<ReviewCard>, RepositoryError> {

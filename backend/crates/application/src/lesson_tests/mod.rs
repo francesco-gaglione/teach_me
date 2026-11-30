@@ -387,6 +387,7 @@ mod evidence;
 mod generation;
 mod improvements;
 mod read_aloud;
+mod start_step;
 mod web_fetch;
 
 fn warning_codes(env: &LessonEnv) -> Vec<String> {
