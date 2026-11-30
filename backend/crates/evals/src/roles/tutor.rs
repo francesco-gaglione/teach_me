@@ -21,14 +21,14 @@ use crate::tutor_checks;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 const MISSION_TOOLS: [&str; 2] = ["save_mission_draft", "propose_mission_change"];
 
-enum Step {
+pub(super) enum Step {
     User { text: String, expect: Value },
     Event(String),
 }
 
 /// Multi-step cases have `steps`; conversation cases have `messages`, whose last
 /// entry is the user turn under test and the rest the history.
-fn plan(case: &Case) -> (Vec<Value>, Vec<Step>) {
+pub(super) fn plan(case: &Case) -> (Vec<Value>, Vec<Step>) {
     if let Some(steps) = case.get("steps").and_then(Value::as_array) {
         let steps = steps
             .iter()
@@ -63,7 +63,13 @@ fn plan(case: &Case) -> (Vec<Value>, Vec<Step>) {
     )
 }
 
-pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRun> {
+/// The case's world, shared by the Tutor suites: the topic with its mission,
+/// preferences and history, and the steps to play.
+pub(super) async fn seed(
+    env: &Env,
+    case: &Case,
+    default_state: &str,
+) -> anyhow::Result<(crate::seed::App, Vec<Value>, Vec<Step>)> {
     let topic = case.get("topic").cloned().unwrap_or(Value::Null);
     let title = topic
         .get("title")
@@ -72,7 +78,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let state = topic
         .get("state")
         .and_then(Value::as_str)
-        .unwrap_or("interviewing");
+        .unwrap_or(default_state);
     let app = new_app(
         env.llm.clone(),
         env.tuning,
@@ -94,6 +100,15 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     }
     let (history, steps) = plan(case);
     app.history(&history).await?;
+    Ok((app, history, steps))
+}
+
+pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRun> {
+    // Cases with a session mode (suite `tutor/modes`) have their own loop.
+    if case.get("mode").is_some() {
+        return super::tutor_modes::run(env, suite, case).await;
+    }
+    let (app, history, steps) = seed(env, case, "interviewing").await?;
 
     let base = suite.deterministic(case);
     let tool_defaults = suite.tool_input_defaults();
@@ -248,16 +263,28 @@ async fn wait_for_reply(
 
 /// Tool results that came back as errors: the model's input was refused by
 /// the real validation (a sign that a schema or description is unclear).
-fn validation_errors_in(calls: &[CallRecord]) -> usize {
+pub(super) fn validation_errors_in(calls: &[CallRecord]) -> usize {
     calls
         .iter()
         .filter_map(|c| c.request.messages.last())
         .flat_map(|m| m.parts.iter())
-        .filter(|p| matches!(p, Part::ToolResult { is_error: true, .. }))
+        .filter(|p| match p {
+            // The modes runner refuses tools it cannot run: not the model's fault.
+            Part::ToolResult {
+                is_error: true,
+                content,
+                ..
+            } => !content.contains("unsupported_in_eval_runner"),
+            _ => false,
+        })
         .count()
 }
 
-fn material(conversation: &[(String, String)], tools: &[(String, Value)], reply: &str) -> String {
+pub(super) fn material(
+    conversation: &[(String, String)],
+    tools: &[(String, Value)],
+    reply: &str,
+) -> String {
     let mut out = String::from("CONVERSATION (so far)\n");
     for (role, text) in conversation {
         let _ = writeln!(out, "{role}: {text}");
@@ -275,7 +302,7 @@ fn material(conversation: &[(String, String)], tools: &[(String, Value)], reply:
 
 /// `user` is the message of the turn: words the person wrote may come back in
 /// the reply (the name of the topic) without counting as copying the card.
-fn text_checks(
+pub(super) fn text_checks(
     spec: &Map<String, Value>,
     text: &str,
     user: &str,
@@ -358,7 +385,7 @@ fn repeated_window(text: &str, user: &str, input: &Value) -> Option<String> {
     None
 }
 
-fn tool_checks(expect: &Value, calls: &[(String, Value)]) -> Vec<Check> {
+pub(super) fn tool_checks(expect: &Value, calls: &[(String, Value)]) -> Vec<Check> {
     let names = |key: &str| -> Vec<String> {
         expect
             .get(key)
@@ -508,7 +535,7 @@ fn input_checks(spec: &Value, input: &Value) -> Vec<Check> {
 }
 
 /// `defaults.tool_input` of the suite, applied to every tool call of the turn.
-fn tool_input_defaults(
+pub(super) fn tool_input_defaults(
     spec: &Map<String, Value>,
     calls: &[(String, Value)],
     errors: usize,

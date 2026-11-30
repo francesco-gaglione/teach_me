@@ -78,5 +78,8 @@ abstract class RepositoryBindingsModule {
     abstract fun bindMissionRepository(impl: DefaultMissionRepository): com.teachme.core.model.MissionRepository
 
     @Binds
+    abstract fun bindSkillsRepository(impl: DefaultSkillsRepository): com.teachme.core.model.SkillsRepository
+
+    @Binds
     abstract fun bindResourceRepository(impl: DefaultResourceRepository): com.teachme.core.model.ResourceRepository
 }

@@ -69,7 +69,10 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
     };
     match role {
         Role::Tutor => {
-            let turns = user_steps(case) as f64;
+            // A case with a session mode runs tool rounds (next_question,
+            // grade_answer): about two model calls per turn.
+            let rounds = if case.get("mode").is_some() { 2.0 } else { 1.0 };
+            let turns = user_steps(case) as f64 * rounds;
             turns * typical_cost(models.of(LlmRole::Tutor), 3_500, 700, 0) * 1.3
                 + judge(judged_steps(case), 3_500, 700)
         }

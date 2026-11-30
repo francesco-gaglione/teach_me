@@ -27,6 +27,7 @@ pub mod sdui;
 pub mod shape;
 pub mod skills;
 pub mod tutor;
+pub mod tutor_modes;
 
 /// What a role's run needs from the outside.
 pub struct Env {

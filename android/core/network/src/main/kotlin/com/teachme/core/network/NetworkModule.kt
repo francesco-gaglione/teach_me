@@ -32,6 +32,9 @@ abstract class NetworkBindingsModule {
     abstract fun bindMissionApi(impl: KtorMissionApi): MissionApi
 
     @Binds
+    abstract fun bindSkillsApi(impl: KtorSkillsApi): SkillsApi
+
+    @Binds
     abstract fun bindResourcesApi(impl: KtorResourcesApi): ResourcesApi
 
     @Binds

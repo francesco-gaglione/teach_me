@@ -79,8 +79,12 @@ import com.teachme.feature.lesson.LessonsTabActions
 import com.teachme.feature.lesson.ProgressSection
 import com.teachme.feature.lesson.ProgressTab
 import com.teachme.feature.lesson.ProgressTabActions
+import com.teachme.feature.lesson.SkillMapActions
+import com.teachme.feature.lesson.SkillMapEffect
+import com.teachme.feature.lesson.SkillMapSlot
 import com.teachme.feature.lesson.rememberLessonsViewModel
 import com.teachme.feature.lesson.rememberProgressViewModel
+import com.teachme.feature.lesson.rememberSkillMapViewModel
 import com.teachme.feature.mission.MissionChatContext
 import com.teachme.feature.mission.MissionEffect
 import com.teachme.feature.mission.MissionTab
@@ -157,6 +161,8 @@ fun TopicPane(
     val lessonsState by lessonsViewModel.state.collectAsStateWithLifecycle()
     val progressViewModel = rememberProgressViewModel(topicId)
     val progressState by progressViewModel.state.collectAsStateWithLifecycle()
+    val skillMapViewModel = rememberSkillMapViewModel(topicId)
+    val skillMapState by skillMapViewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(initialTab) { tabNamed(initialTab)?.let(viewModel::selectTab) }
     LaunchedEffect(chatState.topic) { chatState.topic?.let(viewModel::onTopicFromChat) }
     val resources = LocalResources.current
@@ -205,6 +211,7 @@ fun TopicPane(
         documentsViewModel,
         lessonsViewModel,
         progressViewModel,
+        skillMapViewModel,
     ) {
         chatViewModel.missionEvents.collect {
             missionViewModel.onEvent(it)
@@ -212,6 +219,7 @@ fun TopicPane(
             documentsViewModel.onEvent(it)
             lessonsViewModel.onEvent(it)
             progressViewModel.onEvent(it)
+            skillMapViewModel.onEvent(it)
         }
     }
     // The toast about the research depends on the tab being shown when it ends (resources.md section 7).
@@ -304,6 +312,23 @@ fun TopicPane(
             }
         }
     }
+    LaunchedEffect(skillMapViewModel) {
+        skillMapViewModel.effects.collect { effect ->
+            when (effect) {
+                SkillMapEffect.Confirmed ->
+                    launch {
+                        toast.show(
+                            resources.getString(LessonR.string.skillmap_toast_confirmed),
+                            resources.getString(LessonR.string.skillmap_toast_next_step),
+                        ) { viewModel.selectTab(TopicTab.Lessons) }
+                    }
+                SkillMapEffect.ProposalChanged ->
+                    launch { toast.show(resources.getString(LessonR.string.skillmap_toast_changed)) }
+                SkillMapEffect.AlreadyConfirmed ->
+                    launch { toast.show(resources.getString(LessonR.string.skillmap_toast_already)) }
+            }
+        }
+    }
     LaunchedEffect(missionViewModel) {
         missionViewModel.effects.collect { effect ->
             when (effect) {
@@ -327,6 +352,10 @@ fun TopicPane(
         }
     }
     val topicState = state.topic?.state ?: TopicState.Unknown
+    // The map is read only while it is on screen and the Topic is ready: the read has a side effect (skills.md section 10).
+    val skillMapVisible by rememberUpdatedState(isSkillMapVisible(currentTab, topicState, progressState.section))
+    LaunchedEffect(skillMapVisible) { skillMapViewModel.setVisible(skillMapVisible) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (skillMapVisible) skillMapViewModel.refresh() }
     val research = resourcesState.toPointer(topicState)
     val researchFailed = research.status == ResearchStatus.Failed
     val openResources = { viewModel.selectTab(TopicTab.Resources) }
@@ -418,6 +447,21 @@ fun TopicPane(
                 )
             }
         }
+    val skillMapSlot =
+        SkillMapSlot(
+            state = skillMapState,
+            actions =
+                SkillMapActions(
+                    onRetry = skillMapViewModel::retry,
+                    onRetryJob = skillMapViewModel::retryJob,
+                    onToggleBranch = skillMapViewModel::toggleBranch,
+                    onOpenSettings = onOpenSettings,
+                    onGoToLessons = { viewModel.selectTab(TopicTab.Lessons) },
+                    onConfirm = skillMapViewModel::confirm,
+                    onChangeSomething = goToChat,
+                ),
+            topicReady = topicState == TopicState.Ready,
+        )
     val progressActions =
         ProgressTabActions(
             onSelectSection = progressViewModel::selectSection,
@@ -477,6 +521,7 @@ fun TopicPane(
                                     lessonsState.lessons.all { it.status == LessonStatus.Completed },
                             modifier = Modifier.weight(1f),
                             header = header.takeIf { headerScrolls },
+                            skillMap = skillMapSlot,
                         )
                     }
                 TopicTab.Chat ->
@@ -818,3 +863,10 @@ private fun TopicLargePreview() =
     TeachTheme(darkTheme = false) {
         PreviewHost(TopicUiState("Rust", previewTopic, loading = false))
     }
+
+/** The map is read only while it is on screen: Cosa sai, voice Mappa, Topic ready (the `GET` starts `skill_backfill`). */
+internal fun isSkillMapVisible(
+    tab: TopicTab,
+    topicState: TopicState,
+    section: ProgressSection,
+): Boolean = tab == TopicTab.Progress && topicState == TopicState.Ready && section == ProgressSection.Map

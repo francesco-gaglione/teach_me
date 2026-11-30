@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
@@ -83,6 +85,10 @@ private const val GLOSSARY_SEARCH_THRESHOLD = 20
 private const val GLOSSARY_LETTER_HEADERS_THRESHOLD = 12
 private const val RECORD_HIGHLIGHT_MS = 1_500L
 private val GROUP_WIDTH_EXPANDED = 912.dp
+private val PANE_WIDTH = 280.dp
+private val PANE_GAP = 32.dp
+private val SWITCH_MAX_WIDTH = 480.dp
+private val STACK_BELOW_WIDTH = 400.dp
 
 /** Everything "Cosa sai" can ask of its owner. */
 @Immutable
@@ -93,6 +99,14 @@ class ProgressTabActions(
     val onOpenLesson: (String) -> Unit,
     val onGoToLessons: () -> Unit,
     val onOpenSettings: () -> Unit,
+)
+
+/** The skill map voice: its state, actions and whether the Topic is ready (the read has a side effect, so not before). */
+@Immutable
+class SkillMapSlot(
+    val state: SkillMapUiState,
+    val actions: SkillMapActions,
+    val topicReady: Boolean,
 )
 
 /**
@@ -109,42 +123,66 @@ fun ProgressTab(
     allLessonsCompleted: Boolean,
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
+    skillMap: SkillMapSlot? = null,
 ) {
+    val mapScroll = rememberScrollState()
     val registerScroll = rememberScrollState()
     val glossaryScroll = rememberScrollState()
-    val scroll = if (state.section == ProgressSection.Register) registerScroll else glossaryScroll
+    val scroll =
+        when (state.section) {
+            ProgressSection.Map -> mapScroll
+            ProgressSection.Register -> registerScroll
+            ProgressSection.Glossary -> glossaryScroll
+        }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val margin = screenMargin(currentWindowWidthClass())
         val layout = TeachTheme.layout
         val main = minOf(layout.readingMaxWidth, maxWidth - margin * 2)
         val group = if (maxWidth >= layout.contextPaneBreakpoint) GROUP_WIDTH_EXPANDED else main
         val start = ((maxWidth - group) / 2).coerceAtLeast(margin)
+        val paneVisible = maxWidth >= layout.contextPaneBreakpoint
+        // Three labels stack as rows when the font is large or the column is narrow (skill-map.md section 2).
+        val stacked = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE || main < STACK_BELOW_WIDTH
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             header?.invoke()
-            Column(
-                Modifier
-                    .padding(
-                        start = start,
-                        top = TeachTheme.spacing.md,
-                        bottom = TeachTheme.spacing.xl,
-                    ).width(main),
-                verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.md),
+            Row(
+                Modifier.padding(
+                    start = start,
+                    top = TeachTheme.spacing.md,
+                    bottom = TeachTheme.spacing.xl,
+                ),
             ) {
-                TeachSegmentedSwitch(
-                    labels =
-                        listOf(
-                            stringResource(R.string.progress_switch_register),
-                            stringResource(R.string.progress_switch_glossary),
-                        ),
-                    selectedIndex = state.section.ordinal,
-                    onSelect = { actions.onSelectSection(ProgressSection.entries[it]) },
-                )
-                key(state.section) {
-                    when (state.section) {
-                        ProgressSection.Register ->
-                            RegisterView(state, actions, originOf, hasUnfinishedLesson, allLessonsCompleted)
-                        ProgressSection.Glossary -> GlossaryView(state, actions, originOf)
+                Column(
+                    Modifier.width(main),
+                    verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.md),
+                ) {
+                    TeachSegmentedSwitch(
+                        labels =
+                            listOf(
+                                stringResource(R.string.progress_switch_map),
+                                stringResource(R.string.progress_switch_register),
+                                stringResource(R.string.progress_switch_glossary),
+                            ),
+                        selectedIndex = state.section.ordinal,
+                        onSelect = { actions.onSelectSection(ProgressSection.entries[it]) },
+                        stacked = stacked,
+                        maxWidth = SWITCH_MAX_WIDTH,
+                    )
+                    key(state.section) {
+                        when (state.section) {
+                            ProgressSection.Map ->
+                                skillMap?.let {
+                                    SkillMapContent(it.state, it.topicReady, paneVisible, it.actions)
+                                }
+                            ProgressSection.Register ->
+                                RegisterView(state, actions, originOf, hasUnfinishedLesson, allLessonsCompleted)
+                            ProgressSection.Glossary -> GlossaryView(state, actions, originOf)
+                        }
                     }
+                }
+                if (paneVisible && state.section == ProgressSection.Map && skillMap != null) {
+                    Spacer(Modifier.width(PANE_GAP))
+                    SkillMapPane(skillMap.state.map, skillMap.actions.onOpenSettings, Modifier.width(PANE_WIDTH))
                 }
             }
         }
@@ -155,7 +193,7 @@ fun ProgressTab(
 /** "Registro aggiornato." / "Glossario aggiornato.": polite, when a closing job succeeded while the tab is open. */
 @Composable
 private fun UpdateAnnouncer(state: ProgressUiState) {
-    if (state.updatedSignal == 0) return
+    if (state.updatedSignal == 0 || state.section == ProgressSection.Map) return
     val text =
         stringResource(
             if (state.section ==

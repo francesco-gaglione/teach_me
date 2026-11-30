@@ -184,6 +184,14 @@ impl Suite {
         };
         suite.reject_unknown_checks()?;
         suite.reject_bad_fetch_fields()?;
+        if suite.role == Role::Tutor
+            && let Some((id, problem)) = suite
+                .cases
+                .iter()
+                .find_map(|c| crate::roles::tutor_modes::case_problem(&c.raw).map(|p| (&c.id, p)))
+        {
+            bail!("case `{id}`: {problem}");
+        }
         if suite.role == Role::Grader
             && let Some((id, problem)) = suite
                 .cases
