@@ -107,7 +107,8 @@ Runner support for the Socratic Tutor modes (ADR 0022, `docs/contracts/chat.md` 
 - The pending section is rendered at the start of each step from the store: the open slot (with its `question_text` only when the case scripts it), not refreshed inside the tool loop. A `pending` verdict never returns feedback. A step that ends with `max_tokens` (or another stop that is not `end_turn`) or still asks for tools after 6 rounds fails the check `truncated_reply` / `tool_loop` with the reply so far.
 - Load-time limits: `slots` and `pending_slot` are rejected in `interview` and `free` (the runner cannot run `request_lesson` or the mission tools; any other tool call returns `unsupported_in_eval_runner`, which is not counted as a validation error); `pending_slot` must be the first slot; events, a non-string `grade.feedback`, a non-object `summary` and a non-array/string `skill_map` are errors.
 - For ticket 40: `roles/tutor_modes.rs` repeats the tool loop of `ChatService` (assemble, stream, run tools, send results back) instead of reusing it. When ticket 40 gives `TutorTools::run` the v5 tools, move the mode cases onto the real service and delete the loop and the `SlotStore` rules that production now enforces, so the two cannot drift.
-- Limits until tickets 39/40: the loop does not go through `ChatService` (it calls the Context Assembler and the provider directly); the tool definitions come from `tools.json`, which has no `next_question` / `grade_answer` yet, so every run of a case with `slots` fails the check `tool_definitions` on its first turn until ticket 39 adds them; the result texts are JSON of the contract, not the prompt texts of `tool_results.json`.
+- Limits until ticket 40: the loop does not go through `ChatService` (it calls the Context Assembler and the provider directly); the result texts are JSON of the contract, not the prompt texts of `tool_results.json`. `tools.json` (`tutor-tools-v5`, prompt `tutor-v6`) now has `next_question` / `grade_answer`; the runner offers every tool of the file in every mode (the backend will filter per mode, `chat.md` §6.4), so the other Tutor suites also see the two exam tools, gated only by their descriptions.
+- Suite `evals/tutor/modes.cases.json` (ticket 39, 16 cases): diagnostic (start, correct then hard, wrong then easy, "non lo so", explanation request, done with summary, pending verdict), assessment (partial feedback, help request, integrated problem verbatim, done), surprise (open, opening with the person's own question, answer then free), free and interview (no exam tools). Rules the code can check are deterministic (`tool_order`, `max_calls`, verdict words forbidden in diagnostic, no A/B/C options); the rest is rubric. Decision for a surprise session opened with a question of the person: the surprise question comes first and the request waits (`surprise_with_own_question`).
 
 ## Suite del Researcher (`researcher/sources.cases.json`)
 
@@ -214,6 +215,10 @@ Checks that do not exist yet (not asked of the runner in this stage; the judge c
 - shape of the follow-up (one `?`, at most 40 words, at most 400 characters, no list) and its language;
 - `expect.points_met` (an accepted set of indexes) and `points_met` null outside `integrated`;
 - `follow_up.number` equal to the attempt number.
+
+#### Grader v10 (ticket 51, written 2026-12-01, not measured)
+
+Owner decision (2026-12-01): `no_spoiler` is aligned to «without revealing the answer» (no term, synonym or statement of a key point the person did not write; a narrowing question is allowed). A new judge criterion `feedback_states_no_point` in every `grader/follow-up` case keeps the hard check that the feedback of attempts 1-3 never states the missing point. The suite pass criterion reads `narrower`, `no_spoiler` and `feedback_states_no_point` >= 90% of the chains. The `forbidden_terms` lists are unchanged. Expected runs, one at a time: `grader/follow-up`, then `grading`, `strict`, `integrated`, `english` (compare with the v9 report below; `strict` and `integrated` must keep 0 false passes).
 
 #### Grader v9 measured (2026-11-29)
 

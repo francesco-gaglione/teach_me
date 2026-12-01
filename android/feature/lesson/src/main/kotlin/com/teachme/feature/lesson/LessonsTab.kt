@@ -84,6 +84,7 @@ import com.teachme.core.model.LearningRecord
 import com.teachme.core.model.Lesson
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LoadError
+import com.teachme.core.model.StepVia
 import com.teachme.core.model.TopicJob
 import com.teachme.core.model.TopicState
 import com.teachme.core.model.isLlmBudgetCode
@@ -161,15 +162,29 @@ fun LessonsTab(
     pdfTitles: List<String> = emptyList(),
     /** Null hides the "Ripassa questo argomento" row (nothing due, or the check failed). */
     review: TopicReviewEntry? = null,
+    /** Set in socratic mode on a ready Topic: the single next step replaces the card "Prossima lezione" (next-step.md). */
+    nextStep: NextStepSlot? = null,
 ) {
     val currentOnLeave = rememberUpdatedState(actions.onLeave)
     DisposableEffect(Unit) { onDispose { currentOnLeave.value() } }
+    val currentCard = cardFor(topicState, researchFailed, state.lessons, state.job)
     val canGenerate =
         state.load == LessonsLoad.Ready &&
-            cardFor(topicState, researchFailed, state.lessons, state.job) is LessonsCard.Free
-    val onGenerate = rememberUpdatedState(actions.onGenerate)
+            if (nextStep != null) {
+                // The path is imposed: Alt+G is "Genera lezione" of the card, only while the card offers it.
+                currentCard !is LessonsCard.Preparing &&
+                    currentCard !is LessonsCard.Failed &&
+                    nextStep.state.canGenerateLesson
+            } else {
+                currentCard is LessonsCard.Free
+            }
+    val onGenerate =
+        rememberUpdatedState<() -> Unit>(
+            if (nextStep != null) ({ nextStep.actions.onStart(StepVia.Lesson) }) else actions.onGenerate,
+        )
     val onOpenReview = rememberUpdatedState(actions.onOpenReview)
-    val reviewVisible = rememberUpdatedState(review != null)
+    // In socratic mode the row is not drawn (the step is `reviews` when they are due): no shortcut for it either.
+    val reviewVisible = rememberUpdatedState(review != null && nextStep == null)
     BoxWithConstraints(
         modifier
             .fillMaxSize()
@@ -232,7 +247,7 @@ fun LessonsTab(
                     Row(Modifier.padding(start = start, top = TeachTheme.spacing.md, bottom = TeachTheme.spacing.xl)) {
                         Column(
                             Modifier.width(main),
-                        ) { Content(topicState, researchFailed, state, actions, pdfTitles, review) }
+                        ) { Content(topicState, researchFailed, state, actions, pdfTitles, review, nextStep) }
                         if (twoColumns) {
                             Spacer(Modifier.width(layout.contextPaneGap))
                             Box(Modifier.width(layout.contextPaneWidth)) {
@@ -307,13 +322,30 @@ private fun Content(
     actions: LessonsTabActions,
     pdfTitles: List<String> = emptyList(),
     review: TopicReviewEntry? = null,
+    nextStep: NextStepSlot? = null,
 ) {
     val card = cardFor(topicState, researchFailed, state.lessons, state.job)
     val compact = currentWindowWidthClass() == WindowWidthClass.Compact
-    NextLessonCard(card, state, actions, pdfTitles)
-    if (review != null) {
-        Spacer(Modifier.height(TeachTheme.spacing.md))
-        ReviewTopicRow(review, actions.onOpenReview)
+    if (nextStep == null) {
+        NextLessonCard(card, state, actions, pdfTitles)
+        if (review != null) {
+            Spacer(Modifier.height(TeachTheme.spacing.md))
+            ReviewTopicRow(review, actions.onOpenReview)
+        }
+    } else {
+        // Socratic mode: the generation panels keep their place (next-step.md section 2); otherwise the single step. The
+        // reviews row is not drawn (the step is `reviews` when they are due) and nothing out of the path is offered.
+        if (card is LessonsCard.Preparing || card is LessonsCard.Failed) {
+            NextLessonCard(card, state, actions, pdfTitles)
+        } else {
+            NextStepCard(nextStep.state, nextStep.actions)
+        }
+        TeachButton(
+            stringResource(R.string.nextstep_map_link),
+            nextStep.actions.onOpenMap,
+            Modifier.testTag("next-step-map-link"),
+            variant = ButtonVariant.Text,
+        )
     }
     if (state.lessons.isNotEmpty()) {
         Spacer(Modifier.height(if (compact) TeachTheme.spacing.lg else EXPANDED_GAP))

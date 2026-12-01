@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -100,26 +101,54 @@ private val Context.libraryDataStore: DataStore<Preferences> by preferencesDataS
 
 /** Remembers the selected folder across restarts (home.md, Expanded: initial selection), one per user. */
 @Singleton
-class DataStoreLibraryStateRepository
+class DataStoreLibraryStateRepository(
+    private val store: DataStore<Preferences>,
+    private val scopes: UserScopes,
+) : LibraryStateRepository {
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-        private val scopes: UserScopes,
-    ) : LibraryStateRepository {
-        private suspend fun key() = scopes.current()?.let { stringPreferencesKey("last_folder_id:${it.key}") }
+        @ApplicationContext context: Context,
+        scopes: UserScopes,
+    ) : this(context.libraryDataStore, scopes)
 
-        override suspend fun lastFolderId(): String? {
-            val key = key() ?: return null
-            return context.libraryDataStore.data.first()[key]
-        }
+    private suspend fun key() = scopes.current()?.let { stringPreferencesKey("last_folder_id:${it.key}") }
 
-        override suspend fun setLastFolderId(id: String?) {
-            val key = key() ?: return
-            context.libraryDataStore.edit { prefs ->
-                if (id == null) prefs.remove(key) else prefs[key] = id
-            }
+    override suspend fun lastFolderId(): String? {
+        val key = key() ?: return null
+        return store.data.first()[key]
+    }
+
+    override suspend fun setLastFolderId(id: String?) {
+        val key = key() ?: return
+        store.edit { prefs ->
+            if (id == null) prefs.remove(key) else prefs[key] = id
         }
     }
+
+    private suspend fun introKey(topicId: String) =
+        scopes.current()?.let { booleanPreferencesKey("method_intro_seen:${it.key}:$topicId") }
+
+    override suspend fun methodIntroSeen(topicId: String): Boolean {
+        val key = introKey(topicId) ?: return true
+        return store.data.first()[key] == true
+    }
+
+    override suspend fun markMethodIntroSeen(topicId: String) {
+        val key = introKey(topicId) ?: return
+        store.edit { it[key] = true }
+    }
+
+    override suspend fun claimMethodIntro(topicId: String): Boolean {
+        val key = introKey(topicId) ?: return false
+        var claimed = false
+        // One edit: the read and the write cannot be split by another caller.
+        store.edit {
+            claimed = it[key] != true
+            it[key] = true
+        }
+        return claimed
+    }
+}
 
 internal val Context.lessonDataStore: DataStore<Preferences> by preferencesDataStore(name = "lesson_state")
 

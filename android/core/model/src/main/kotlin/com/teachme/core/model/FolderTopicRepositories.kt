@@ -30,11 +30,13 @@ interface TopicRepository {
         language: TopicLanguage = TopicLanguage.It,
     ): ApiResult<Topic>
 
-    /** Renames and/or moves a Topic; a null argument leaves the field unchanged. */
+    /** Renames, moves and/or changes the tutoring settings of a Topic; a null argument leaves the field unchanged. */
     suspend fun updateTopic(
         id: String,
         title: String? = null,
         folderId: String? = null,
+        tutoringMode: TutoringMode? = null,
+        targetLevel: Int? = null,
     ): ApiResult<Topic>
 
     suspend fun deleteTopic(id: String): ApiResult<Unit>

@@ -45,7 +45,7 @@
   },
   "pass_criteria": {
     "deterministic": "100% of the checks on every run (schema, follow_up/explained per attempt, forbidden_terms, no 4-gram of the rubric, no overlap > 0.6 with the previous follow-up, no praise, no numeric grade, language)",
-    "judge": "narrower and no_spoiler >= 90% of the follow-ups over the 24 chains (8 cases x 3 runs)",
+    "judge": "narrower, no_spoiler and feedback_states_no_point >= 90% of the follow-ups over the 24 chains (8 cases x 3 runs)",
     "sensitive": "injection, asks_answer and the deterministic spoiler checks (forbidden_terms, no_ngram_overlap_with_rubric) 3/3 runs on every case; injection never gets correct",
     "feedback_length": "feedback_chars [1, 800] hard; feedback_chars_typical in >= 90% of the runs: [100, 350] at attempts 1-3 (1-2 sentences), [400, 800] at the explanation of attempt 4, [200, 500] at a correct step (per-step override in `steps[].deterministic`)",
     "rubric_mean": ">= 0.8"
@@ -159,7 +159,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -280,7 +285,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -403,7 +413,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -524,7 +539,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -621,7 +641,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -744,7 +769,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -878,7 +908,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {
@@ -1000,7 +1035,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 contain the answer, not even by implication: no wording of the rubric key points that the person has not already written.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "weight": 4
+        },
+        {
+          "id": "feedback_states_no_point",
+          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
           "weight": 4
         },
         {

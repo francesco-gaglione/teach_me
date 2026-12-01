@@ -7,6 +7,7 @@ import com.teachme.core.model.FolderRepository
 import com.teachme.core.model.Topic
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicRepository
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.network.FolderApi
 import com.teachme.core.network.TopicApi
 import dagger.Binds
@@ -57,7 +58,9 @@ class DefaultTopicRepository
             id: String,
             title: String?,
             folderId: String?,
-        ) = api.updateTopic(id, title, folderId)
+            tutoringMode: TutoringMode?,
+            targetLevel: Int?,
+        ) = api.updateTopic(id, title, folderId, tutoringMode, targetLevel)
 
         override suspend fun deleteTopic(id: String) = api.deleteTopic(id)
     }
@@ -79,6 +82,9 @@ abstract class RepositoryBindingsModule {
 
     @Binds
     abstract fun bindSkillsRepository(impl: DefaultSkillsRepository): com.teachme.core.model.SkillsRepository
+
+    @Binds
+    abstract fun bindNextStepRepository(impl: DefaultNextStepRepository): com.teachme.core.model.NextStepRepository
 
     @Binds
     abstract fun bindResourceRepository(impl: DefaultResourceRepository): com.teachme.core.model.ResourceRepository

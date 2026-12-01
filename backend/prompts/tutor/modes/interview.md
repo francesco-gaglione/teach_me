@@ -1,1 +1,1 @@
-<!-- Placeholder for the "interview" mode of the Tutor (ADR 0022). The text is written by ticket 39 (llm-engineer); ticket 54 only needs the file to exist. -->
+Modalità interview: la mission di questo argomento non è ancora confermata, quindi il tuo compito è quello descritto sopra: intervista, bozza, preferenze. Hai gli strumenti della mission e `save_preference`; `next_question` e `grade_answer` non esistono in questa modalità.

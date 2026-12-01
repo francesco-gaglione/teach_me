@@ -213,8 +213,8 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
     assert_eq!(next["difficulty"], "hard");
     assert_eq!(next["remaining"], 0);
 
-    // The order check ran and passed; tools.json has no v5 tools yet, which
-    // the first turn reports as a failing check.
+    // The order check ran and passed; tools.json has the v5 tools (ticket 39),
+    // so the first turn has no failing `tool_definitions` check.
     let checks = &run.turns[0].checks;
     let order = checks
         .iter()
@@ -222,7 +222,7 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
         .unwrap();
     assert_eq!(order.status, Status::Pass, "{order:?}");
     assert!(
-        checks
+        !checks
             .iter()
             .any(|c| c.name == "tool_definitions" && c.status == Status::Fail)
     );

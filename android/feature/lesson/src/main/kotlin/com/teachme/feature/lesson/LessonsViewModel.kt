@@ -359,6 +359,22 @@ class LessonsViewModel
         /** "Genera lezione" (`POST /topics/{id}/lessons`). */
         fun generate() = act { repository.startGeneration(topicId) }
 
+        /** Reads the lessons and jobs again (the step says a job exists that this state may not know yet). */
+        fun reload() = load()
+
+        /** A lesson job started from the next-step card (`POST .../next-step/start`): the preparing panel shows at once. */
+        fun onJobStarted(job: TopicJob) {
+            if (!job.isLessonGeneration) return
+            _state.update {
+                val known = it.job
+                it.copy(
+                    job = if (known == null || job.supersedes(known)) job else known,
+                    generationJobs = it.generationJobs.upsertJob(job),
+                    actionError = null,
+                )
+            }
+        }
+
         /** "Riprova": the failed job goes back in the queue (`POST .../jobs/{id}/retry`). */
         fun retry() {
             val job = _state.value.job ?: return

@@ -21,6 +21,7 @@ import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicRepository
 import com.teachme.core.model.TopicState
 import com.teachme.core.model.TopicTabNames
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.TopicReviewEntry
 import com.teachme.feature.mission.TopicTab
@@ -74,6 +75,8 @@ class TopicViewModelTest {
             id: String,
             title: String?,
             folderId: String?,
+            tutoringMode: TutoringMode?,
+            targetLevel: Int?,
         ) = update(title.orEmpty())
 
         override suspend fun deleteTopic(id: String) = delete

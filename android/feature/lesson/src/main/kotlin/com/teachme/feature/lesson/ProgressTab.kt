@@ -182,7 +182,12 @@ fun ProgressTab(
                 }
                 if (paneVisible && state.section == ProgressSection.Map && skillMap != null) {
                     Spacer(Modifier.width(PANE_GAP))
-                    SkillMapPane(skillMap.state.map, skillMap.actions.onOpenSettings, Modifier.width(PANE_WIDTH))
+                    SkillMapPane(
+                        skillMap.state.map,
+                        skillMap.actions.onOpenSettings,
+                        Modifier.width(PANE_WIDTH),
+                        onOpenIntro = skillMap.actions.onOpenIntro,
+                    )
                 }
             }
         }

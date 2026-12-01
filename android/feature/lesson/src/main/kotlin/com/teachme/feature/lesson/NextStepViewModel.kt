@@ -1,0 +1,322 @@
+package com.teachme.feature.lesson
+
+import androidx.compose.runtime.Composable
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.teachme.core.model.ApiFailure
+import com.teachme.core.model.ApiResult
+import com.teachme.core.model.AppClock
+import com.teachme.core.model.ChatEvent
+import com.teachme.core.model.JobStatus
+import com.teachme.core.model.KeyNotice
+import com.teachme.core.model.KeyNoticeSource
+import com.teachme.core.model.LlmKeyMonitor
+import com.teachme.core.model.LlmKeyVariant
+import com.teachme.core.model.LoadError
+import com.teachme.core.model.NextStep
+import com.teachme.core.model.NextStepKind
+import com.teachme.core.model.NextStepRefusal
+import com.teachme.core.model.NextStepRepository
+import com.teachme.core.model.NoLlmKeyMonitor
+import com.teachme.core.model.SkillStructure
+import com.teachme.core.model.SkillsRepository
+import com.teachme.core.model.StartedStep
+import com.teachme.core.model.StepVia
+import com.teachme.core.model.TopicJob
+import com.teachme.core.model.budgetResetAt
+import com.teachme.core.model.toLoadError
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.Instant
+
+sealed interface NextStepLoad {
+    data object Loading : NextStepLoad
+
+    data class Failed(
+        val error: LoadError,
+    ) : NextStepLoad
+
+    data object Ready : NextStepLoad
+}
+
+data class NextStepUiState(
+    val load: NextStepLoad = NextStepLoad.Loading,
+    /** The step the backend computed; kept while a refresh runs or fails, so the imposed path never disappears. */
+    val step: NextStep? = null,
+    /** The branch the step is about, for the title; null for a flat map or while it is not known. */
+    val branchName: String? = null,
+    /** The map is flat (one branch, not shown): the sentences that count branches use their flat wording. */
+    val flat: Boolean = false,
+    /** `409 no_active_skills`: a confirmed Topic with no active skill has no next step. */
+    val noActiveSkills: Boolean = false,
+    /** The way whose request is in flight: every button of the card is disabled meanwhile. */
+    val starting: StepVia? = null,
+    /** The way of the last start, for "Riprova" after a failure. */
+    val lastVia: StepVia? = null,
+    /** The last start could not be sent (network or server). */
+    val actionError: LoadError? = null,
+    /** The last start was refused for the LLM key (llm-key.md section 5). */
+    val keyNotice: KeyNotice? = null,
+    /** The last start was refused because the daily budget is used up: when it comes back (llm-key.md 10.1). */
+    val budgetResetAt: Instant? = null,
+) {
+    /** "Genera lezione" is on the card (Alt+G): a lesson step with nothing to resume, and no request in flight. */
+    val canGenerateLesson: Boolean
+        get() =
+            starting == null &&
+                step?.let { it.kind == NextStepKind.Lesson && it.lessonId == null && StepVia.Lesson in it.via } == true
+}
+
+/** One-off notices of the card, shown as toasts or navigations by the host (next-step.md section 5). */
+sealed interface NextStepEffect {
+    /** A lesson of the step already exists (`lesson_id`): open it, no `POST`. */
+    data class OpenLesson(
+        val lessonId: String,
+    ) : NextStepEffect
+
+    /** `409 conflict`: the step already has a job; the lessons are read again so that its panel shows. */
+    data object FollowJob : NextStepEffect
+
+    /** `201`: the Tutor session is open; the chat tab shows it. */
+    data object OpenChat : NextStepEffect
+
+    /** `202`: the lesson job started, to be handed to the lessons state so that the preparing panel shows. */
+    data class LessonStarted(
+        val job: TopicJob,
+    ) : NextStepEffect
+
+    /** `409 not_next_step`: "Il passo è cambiato: ecco il prossimo." */
+    data object StepChanged : NextStepEffect
+
+    /** `409 session_active`: "C'è già una conversazione in corso." with "Vai alla chat". */
+    data object SessionActive : NextStepEffect
+
+    /** `409 attempt_pending`: "Hai una risposta da completare." */
+    data object AttemptPending : NextStepEffect
+
+    /** `409 assessment_locked`: "La verifica non è ancora sbloccata." */
+    data object AssessmentLocked : NextStepEffect
+
+    /** The temporary `501 not_implemented`: that way of doing the step is not there yet. */
+    data object NotAvailableYet : NextStepEffect
+}
+
+/**
+ * The next step of one Topic (docs/design/screens/next-step.md, contract skills.md sections 9-10). The backend is the only
+ * source: nothing is derived from the map or the lessons. Only read while the Lessons tab of a ready, socratic Topic is on
+ * screen (the `GET` has a side effect: it may start `skill_backfill`), and read again on return to the foreground, on
+ * `job_updated` / `topic_updated` and whenever the tab comes back.
+ */
+@HiltViewModel(assistedFactory = NextStepViewModel.Factory::class)
+class NextStepViewModel
+    @AssistedInject
+    constructor(
+        @Assisted private val topicId: String,
+        private val steps: NextStepRepository,
+        private val skills: SkillsRepository,
+        private val llmKey: LlmKeyMonitor = NoLlmKeyMonitor,
+        private val clock: AppClock = AppClock { System.currentTimeMillis() },
+    ) : ViewModel() {
+        @AssistedFactory
+        interface Factory {
+            fun create(topicId: String): NextStepViewModel
+        }
+
+        private val _state = MutableStateFlow(NextStepUiState())
+        val state: StateFlow<NextStepUiState> = _state.asStateFlow()
+
+        private val effectChannel = Channel<NextStepEffect>(Channel.BUFFERED)
+        val effects: Flow<NextStepEffect> = effectChannel.receiveAsFlow()
+
+        private val notices = KeyNoticeSource(llmKey)
+        private var loadJob: Job? = null
+        private var visible = false
+
+        /** A `409 conflict` said the step already has a lesson or a job: after the next read it is opened directly. */
+        private var openResumeAfterLoad = false
+
+        /** Whether the card is on screen (Lessons tab, ready Topic, socratic mode). Becoming visible reads the step. */
+        fun setVisible(value: Boolean) {
+            if (value == visible) return
+            visible = value
+            if (!value) openResumeAfterLoad = false
+            if (value) refresh() else loadJob?.cancel()
+        }
+
+        /** Reads the step. A failure keeps what is on screen; only the first one shows the error. */
+        fun refresh() {
+            if (!visible) return
+            loadJob?.cancel()
+            loadJob = viewModelScope.launch { load() }
+        }
+
+        fun retry() {
+            _state.update { if (it.step == null) it.copy(load = NextStepLoad.Loading) else it }
+            refresh()
+        }
+
+        /** An event of the Topic stream (forwarded by the chat): anything that can move the step reads it again. */
+        fun onEvent(event: ChatEvent) {
+            when (event) {
+                // A running job changes nothing about the step (a progress tick is not worth a read).
+                is ChatEvent.JobUpdated ->
+                    if (event.job.topicId == topicId && event.job.status != JobStatus.Running) refresh()
+                is ChatEvent.TopicUpdated -> refresh()
+                ChatEvent.ResyncRequired -> refresh()
+                else -> Unit
+            }
+        }
+
+        /**
+         * A button of the card was pressed. The `kind` and `branch_key` sent are the ones of the step shown. With a
+         * `lesson_id` the lesson way opens that lesson without a `POST` (`start` would answer `409 conflict`).
+         */
+        fun start(via: StepVia) {
+            val s = _state.value
+            val step = s.step ?: return
+            if (s.starting != null) return
+            // A step that already has a lesson or a job is resumed locally: `start` would answer `409 conflict`.
+            if (step.lessonId != null) {
+                effectChannel.trySend(NextStepEffect.OpenLesson(step.lessonId!!))
+                return
+            }
+            if (step.jobId != null) {
+                effectChannel.trySend(NextStepEffect.FollowJob)
+                return
+            }
+            if (via !in step.via || step.kind.wire == null) return
+            _state.update {
+                it.copy(
+                    starting = via,
+                    lastVia = via,
+                    actionError = null,
+                    // The exhausted-credit panel stays while the action goes out again (llm-key.md section 9.1).
+                    keyNotice = it.keyNotice?.takeIf { notice -> notice.variant == LlmKeyVariant.Credit },
+                )
+            }
+            viewModelScope.launch {
+                when (val result = steps.start(topicId, step.kind, step.branchKey, via)) {
+                    is ApiResult.Success -> onStarted(result.value)
+                    is ApiResult.Failure -> onRefused(result)
+                }
+            }
+        }
+
+        private fun onStarted(started: StartedStep) {
+            _state.update { it.copy(starting = null, keyNotice = null, budgetResetAt = null) }
+            when (started) {
+                is StartedStep.Lesson -> effectChannel.trySend(NextStepEffect.LessonStarted(started.job))
+                StartedStep.Chat -> effectChannel.trySend(NextStepEffect.OpenChat)
+            }
+            refresh()
+        }
+
+        private fun onRefused(result: ApiResult.Failure) {
+            val failure = result.failure
+            val keyNotice = notices.of(result)
+            val budgetReset = failure.budgetResetAt(clock.nowMs())
+            _state.update { it.copy(starting = null, keyNotice = keyNotice, budgetResetAt = budgetReset) }
+            if (keyNotice != null || budgetReset != null) return
+            when (NextStepRefusal.of(failure)) {
+                NextStepRefusal.NotNextStep -> {
+                    effectChannel.trySend(NextStepEffect.StepChanged)
+                    refresh()
+                }
+                NextStepRefusal.SessionActive -> effectChannel.trySend(NextStepEffect.SessionActive)
+                NextStepRefusal.AttemptPending -> {
+                    effectChannel.trySend(NextStepEffect.AttemptPending)
+                    refresh()
+                }
+                NextStepRefusal.AssessmentLocked -> {
+                    effectChannel.trySend(NextStepEffect.AssessmentLocked)
+                    refresh()
+                }
+                NextStepRefusal.NotImplemented -> effectChannel.trySend(NextStepEffect.NotAvailableYet)
+                // The step is another one now (confirm the skills, none left): read it again, in silence.
+                NextStepRefusal.SkillsNotConfirmed, NextStepRefusal.NoActiveSkills -> refresh()
+                null ->
+                    when {
+                        // `409 conflict` (the step already has a lesson or a job) and `422`: a client that was out of date.
+                        failure == ApiFailure.Conflict -> {
+                            openResumeAfterLoad = true
+                            refresh()
+                        }
+                        failure == ApiFailure.NotFound || failure is ApiFailure.Validation -> refresh()
+                        else -> _state.update { it.copy(actionError = failure.toLoadError()) }
+                    }
+            }
+        }
+
+        private suspend fun load() {
+            when (val result = steps.getNextStep(topicId)) {
+                is ApiResult.Success -> {
+                    val step = result.value
+                    // The branch name stays while the step is about the same branch: no flicker on a refresh.
+                    _state.update {
+                        val same = it.step?.branchKey == step.branchKey
+                        it.copy(
+                            load = NextStepLoad.Ready,
+                            step = step,
+                            noActiveSkills = false,
+                            branchName = it.branchName.takeIf { same },
+                        )
+                    }
+                    resumeIfAsked(step)
+                    resolveBranchName(step)
+                }
+                is ApiResult.Failure -> {
+                    openResumeAfterLoad = false
+                    if (NextStepRefusal.of(result.failure) == NextStepRefusal.NoActiveSkills) {
+                        _state.update {
+                            it.copy(load = NextStepLoad.Ready, step = null, noActiveSkills = true, branchName = null)
+                        }
+                    } else {
+                        _state.update {
+                            if (it.step != null || it.noActiveSkills) {
+                                it
+                            } else {
+                                it.copy(load = NextStepLoad.Failed(result.failure.toLoadError()))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /** After a `409 conflict`: the step as it is now says what to open (ticket 30: `lesson_id` / `job_id` directly). */
+        private fun resumeIfAsked(step: NextStep) {
+            if (!openResumeAfterLoad) return
+            openResumeAfterLoad = false
+            when {
+                step.lessonId != null -> effectChannel.trySend(NextStepEffect.OpenLesson(step.lessonId!!))
+                step.jobId != null -> effectChannel.trySend(NextStepEffect.FollowJob)
+            }
+        }
+
+        /** The title names the branch ("Diagnosi: Fondamenti"); the step carries only its key, so the map is read. */
+        private suspend fun resolveBranchName(step: NextStep) {
+            val row = rowOf(step)
+            if (!row.namesBranch() && row != StepRow.FinalAssessment) return
+            val map = (skills.getSkillMap(topicId) as? ApiResult.Success)?.value ?: return
+            val flat = map.structure == SkillStructure.Flat
+            val name = if (flat) null else map.branches.firstOrNull { it.key == step.branchKey }?.name
+            _state.update { if (it.step == step) it.copy(branchName = name, flat = flat) else it }
+        }
+    }
+
+/** The ViewModel of the next step of [topicId]; the Topic screen shares it with the Lessons tab. */
+@Composable
+fun rememberNextStepViewModel(topicId: String): NextStepViewModel =
+    hiltViewModel<NextStepViewModel, NextStepViewModel.Factory>(key = "next-step-$topicId") { it.create(topicId) }

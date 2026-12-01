@@ -4,8 +4,11 @@ import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.BackendSettings
 import com.teachme.core.model.SettingsRepository
+import com.teachme.core.model.SkillCompletion
+import com.teachme.core.model.SkillsState
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicState
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -207,12 +210,39 @@ class KtorFolderTopicApiTest {
             api.updateTopic(topicId, title = "Rust avanzato")
             api.updateTopic(topicId, folderId = folderId)
             api.updateTopic(topicId)
+            api.updateTopic(topicId, tutoringMode = TutoringMode.Standard)
+            api.updateTopic(topicId, targetLevel = 5)
+            api.updateTopic(topicId, tutoringMode = TutoringMode.Socratic, targetLevel = 4)
 
             assertEquals(HttpMethod.Post to """{"title":"Rust","language":"it"}""", bodies[0])
             assertEquals(HttpMethod.Post to """{"title":"Rust","language":"en"}""", bodies[1])
             assertEquals(HttpMethod.Patch to """{"title":"Rust avanzato"}""", bodies[2])
             assertEquals(HttpMethod.Patch to """{"folder_id":"$folderId"}""", bodies[3])
             assertEquals(HttpMethod.Patch to "{}", bodies[4])
+            assertEquals(HttpMethod.Patch to """{"tutoring_mode":"standard"}""", bodies[5])
+            assertEquals(HttpMethod.Patch to """{"target_level":5}""", bodies[6])
+            assertEquals(HttpMethod.Patch to """{"tutoring_mode":"socratic","target_level":4}""", bodies[7])
+        }
+
+    @Test
+    fun `the tutoring fields of a topic are read, and their absence is the default`() =
+        runTest {
+            val full =
+                """{"id":"$topicId","folder_id":"$folderId","title":"Rust","state":"ready","tutoring_mode":"standard",
+                |"target_level":5,"completion":"needs_recheck","skills_state":"proposed",
+                |"created_at":"2026-11-08T14:40:12.003Z","updated_at":"2026-11-08T14:40:12.003Z"}
+                """.trimMargin()
+            val topic = topics { respond(full, HttpStatusCode.OK, json) }.getTopic(topicId).success()
+            assertEquals(TutoringMode.Standard, topic.tutoringMode)
+            assertEquals(5, topic.targetLevel)
+            assertEquals(SkillCompletion.NeedsRecheck, topic.completion)
+            assertEquals(SkillsState.Proposed, topic.skillsState)
+
+            val old = topics { respond(topicJson(), HttpStatusCode.OK, json) }.getTopic(topicId).success()
+            assertEquals(TutoringMode.Socratic, old.tutoringMode)
+            assertEquals(4, old.targetLevel)
+            assertEquals(SkillCompletion.InProgress, old.completion)
+            assertEquals(SkillsState.None, old.skillsState)
         }
 
     @Test

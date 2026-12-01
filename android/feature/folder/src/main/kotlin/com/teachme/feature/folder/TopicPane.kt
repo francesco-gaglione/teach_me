@@ -54,12 +54,15 @@ import com.teachme.core.designsystem.components.TeachTopBar
 import com.teachme.core.designsystem.screenMargin
 import com.teachme.core.model.DocumentStatus
 import com.teachme.core.model.Flash
+import com.teachme.core.model.FlashKind
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LoadError
+import com.teachme.core.model.NextStepKind
 import com.teachme.core.model.ResearchStatus
 import com.teachme.core.model.Topic
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicState
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.ui.DeleteConfirmDialog
 import com.teachme.core.ui.LoadErrorState
 import com.teachme.core.ui.NameDialogTexts
@@ -76,6 +79,9 @@ import com.teachme.feature.lesson.LessonRequestCard
 import com.teachme.feature.lesson.LessonsEffect
 import com.teachme.feature.lesson.LessonsTab
 import com.teachme.feature.lesson.LessonsTabActions
+import com.teachme.feature.lesson.NextStepActions
+import com.teachme.feature.lesson.NextStepEffect
+import com.teachme.feature.lesson.NextStepSlot
 import com.teachme.feature.lesson.ProgressSection
 import com.teachme.feature.lesson.ProgressTab
 import com.teachme.feature.lesson.ProgressTabActions
@@ -83,6 +89,7 @@ import com.teachme.feature.lesson.SkillMapActions
 import com.teachme.feature.lesson.SkillMapEffect
 import com.teachme.feature.lesson.SkillMapSlot
 import com.teachme.feature.lesson.rememberLessonsViewModel
+import com.teachme.feature.lesson.rememberNextStepViewModel
 import com.teachme.feature.lesson.rememberProgressViewModel
 import com.teachme.feature.lesson.rememberSkillMapViewModel
 import com.teachme.feature.mission.MissionChatContext
@@ -163,6 +170,15 @@ fun TopicPane(
     val progressState by progressViewModel.state.collectAsStateWithLifecycle()
     val skillMapViewModel = rememberSkillMapViewModel(topicId)
     val skillMapState by skillMapViewModel.state.collectAsStateWithLifecycle()
+    val nextStepViewModel = rememberNextStepViewModel(topicId)
+    val nextStepState by nextStepViewModel.state.collectAsStateWithLifecycle()
+    val settingsViewModel =
+        hiltViewModel<TopicSettingsViewModel, TopicSettingsViewModel.Factory>(key = "topic-settings-$topicId") {
+            it.create(topicId)
+        }
+    val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var introOrigin by rememberSaveable { mutableStateOf<IntroOrigin?>(null) }
     LaunchedEffect(initialTab) { tabNamed(initialTab)?.let(viewModel::selectTab) }
     LaunchedEffect(chatState.topic) { chatState.topic?.let(viewModel::onTopicFromChat) }
     val resources = LocalResources.current
@@ -212,6 +228,7 @@ fun TopicPane(
         lessonsViewModel,
         progressViewModel,
         skillMapViewModel,
+        nextStepViewModel,
     ) {
         chatViewModel.missionEvents.collect {
             missionViewModel.onEvent(it)
@@ -220,6 +237,7 @@ fun TopicPane(
             lessonsViewModel.onEvent(it)
             progressViewModel.onEvent(it)
             skillMapViewModel.onEvent(it)
+            nextStepViewModel.onEvent(it)
         }
     }
     // The toast about the research depends on the tab being shown when it ends (resources.md section 7).
@@ -312,6 +330,81 @@ fun TopicPane(
             }
         }
     }
+    // The draft starts from the server's Topic when the page opens (also after a process death) and ends with it.
+    LaunchedEffect(settingsOpen, state.topic) {
+        val topic = state.topic
+        if (!settingsOpen) {
+            settingsViewModel.reset()
+        } else if (topic != null && settingsViewModel.state.value.saved == null) {
+            settingsViewModel.open(topic)
+        }
+    }
+    LaunchedEffect(introOrigin) { if (introOrigin != null) settingsViewModel.onIntroOpened() }
+    LaunchedEffect(settingsViewModel) {
+        settingsViewModel.effects.collect { effect ->
+            when (effect) {
+                is TopicSettingsEffect.Saved -> {
+                    viewModel.onTopicFromChat(effect.topic)
+                    settingsOpen = false
+                    // The map and the next step read the new mode and target again.
+                    skillMapViewModel.refresh()
+                    nextStepViewModel.refresh()
+                    if (effect.modeChanged && effect.topic.tutoringMode == TutoringMode.Socratic) {
+                        introOrigin = IntroOrigin.Switch
+                    } else {
+                        val message =
+                            if (effect.modeChanged) {
+                                resources.getString(R.string.settings_toast_standard)
+                            } else {
+                                resources.getString(R.string.settings_toast_target, effect.topic.targetLevel)
+                            }
+                        launch { toast.show(message) }
+                    }
+                }
+                TopicSettingsEffect.Gone -> {
+                    settingsOpen = false
+                    launch { toast.show(resources.getString(R.string.settings_toast_gone)) }
+                    currentOnLeave(Flash(FlashKind.TopicGone))
+                }
+                TopicSettingsEffect.OpenIntro -> if (introOrigin == null) introOrigin = IntroOrigin.FirstCard
+                is TopicSettingsEffect.Reverted -> {
+                    viewModel.onTopicFromChat(effect.topic)
+                    introOrigin = null
+                    skillMapViewModel.refresh()
+                    nextStepViewModel.refresh()
+                    launch { toast.show(resources.getString(R.string.method_intro_toast_standard)) }
+                }
+                TopicSettingsEffect.RevertFailed ->
+                    launch { toast.show(resources.getString(R.string.method_intro_revert_failed)) }
+            }
+        }
+    }
+    LaunchedEffect(nextStepViewModel) {
+        nextStepViewModel.effects.collect { effect ->
+            when (effect) {
+                is NextStepEffect.OpenLesson -> onOpenLesson(effect.lessonId)
+                NextStepEffect.OpenChat -> viewModel.selectTab(TopicTab.Chat)
+                NextStepEffect.FollowJob -> lessonsViewModel.reload()
+                // The job goes into the lessons state: the card of the preparation shows at once.
+                is NextStepEffect.LessonStarted -> lessonsViewModel.onJobStarted(effect.job)
+                NextStepEffect.StepChanged ->
+                    launch { toast.show(resources.getString(R.string.next_step_toast_changed)) }
+                NextStepEffect.SessionActive ->
+                    launch {
+                        toast.show(
+                            resources.getString(R.string.next_step_toast_session_active),
+                            resources.getString(R.string.next_step_toast_go_to_chat),
+                        ) { viewModel.selectTab(TopicTab.Chat) }
+                    }
+                NextStepEffect.AttemptPending ->
+                    launch { toast.show(resources.getString(R.string.next_step_toast_attempt_pending)) }
+                NextStepEffect.AssessmentLocked ->
+                    launch { toast.show(resources.getString(R.string.next_step_toast_assessment_locked)) }
+                NextStepEffect.NotAvailableYet ->
+                    launch { toast.show(resources.getString(R.string.next_step_toast_not_available)) }
+            }
+        }
+    }
     LaunchedEffect(skillMapViewModel) {
         skillMapViewModel.effects.collect { effect ->
             when (effect) {
@@ -356,6 +449,11 @@ fun TopicPane(
     val skillMapVisible by rememberUpdatedState(isSkillMapVisible(currentTab, topicState, progressState.section))
     LaunchedEffect(skillMapVisible) { skillMapViewModel.setVisible(skillMapVisible) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (skillMapVisible) skillMapViewModel.refresh() }
+    // The next step is only read on the Lessons tab of a ready Topic in socratic mode (the read has a side effect too).
+    val socraticReady = topicState == TopicState.Ready && state.topic?.tutoringMode == TutoringMode.Socratic
+    val nextStepVisible by rememberUpdatedState(currentTab == TopicTab.Lessons && socraticReady)
+    LaunchedEffect(nextStepVisible) { nextStepViewModel.setVisible(nextStepVisible) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { nextStepViewModel.refresh() }
     val research = resourcesState.toPointer(topicState)
     val researchFailed = research.status == ResearchStatus.Failed
     val openResources = { viewModel.selectTab(TopicTab.Resources) }
@@ -427,6 +525,28 @@ fun TopicPane(
             onLeave = lessonsViewModel::markSeen,
             onOpenReview = { onOpenReview(topicId, state.title) },
         )
+    val nextStepSlot =
+        // A step of kind `unguided` means the Topic is standard now: the standard card is drawn (next-step.md row 13).
+        if (socraticReady && nextStepState.step?.kind != NextStepKind.Unguided) {
+            NextStepSlot(
+                nextStepState,
+                NextStepActions(
+                    onStart = nextStepViewModel::start,
+                    onRetryLoad = nextStepViewModel::retry,
+                    onOpenMap = {
+                        progressViewModel.selectSection(ProgressSection.Map)
+                        viewModel.selectTab(TopicTab.Progress)
+                    },
+                    onOpenReview = { onOpenReview(topicId, state.title) },
+                    onOpenSettings = { settingsOpen = true },
+                    onTalkToTutor = { viewModel.selectTab(TopicTab.Chat) },
+                    // The introduction opens by itself the first time the card is drawn (topic-settings.md section 5).
+                    onShown = { state.topic?.let(settingsViewModel::onNextStepCardShown) },
+                ),
+            )
+        } else {
+            null
+        }
     // The card of a lesson asked for in the chat follows its job in the lessons state (no second channel). The slot is
     // remembered and reads the state through a snapshot holder: a `job_updated` recomposes only the card concerned.
     val lessonsStateHolder = rememberUpdatedState(lessonsState)
@@ -455,7 +575,9 @@ fun TopicPane(
                     onRetry = skillMapViewModel::retry,
                     onRetryJob = skillMapViewModel::retryJob,
                     onToggleBranch = skillMapViewModel::toggleBranch,
-                    onOpenSettings = onOpenSettings,
+                    // "Cambia" and the note of a proposed map open the settings of the Topic (topic-settings.md section 2).
+                    onOpenSettings = { settingsOpen = true },
+                    onOpenIntro = { introOrigin = IntroOrigin.Reopened },
                     onGoToLessons = { viewModel.selectTab(TopicTab.Lessons) },
                     onConfirm = skillMapViewModel::confirm,
                     onChangeSomething = goToChat,
@@ -504,6 +626,7 @@ fun TopicPane(
                             actions = lessonsActions,
                             pdfTitles = readyPdfTitles,
                             review = state.review,
+                            nextStep = nextStepSlot,
                             modifier = Modifier.weight(1f),
                             header = header.takeIf { headerScrolls },
                         )
@@ -584,6 +707,7 @@ fun TopicPane(
         onSelectTab = viewModel::selectTab,
         onOpenSettings = onOpenSettings,
         onRetry = viewModel::retry,
+        onTopicSettings = { settingsOpen = true },
         onRename = viewModel::openRename,
         onDelete = viewModel::openDelete,
         onDismissDialog = viewModel::dismissDialog,
@@ -592,6 +716,28 @@ fun TopicPane(
         onConfirmDelete = viewModel::confirmDelete,
         modifier = modifier,
     )
+    if (settingsOpen && settingsState.saved != null) {
+        TopicSettingsOverlay(
+            state = settingsState,
+            onSelectMode = settingsViewModel::selectMode,
+            onSelectTarget = settingsViewModel::selectTarget,
+            onSave = settingsViewModel::save,
+            onClose = { settingsOpen = false },
+            onOpenIntro = { introOrigin = IntroOrigin.Reopened },
+        )
+    }
+    introOrigin?.let { origin ->
+        MethodIntroOverlay(
+            targetLevel = state.topic?.targetLevel ?: settingsState.saved?.targetLevel ?: TARGET_LEVEL_MIN,
+            origin = origin,
+            onDone = {
+                introOrigin = null
+                // "Ho capito, continua" shows the next step; a re-reading just closes.
+                if (origin != IntroOrigin.Reopened) viewModel.selectTab(TopicTab.Lessons)
+            },
+            onRevert = settingsViewModel::revertToStandard,
+        )
+    }
 }
 
 @Composable
@@ -611,6 +757,7 @@ internal fun TopicPaneContent(
     onSelectTab: (TopicTab) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onRetry: () -> Unit = {},
+    onTopicSettings: () -> Unit = {},
     onRename: () -> Unit = {},
     onDelete: () -> Unit = {},
     onDismissDialog: () -> Unit = {},
@@ -645,6 +792,11 @@ internal fun TopicPaneContent(
                             { menu = false },
                             stringResource(UiR.string.ui_actions_for, state.title),
                             listOf(
+                                ActionMenuItem(
+                                    stringResource(R.string.topic_action_settings),
+                                    TeachIcons.Settings,
+                                    onTopicSettings,
+                                ),
                                 ActionMenuItem(
                                     stringResource(R.string.topic_action_rename),
                                     TeachIcons.Pencil,

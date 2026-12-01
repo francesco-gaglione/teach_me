@@ -64,12 +64,15 @@ class SkillMapActions(
     val onRetry: () -> Unit,
     val onRetryJob: () -> Unit,
     val onToggleBranch: (String, Boolean) -> Unit,
+    /** "Cambia" and the note of a proposed map: the settings of the Topic (topic-settings.md section 2). */
     val onOpenSettings: () -> Unit,
     val onGoToLessons: () -> Unit,
     /** "Conferma le abilità": confirms the proposal on screen. */
     val onConfirm: () -> Unit,
     /** "Voglio cambiare qualcosa": to the chat, where a mission change is proposed. */
     val onChangeSomething: () -> Unit,
+    /** "Come funziona il metodo": the introduction to the Socratic mode, re-read from the map. */
+    val onOpenIntro: () -> Unit = {},
 )
 
 /** The font scale above which the switch stacks (skill-map.md section 11, StackAboveFontScale). */
@@ -274,6 +277,9 @@ private fun MapBody(
     Summary(map)
     Branches(map, state, actions, onOpenSkill = { sheetSkill = it })
     if (map.status == SkillMapStatus.Confirmed) FinalAssessmentBlock(map, actions)
+    if (map.tutoringMode == TutoringMode.Socratic) {
+        TeachButton(stringResource(R.string.skillmap_how_it_works), actions.onOpenIntro, variant = ButtonVariant.Text)
+    }
     if (!paneVisible) {
         TeachButton(
             stringResource(R.string.skillmap_legend_button),
@@ -567,6 +573,7 @@ fun SkillMapPane(
     map: SkillMap?,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenIntro: () -> Unit = {},
 ) {
     if (map == null || map.branches.isEmpty()) return
     val colors = TeachTheme.colors
@@ -595,6 +602,9 @@ fun SkillMapPane(
                 color = colors.inkSoft,
             )
             TeachButton(stringResource(R.string.skillmap_change), onOpenSettings, variant = ButtonVariant.Text)
+            if (map.tutoringMode == TutoringMode.Socratic) {
+                TeachButton(stringResource(R.string.skillmap_how_it_works), onOpenIntro, variant = ButtonVariant.Text)
+            }
         }
         LevelsLegend(map.targetLevel)
     }

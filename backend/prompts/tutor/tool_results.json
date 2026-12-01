@@ -1,5 +1,5 @@
 {
-  "version": "tutor-tool-results-v3",
+  "version": "tutor-tool-results-v4",
   "note": "Testi dei tool_result restituiti al modello. Segnaposto {{nome}} sostituiti dal backend. 'is_error' indica il flag del Part::ToolResult. Italiano, imperativi brevi: sono istruzioni per il modello, mai mostrate alla persona.",
   "results": {
     "save_mission_draft": {
@@ -105,7 +105,7 @@
     "common": {
       "unknown_tool": {
         "is_error": true,
-        "text": "Strumento sconosciuto: {{tool}}. Gli strumenti disponibili sono save_mission_draft, propose_mission_change, request_lesson, save_preference. Prosegui rispondendo con il testo."
+        "text": "Strumento sconosciuto: {{tool}}. Usa solo gli strumenti che hai a disposizione in questa modalità. Prosegui rispondendo con il testo."
       },
       "internal_error": {
         "is_error": true,
@@ -114,6 +114,26 @@
       "invalid_input_shape": {
         "is_error": true,
         "text": "Input non valido per {{tool}}: {{problems}}\nRichiama lo strumento con i campi richiesti."
+      },
+      "not_allowed_in_mode": {
+        "is_error": true,
+        "text": "Non ammesso: {{tool}} non si usa in questa modalità della sessione. Non è successo nulla. Non richiamarlo; prosegui rispondendo con il testo, secondo le regole della modalità."
+      },
+      "one_per_turn": {
+        "is_error": true,
+        "text": "Hai già usato {{tool}} in questo turno: se ne ammette uno solo per turno. Non è successo nulla. Non richiamarlo; scrivi il messaggio per la persona con ciò che hai già."
+      },
+      "slot_not_open": {
+        "is_error": true,
+        "text": "Non c'è una domanda aperta con questo identificatore: non ho valutato nulla. Non richiamare grade_answer. Se ti serve una domanda, chiama next_question; altrimenti rispondi alla persona."
+      },
+      "not_next_step": {
+        "is_error": true,
+        "text": "Non ammesso: ora il percorso non prevede questa sessione. Non è successo nulla. Dillo alla persona in una frase, senza promettere altro, e non richiamare lo strumento."
+      },
+      "skills_not_confirmed": {
+        "is_error": true,
+        "text": "Non ammesso: le abilità di questo argomento non sono ancora confermate, quindi non ci sono domande da fare. Dillo alla persona in una frase e non richiamare lo strumento."
       }
     },
     "problems": {
