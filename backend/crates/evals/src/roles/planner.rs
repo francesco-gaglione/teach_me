@@ -1,5 +1,6 @@
 //! Planner: the real `LessonGeneration` job up to the plan. The Generator is
-//! refused, so a run costs one Planner call (two with a repair) and the
+//! refused, so a run costs one Planner call (plus a resend of an empty
+//! answer and a repair, when needed) and the
 //! judge. The plan is checked here against the case's world with the
 //! backend's own `validate_plan`, and the choices of sections on top.
 
@@ -173,7 +174,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             calls.len() as u64 <= max,
             || {
                 format!(
-                    "{} Planner calls (a repair is a second one), max {max}",
+                    "{} Planner calls (a resend and a repair add one each), max {max}",
                     calls.len()
                 )
             },
@@ -220,7 +221,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             output: plan_text,
             checks,
             judge,
-            extras: json!({"planner_calls": calls.len(), "repairs": calls.len().saturating_sub(1), "attempts": attempts}),
+            extras: json!({"planner_calls": calls.len(), "repairs": calls.iter().filter(|c| c.label == "planner.repair").count(), "attempts": attempts}),
         }],
         ..RoleRun::default()
     };
