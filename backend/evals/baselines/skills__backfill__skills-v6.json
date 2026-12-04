@@ -1,0 +1,43 @@
+{
+  "suite": "skills/backfill",
+  "prompt_version": "skills-v6",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 0.13275635,
+  "cases": {
+    "backfill_flat_basic": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.8666666666666667,
+      "rubric_min": 0.8,
+      "cost_per_run_usd": 0.011910483333333333,
+      "failed_checks": []
+    },
+    "backfill_tree": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.641025641025641,
+      "rubric_min": 0.5384615384615384,
+      "cost_per_run_usd": 0.013167433333333334,
+      "failed_checks": []
+    },
+    "backfill_orphan_record": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6153846153846154,
+      "rubric_min": 0.3076923076923077,
+      "cost_per_run_usd": 0.0099041,
+      "failed_checks": []
+    },
+    "backfill_record_fits_two": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.923076923076923,
+      "rubric_min": 0.9230769230769231,
+      "cost_per_run_usd": 0.0092701,
+      "failed_checks": []
+    }
+  }
+}
