@@ -7,7 +7,6 @@ import com.teachme.core.model.SkillMap
 import com.teachme.core.model.SkillMapStatus
 import com.teachme.core.model.TutoringMode
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -64,7 +63,7 @@ internal fun availableDay(
     now: Instant,
     zone: ZoneId,
 ): AvailableDay {
-    val today = LocalDate.ofInstant(now, zone)
+    val today = ZonedDateTime.ofInstant(now, zone).toLocalDate()
     return when (ZonedDateTime.ofInstant(at, zone).toLocalDate()) {
         today -> AvailableDay.Today
         today.plusDays(1) -> AvailableDay.Tomorrow

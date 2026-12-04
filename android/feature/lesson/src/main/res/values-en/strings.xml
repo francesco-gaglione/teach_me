@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Top bar -->
     <string name="lesson_close">Close lesson</string>
     <string name="lesson_index_button">Contents, terms and sources</string>
@@ -502,7 +502,7 @@
     <string name="skillmap_pane_modes_title">Mode and target</string>
     <string name="skillmap_summary_label">Your skills</string>
     <string name="skillmap_percent">%1$d%%</string>
-    <string name="skillmap_percent_a11y">%1$d percent of the target</string>
+    <string name="skillmap_percent_a11y" tools:ignore="PluralsCandidate">%1$d percent of the target</string>
     <string name="skillmap_summary_caption">Percentage of your target (level %1$d).</string>
     <string name="skillmap_all_at_target">All skills are at level %1$d.</string>
     <string name="skillmap_estimates_note">Levels marked «about» are an estimate from your past lessons. A short diagnosis confirms them.</string>
@@ -548,7 +548,7 @@
     <string name="skillmap_branch_close">Close the branch</string>
     <string name="skillmap_branch_state_open">Open</string>
     <string name="skillmap_branch_state_closed">Closed</string>
-    <string name="skillmap_branch_a11y">Branch %1$d: %2$s. %3$s. %4$d percent of the target.</string>
+    <string name="skillmap_branch_a11y" tools:ignore="PluralsCandidate">Branch %1$d: %2$s. %3$s. %4$d percent of the target.</string>
     <string name="skillmap_branch_a11y_reinforce">To reinforce: %1$s.</string>
     <string name="skillmap_retired_title">Skills no longer on the path (%1$d)</string>
     <string name="skillmap_retired_note">Removed with a mission change. The level stays recorded.</string>

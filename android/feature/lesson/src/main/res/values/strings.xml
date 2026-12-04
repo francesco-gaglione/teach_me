@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Top bar -->
     <string name="lesson_close">Chiudi lezione</string>
     <string name="lesson_index_button">Indice, termini e fonti</string>
@@ -502,7 +502,7 @@
     <string name="skillmap_pane_modes_title">Modalità e obiettivo</string>
     <string name="skillmap_summary_label">Le tue abilità</string>
     <string name="skillmap_percent">%1$d%%</string>
-    <string name="skillmap_percent_a11y">%1$d per cento dell\'obiettivo</string>
+    <string name="skillmap_percent_a11y" tools:ignore="PluralsCandidate">%1$d per cento dell\'obiettivo</string>
     <string name="skillmap_summary_caption">Percentuale del tuo obiettivo (livello %1$d).</string>
     <string name="skillmap_all_at_target">Tutte le abilità sono al livello %1$d.</string>
     <string name="skillmap_estimates_note">I livelli con «circa» sono una stima dalle tue lezioni passate. Una breve diagnosi li conferma.</string>
@@ -548,7 +548,7 @@
     <string name="skillmap_branch_close">Chiudi il ramo</string>
     <string name="skillmap_branch_state_open">Aperto</string>
     <string name="skillmap_branch_state_closed">Chiuso</string>
-    <string name="skillmap_branch_a11y">Ramo %1$d: %2$s. %3$s. %4$d per cento dell\'obiettivo.</string>
+    <string name="skillmap_branch_a11y" tools:ignore="PluralsCandidate">Ramo %1$d: %2$s. %3$s. %4$d per cento dell\'obiettivo.</string>
     <string name="skillmap_branch_a11y_reinforce">Da rinforzare: %1$s.</string>
     <string name="skillmap_retired_title">Abilità non più nel percorso (%1$d)</string>
     <string name="skillmap_retired_note">Tolta con un cambio di mission. Il livello resta registrato.</string>

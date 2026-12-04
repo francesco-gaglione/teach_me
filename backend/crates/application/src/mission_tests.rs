@@ -237,7 +237,7 @@ async fn a_saved_draft_becomes_a_card_after_the_text_and_moves_the_topic() {
     // Two model calls: the second carries the assistant turn and the result.
     let requests = f.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].tools.len(), 4);
+    assert_eq!(requests[0].tools.len(), 6);
     assert_eq!(requests[1].tools, requests[0].tools);
     let echoed = &requests[1].messages[requests[1].messages.len() - 2];
     assert_eq!(echoed.role, R::Assistant);
