@@ -34,7 +34,7 @@ use crate::lesson_context::{
     lesson_links_section, lessons_section, planner_resources_section, records_section,
     usable_sources,
 };
-use crate::lesson_plan::{PlanDocument, PlanFacts, ValidPlan, validate_plan};
+use crate::lesson_plan::{PlanDocument, PlanFacts, ValidPlan, is_empty_skeleton, validate_plan};
 use crate::prompts::{
     DocumentsSection, LessonPrompts, RolePrompts, render_template_in, render_with_documents,
 };
@@ -537,11 +537,24 @@ impl GenerateLesson {
             |text: &str| validate_plan(text, schema.as_ref().map(|s| &s.schema), &plan_facts);
 
         let response = self.call(&request, role, spent).await?;
-        let text = final_text(&response.message);
-        let problems = match check(&text) {
+        let mut text = final_text(&response.message);
+        let mut problems = match check(&text) {
             Ok(plan) => return Ok(plan),
             Err(problems) => problems,
         };
+        // An empty skeleton often comes with no thinking, and a repair
+        // inherits that: ask again with the original request, once.
+        if is_empty_skeleton(&text) {
+            tracing::warn!(job = %job.id, "planner returned an empty plan, resending the request");
+            let mut retry = request.clone();
+            retry.trace_label = "planner.retry";
+            let response = self.call(&retry, role, spent).await?;
+            text = final_text(&response.message);
+            problems = match check(&text) {
+                Ok(plan) => return Ok(plan),
+                Err(problems) => problems,
+            };
+        }
         tracing::warn!(job = %job.id, problems = problems.len(), "planner output rejected, repairing");
         let Some(schema_ref) = schema.as_ref() else {
             return Err(JobErrorCode::InvalidOutput);

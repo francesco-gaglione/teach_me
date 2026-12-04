@@ -70,6 +70,27 @@ pub struct ValidPlan {
     pub document_sections: Vec<(Uuid, Vec<String>)>,
 }
 
+/// The "empty skeleton" some Planner calls return (issue #21): title and
+/// objective blank and no concept with a name, or at most one concept (a stub
+/// such as a title, a source "x" and one concept: the Validator wants 4). Only a
+/// fresh call fixes it; a repair would rewrite the plan from scratch without
+/// thinking. A merely invalid plan is not one: it goes to the repair.
+pub(crate) fn is_empty_skeleton(model_text: &str) -> bool {
+    let Ok(plan) = parse_object(model_text) else {
+        return false;
+    };
+    let blank = |key: &str| text(&plan, key).trim().is_empty();
+    let named_concept = plan
+        .get("concepts")
+        .and_then(Value::as_array)
+        .is_some_and(|cs| cs.iter().any(|c| !text(c, "name").trim().is_empty()));
+    let concepts = plan
+        .get("concepts")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    (blank("title") && blank("objective") && !named_concept) || concepts <= 1
+}
+
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key)
         .and_then(Value::as_str)
@@ -569,6 +590,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_empty_skeleton_has_no_title_objective_or_named_concept() {
+        assert!(is_empty_skeleton(
+            r#"{"title":"","objective":" ","concepts":[]}"#
+        ));
+        assert!(is_empty_skeleton(
+            r#"{"title":"","objective":"","concepts":[{"name":"","key_point":""}]}"#
+        ));
+        assert!(is_empty_skeleton(r#"{"title":"","objective":""}"#));
+        assert!(is_empty_skeleton(
+            r#"{"title":"A","objective":"","concepts":[]}"#
+        ));
+        // A stub with one concept (seen on planner-v15: title filled, source "x").
+        assert!(is_empty_skeleton(
+            r#"{"title":"T","objective":"O","primary_source_id":"x","concepts":[{"name":"X"}]}"#
+        ));
+        assert!(!is_empty_skeleton(
+            r#"{"title":"","objective":"","concepts":[{"name":"X"},{"name":"Y"}]}"#
+        ));
+        assert!(!is_empty_skeleton(
+            r#"{"title":"T","objective":"O","concepts":[{"name":"X"},{"name":"Y"},{"name":"Z"}]}"#
+        ));
+        assert!(!is_empty_skeleton("not json"));
+    }
 
     pub(crate) const RESOURCE: u128 = 0x51;
     pub(crate) const RESOURCE_2: u128 = 0x52;
