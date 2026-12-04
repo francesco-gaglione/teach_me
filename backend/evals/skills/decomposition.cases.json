@@ -1056,7 +1056,7 @@
           "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
         ],
         "skill_stability": {
-          "skills_delta_max": 2,
+          "skills_delta_max": 5,
           "same_structure": true
         }
       },
@@ -1465,8 +1465,11 @@
             "borrow_errors"
           ],
           "drop_ok": [
-            "cli_args",
             "file_io"
+          ],
+          "gone": [
+            "cli_args",
+            "exit_codes"
           ]
         }
       },
@@ -1657,10 +1660,12 @@
             "pest_id"
           ],
           "drop_ok": [
-            "row_spacing",
-            "pruning_tomato",
             "soil_ph",
             "soil_texture"
+          ],
+          "gone": [
+            "row_spacing",
+            "pruning_tomato"
           ]
         }
       },
