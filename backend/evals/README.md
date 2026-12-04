@@ -373,6 +373,12 @@ Costo totale 0,4976 $ (tetto 0,60 $), in quattro esecuzioni.
 - `generator-v2` (`generator/pdf`), `pdf_excerpt_cut_by_the_limit`: 0,1048 $. Rubrica 1,00; fallito solo `quiz_option_char_ratio_max` (1,44). `pdf_chapter_moves_with_flat_code` non è stato rieseguito con v2.
 Una sola run per caso: sono indizi, non le soglie di `pass_criteria` (3 run).
 
+### Planner empty plan and book order (2026-12-04, `planner-v14` -> `planner-v15`, issue #21)
+
+Measured on `planner-v14` (Sonnet 5.5, `--batch`, report `results/2026-12-04_14-52-26-542`), `follow_book_in_order_after_two_lessons` x6: every valid first-try plan (5/5) chose `s6` (correct). Run 6: the first call returned the all-empty skeleton (0 concepts, 0 exercises), `EndTurn`, 1163 output tokens of which 1046 thinking (good runs: ~877 thinking, ~3000 output), so not a token cap: the constrained decoder emitted a schema-valid empty object. The repair call (same system blocks, 0 thinking tokens) rewrote the plan with `s8`-`s10` (30 pages) instead of `s6`, because `repair.md` said "change as little as possible" and listed no rule about section order or the page limit.
+
+`planner-v15` (not measured yet): `output_schema.json` gets `minItems: 1` on `concepts` and `exercises` (Anthropic accepts only 0 or 1), so the empty skeleton is no longer valid output; `repair.md` tells the model that an empty or nearly empty plan is a first request, with the minimal-change rule suspended, and to follow every system rule, in particular "Ordine" and the page limit. To measure: rerun `follow_book_in_order_after_two_lessons` x6 and compare `plan_valid_first_try` and the chosen section.
+
 ## Lezioni più ricche (`planner/concepts.cases.json`, `generator/rich-lessons.cases.json`; prompt della serie lezioni più ricche `planner-v1`, `generator-v1`)
 
 Solo file: **nessuna esecuzione reale** (il credito è limitato; il backend ora conosce i campi del piano e i controlli nuovi). Il caricamento fallisce per chiavi di controllo sconosciute nei ruoli Planner e Generator. Id e URL delle fonti sono inventati a scopo di test (URL plausibili, non verificati). Soglie in `pass_criteria` di ciascun file. Le regole sono quelle di `docs/design/generator-guidelines.md` §7.

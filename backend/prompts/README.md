@@ -114,7 +114,7 @@ I prompt restano scritti in italiano. La lingua dell'output (`italiano` o `ingle
 | `planner/repair.md`, `recorder/repair.md`, `generator/repair.md`, `generator/improve.md`, `generator/kickoff_web.md` | riga all'inizio del blocco degli errori / delle fonti |
 | `tutor/tool_results.json`, `researcher/repair_system.md` | assente (statici: nessun segnaposto; `repair_system` non fissa una lingua d'output oltre al JSON) |
 
-Versioni: `tutor-v6`, `researcher-v11`, `planner-v14`, `generator-v26`, `grader-v10`, `recorder-v9`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
+Versioni: `tutor-v6`, `researcher-v11`, `planner-v15`, `generator-v26`, `grader-v10`, `recorder-v9`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
 
 ## Planner, Generator, Grader, Recorder (segnaposto fissati)
 
