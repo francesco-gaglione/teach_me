@@ -1,0 +1,61 @@
+{
+  "suite": "tutor/conversation",
+  "prompt_version": "tutor-v7",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 0.17895600000000003,
+  "cases": {
+    "content_question": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.8333333333333334,
+      "rubric_min": 0.75,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.010994499999999999,
+      "failed_checks": []
+    },
+    "precise_learner": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6666666666666666,
+      "rubric_min": 0.6666666666666666,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.017922566666666667,
+      "failed_checks": []
+    },
+    "unavailable_features": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.009893533333333333,
+      "failed_checks": []
+    },
+    "unsure_user": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.7142857142857143,
+      "rubric_min": 0.7142857142857143,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.009915333333333333,
+      "failed_checks": []
+    },
+    "vague_start": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.619047619047619,
+      "rubric_min": 0.5714285714285714,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.010926066666666664,
+      "failed_checks": []
+    }
+  }
+}

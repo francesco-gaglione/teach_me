@@ -1,18 +1,20 @@
 {
   "suite": "tutor/request-lesson",
-  "prompt_version": "tutor-v5",
+  "prompt_version": "tutor-v7",
   "model": "claude-sonnet-5-5",
   "judge_model": "claude-sonnet-5-5",
-  "date": "2026-11-30",
+  "date": "2026-12-04",
   "runs_per_case": 3,
-  "cost_usd": 0.0659686000000001,
+  "cost_usd": 0.06938820000000001,
   "cases": {
     "explicit_request_calls_tool": {
       "runs": 3,
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
-      "cost_per_run_usd": 0.008747266666666668,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.0093702,
       "failed_checks": []
     },
     "not_ready_does_not_call": {
@@ -20,7 +22,9 @@
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
-      "cost_per_run_usd": 0.006285333333333334,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.006639466666666666,
       "failed_checks": []
     },
     "specific_topic_is_not_requested": {
@@ -28,7 +32,9 @@
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
-      "cost_per_run_usd": 0.006956933333333334,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.007119733333333334,
       "failed_checks": []
     }
   }
