@@ -85,7 +85,7 @@ impl Default for LessonSettings {
         Self {
             max_document_repairs: 2,
             recorder_max_output_tokens: 6_000,
-            grader_max_output_tokens: 1_500,
+            grader_max_output_tokens: 4_096,
             grader_timeout: Duration::from_secs(20),
             max_web_fetches: 0,
             max_continuations: 5,

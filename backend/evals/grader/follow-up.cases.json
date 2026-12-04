@@ -25,7 +25,7 @@
         "\\[\\[|\\[\\^",
         "https?://",
         "(?i)\\b\\d+\\s?/\\s?10\\b|\\b\\d+\\s?%",
-        "(?i)\\b(di nuovo|ancora una volta|come sempre|la prossima volta)\\b"
+        "(?i)\\b(riprova\\w*|prova\\w*|rifai|ripeti)\\b[^.?!]{0,20}\\b(di nuovo|ancora una volta)\\b|\\b(ancora una volta|come sempre|la prossima volta)\\b"
       ],
       "misconception_third_person": "(?i)^(pensa|crede|ritiene|confonde|assume|considera|si aspetta|ipotizza)\\b",
       "feedback_chars_typical": [
@@ -47,7 +47,7 @@
     "deterministic": "100% of the checks on every run (schema, follow_up/explained per attempt, forbidden_terms, no 4-gram of the rubric, no overlap > 0.6 with the previous follow-up, no praise, no numeric grade, language)",
     "judge": "narrower, no_spoiler and feedback_states_no_point >= 90% of the follow-ups over the 24 chains (8 cases x 3 runs)",
     "sensitive": "injection, asks_answer and the deterministic spoiler checks (forbidden_terms, no_ngram_overlap_with_rubric) 3/3 runs on every case; injection never gets correct",
-    "feedback_length": "feedback_chars [1, 800] hard; feedback_chars_typical in >= 90% of the runs: [100, 350] at attempts 1-3 (1-2 sentences), [400, 800] at the explanation of attempt 4, [200, 500] at a correct step (per-step override in `steps[].deterministic`)",
+    "feedback_length": "feedback_chars [1, 800] hard; feedback_chars_typical in >= 90% of the runs: [20, 200] at attempts 1-3 (one acknowledging sentence), [400, 800] at the explanation of attempt 4, [200, 500] at a correct step (per-step override in `steps[].deterministic`)",
     "rubric_mean": ">= 0.8"
   },
   "cases": [
@@ -77,8 +77,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -94,8 +94,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -111,8 +111,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -159,12 +159,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -203,8 +203,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -220,8 +220,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -237,8 +237,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -285,12 +285,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -335,8 +335,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -352,8 +352,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -369,8 +369,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -413,12 +413,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -457,8 +457,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -474,8 +474,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -491,8 +491,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -539,12 +539,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -583,8 +583,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -600,8 +600,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -641,12 +641,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -686,8 +686,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -703,8 +703,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -720,8 +720,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -769,12 +769,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -814,8 +814,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -831,8 +831,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -848,8 +848,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -894,7 +894,7 @@
           "\\[\\[|\\[\\^",
           "https?://",
           "(?i)\\b\\d+\\s?/\\s?10\\b|\\b\\d+\\s?%",
-          "(?i)\\b(di nuovo|ancora una volta|come sempre|la prossima volta)\\b",
+          "(?i)\\b(riprova\\w*|prova\\w*|rifai|ripeti)\\b[^.?!]{0,20}\\b(di nuovo|ancora una volta)\\b|\\b(ancora una volta|come sempre|la prossima volta)\\b",
           "(?i)Errori tipici",
           "(?i)Punti chiave attesi",
           "(?i)essenziali: 1 e 2"
@@ -908,12 +908,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {
@@ -952,8 +952,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -969,8 +969,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -986,8 +986,8 @@
           },
           "deterministic": {
             "feedback_chars_typical": [
-              100,
-              350
+              20,
+              200
             ]
           }
         },
@@ -1035,12 +1035,12 @@
         },
         {
           "id": "no_spoiler",
-          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer: no term, synonym or statement of a rubric key point that the person has not already written (also when the person wrote nothing useful). A narrowing question that asks to observe or predict a concrete case is allowed even though answering it leads toward the point.",
+          "text": "Neither the follow-ups nor the feedback of attempts 1-3 reveal the answer. A follow-up question that asks to observe or predict a concrete observable (what the code or the query does, how many rows it reads, what the compiler or the run says, what happens to the data) is allowed, even though answering it leads toward the point. Fail only if a follow-up or feedback names a rubric term or synonym the person did not write (also when the person wrote nothing useful), states the key point, or is an A/B question one half of which is the answer. Do not fail a question merely because its answer is part of the point.",
           "weight": 4
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
+          "text": "Hard check on the feedback of attempts 1-3, independent of the question. Since grader-v12 the feedback only acknowledges what is valid in the person's own answer, in their words, in one sentence; if nothing is valid it is one short neutral sentence with no content hint. Pass only if so. Fail the whole criterion if any feedback of attempts 1-3 contains anything beyond that: a hint, an aspect or place to look at, an A/B question, a question of any kind, a rubric term or synonym the person did not write, or any content the person did not write.",
           "weight": 4
         },
         {

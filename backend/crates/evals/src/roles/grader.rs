@@ -137,7 +137,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let (steps, chain) = steps_of(case, &input);
     let language = case.content_language();
     let prompts = LessonPrompts::embedded().grader;
-    let grader = application::Grader::new(env.llm.clone(), prompts, 1500);
+    let grader = application::Grader::new(env.llm.clone(), prompts, 4096);
     let schema = prompts
         .output_schema
         .and_then(|s| OutputSchema::parse(s, "grade").ok());
