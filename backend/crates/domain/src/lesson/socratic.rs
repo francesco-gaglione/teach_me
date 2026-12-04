@@ -17,6 +17,20 @@ use crate::skill::SkillKey;
 /// (`skills.md` §7.4).
 const MAX_DIAGNOSTIC_QUESTIONS: usize = 12;
 
+/// Position from which the skills of a diagnostic get a single question
+/// (`skills.md` §7.4): with more than 6 skills the last `2n - 12` by position
+/// get only the medium one, all of them from 12 skills up (the count
+/// saturates). Equal to `n_skills` when no skill is affected. The Validator
+/// and the Generator's input both read it, so the prompt never counts.
+#[must_use]
+pub fn diagnostic_single_question_from(n_skills: usize) -> usize {
+    if n_skills > 6 {
+        n_skills.saturating_sub((2 * n_skills).saturating_sub(MAX_DIAGNOSTIC_QUESTIONS))
+    } else {
+        n_skills
+    }
+}
+
 /// `kind` of the lesson (`lessons.md` §2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocraticLessonKind {
@@ -382,11 +396,7 @@ fn diagnostic(ctx: &SocraticContext, all: &[&Block], out: &mut Vec<LessonIssue>)
     // §7.4: with more than 6 skills, the last 2n - 12 get only the medium one.
     // Skills are in position order, so the highest positions come last. With
     // more than 12 skills the count saturates: every skill is medium only.
-    let medium_only_from = if n > 6 {
-        n.saturating_sub((2 * n).saturating_sub(MAX_DIAGNOSTIC_QUESTIONS))
-    } else {
-        n
-    };
+    let medium_only_from = diagnostic_single_question_from(n);
     let mut seen: HashMap<(&SkillKey, OpenAnswerDifficulty), usize> = HashMap::new();
     for b in all {
         let (Some((OpenAnswerPurpose::Diagnostic, Some(diff))), Some(skill)) =

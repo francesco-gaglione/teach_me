@@ -108,6 +108,9 @@ struct LessonEnv {
     audio: Option<crate::audio_queue::tests::Env>,
     /// What the Generator is told about tutoring (default: nothing).
     socratic: crate::SocraticInput,
+    /// The diagnostic or assessment the Generator writes (default: a normal
+    /// lesson).
+    lesson_kind: Option<crate::LessonKindInput>,
     /// Whether the Recorder is shown the Topic's skills (default: no).
     recorder_skills: bool,
 }
@@ -170,6 +173,7 @@ impl LessonEnv {
             },
             audio: None,
             socratic: crate::SocraticInput::default(),
+            lesson_kind: None,
             recorder_skills: false,
         }
     }
@@ -204,6 +208,10 @@ impl LessonEnv {
         .with_documents(self.f.repo.clone())
         .with_skills(self.f.repo.clone())
         .with_socratic(self.socratic.clone());
+        let handler = match &self.lesson_kind {
+            Some(kind) => handler.with_lesson_kind(kind.clone()),
+            None => handler,
+        };
         Arc::new(match &self.audio {
             Some(a) => handler.with_audio(a.preparer.clone()),
             None => handler,

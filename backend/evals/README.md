@@ -176,6 +176,16 @@ Suite `generator/socratic` (`generator-v25`, 2 casi: `socratic_skills_surprise`,
 
 Forma delle sezioni (sempre con l'intestazione, vuote se non si applicano): `## Skill attive dell'argomento` con una riga `- [chiave] Nome (branch: ramo)` per skill attiva; `## Modalità di tutoraggio` con `Modalità: socratic` e `Controllo a sorpresa: skill [chiave] Nome, probe: <probe>` oppure `Controllo a sorpresa: nessuno.`. Nel piano del Generator ogni concetto con `skill_key` ha la riga `Skill: <chiave>`; nel Recorder ogni esercizio con `skill` ha la riga `Skill: <chiave>`.
 
+#### Lesson kind fields (Generator only, issue #23)
+
+A Generator case can ask for a diagnostic or an assessment instead of a normal lesson. The runner then builds the Generator handler with the kind (`AppState::generation_handler_with(input, Some(kind))`, so the request carries `## Tipo di lezione`) and gives its Validator the same Socratic context the in-job validator builds (`application::socratic_input::validator_context`): the kind, `socratic = true` and the weakest skills. Rules of §11.4 for diagnostics and assessments are therefore checked, and `validator_pass_first_try` / `validator_pass_within_3` record their codes.
+
+- `lesson_kind`: `"diagnostic"`, `"branch_assessment"` or `"final_assessment"`. Absent means a normal lesson, exactly as before.
+- `branch`: a branch key of `skills`. Required for `diagnostic` and `branch_assessment`, forbidden otherwise. For a flat decomposition the only branch is `main`.
+- `weakest`: `{"<branch key>": "<skill key>"}`. Required for `final_assessment` with one entry per branch of `skills` (the skill must belong to that branch), forbidden otherwise.
+
+Every wrong combination is an error of the case, never silently ignored: a kind without `skills`; a kind without `tutoring_mode: "socratic"` (absent or `"standard"`); `surprise` together with a kind; `branch` or `weakest` without a kind; an unknown kind, branch or skill key; a missing, extra or foreign `weakest` entry. A Recorder case with any of the three fields is an error too. The suite `generator/assessment` (ticket #13) uses these fields; it does not exist yet.
+
 ### Recorder con skill (`recorder/skills`, 2 casi, `recorder-v10`, issue #14)
 
 Ogni record porta `skill_key`: la chiave dell'esercizio (riga `Skill`), la skill attiva più vicina se l'esercizio non ne ha, `null` se nessuna calza o se il contesto non ha la sezione skill. Lo schema lo dichiara `["string","null"]` e sempre richiesto (lo schema strict non ha `pattern`: il formato `[a-z0-9_]{1,40}` sta nel prompt). Casi: `flat_every_exercise_tagged` (skill piatte, ogni esercizio con la sua skill) e `tree_untagged_and_no_fit` (albero: la chiave di un ramo non è valida; un esercizio senza skill con skill vicina, uno senza nessuna skill pertinente, atteso `null`). Oggi la correttezza della chiave la giudica la rubrica e si verifica a mano sull'output del `report.json`; manca il controllo deterministico `skill_key_valid_or_null` / `skill_key_matches_exercise` (richiede una modifica a `crates/evals`). Prima run (1 run, Sonnet 5.5, $0.0928): 6/6 chiavi giuste, rubrica 1.00 su entrambi; i due fallimenti dei controlli sono `card_front_single_question` (schede con «…, e perché?», regola già esistente di `recorder/records`), non `skill_key`.

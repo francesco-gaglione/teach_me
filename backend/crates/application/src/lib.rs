@@ -141,7 +141,7 @@ pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,
 };
-pub use socratic_input::{SocraticInput, SurpriseCheck};
+pub use socratic_input::{LessonKindError, LessonKindInput, SocraticInput, SurpriseCheck};
 pub use strokes::StrokeService;
 pub use surprise::{SurpriseChecks, SurpriseChoice, SurpriseOutcome, SurpriseSession};
 pub use topics::{RawLevel, TopicService, UpdateTopic};

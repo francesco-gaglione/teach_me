@@ -652,8 +652,13 @@ impl AppState {
     pub fn generation_handler_with(
         &self,
         socratic: application::SocraticInput,
+        lesson_kind: Option<application::LessonKindInput>,
     ) -> Arc<dyn JobHandler> {
-        Arc::new((*self.generation).clone().with_socratic(socratic))
+        let handler = (*self.generation).clone().with_socratic(socratic);
+        Arc::new(match lesson_kind {
+            Some(kind) => handler.with_lesson_kind(kind),
+            None => handler,
+        })
     }
 
     /// The completion handler that shows the Recorder the Topic's skills,

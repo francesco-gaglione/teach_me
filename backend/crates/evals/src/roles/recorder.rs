@@ -41,6 +41,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     .await?;
     app.mission("confirmed", &json!({"version": 1, "why": case.str_of("mission_why"), "success": ["Criterio di prova (non usato dal Recorder)."], "constraints": [], "out_of_scope": []})).await?;
     // `skills` (and `tutoring_mode`) of the case: the Recorder is shown the skills.
+    super::socratic_seed::reject_kind_fields(case)?;
     let socratic = SocraticSeed::from_case(case, title)?;
     // `tutoring_mode` is accepted (the suite `recorder/skills` sets it) but does
     // not change the Recorder's context.

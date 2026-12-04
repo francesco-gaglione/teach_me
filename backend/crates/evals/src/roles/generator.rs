@@ -188,7 +188,8 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     env.injector.set_pages(injected.clone());
     // A case with no Socratic field takes the application's own handler.
     let handler = if socratic.is_set() {
-        app.state.generation_handler_with(socratic.input())
+        app.state
+            .generation_handler_with(socratic.input(), socratic.kind.clone())
     } else {
         app.state.generation_handler()
     };
