@@ -1,5 +1,5 @@
 {
-  "version": "tutor-tools-v5",
+  "version": "tutor-tools-v6",
   "tools": [
     {
       "name": "save_mission_draft",
@@ -151,7 +151,7 @@
               "global",
               "topic"
             ],
-            "description": "'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'); 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione). Nel dubbio 'topic'."
+            "description": "'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."
           },
           "text": {
             "type": "string",
