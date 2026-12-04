@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use domain::llm::{LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, SystemBlock};
+use domain::llm::{
+    LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, StopReason, SystemBlock,
+};
 use domain::{
     Exercise, FEEDBACK_MAX_CHARS, FollowUp, Grade, Lesson, MISCONCEPTION_MAX_CHARS, Verdict,
 };
@@ -221,6 +223,20 @@ impl Grader {
             // it failed. Keep the typed error for a direct provider failure.
             GradeError::Unusable("the call failed".to_owned())
         })?;
+        // A grade cut by the token limit is a JSON prefix: say so instead of
+        // letting the parser report "no JSON object" (batch runs hit this).
+        match &response.stop_reason {
+            StopReason::MaxTokens => {
+                structured::warn_if_out_of_tokens(self.llm.as_ref(), &request, &response);
+                return Err(GradeError::Unusable(
+                    "the answer was cut by the token limit (max_tokens)".to_owned(),
+                ));
+            }
+            StopReason::Refusal => {
+                return Err(GradeError::Unusable("the model refused".to_owned()));
+            }
+            _ => {}
+        }
         parse_grade(&final_text(&response.message), schema.as_ref(), mode)
     }
 }
@@ -667,6 +683,33 @@ mod tests {
         assert!(c.contains("\n0. primo punto\n1. secondo\n"), "{c}");
         assert!(!c.contains("ignorata"), "{c}");
         assert!(c.contains("Nessuno."), "{c}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_by_max_tokens_is_reported_as_such() {
+        use domain::llm::{LlmEvent, Usage};
+        let doc = json!({"blocks": [{"id": "q1", "type": "open_answer",
+            "question": "Perché?", "max_chars": 500, "rubric": "r", "required": true}]});
+        let exercises = LessonExercises::from_document(&doc);
+        let llm = FakeLlm::with(vec![vec![
+            Step::Delta("{\"verdict\": \"partial\", \"feedback\": \"Hai col"),
+            Step::Event(LlmEvent::Finished {
+                stop_reason: StopReason::MaxTokens,
+                usage: Usage::default(),
+            }),
+        ]]);
+        let grader = Grader::new(llm, LessonPrompts::embedded().grader, 1500);
+        let err = grader
+            .grade(
+                &lesson(),
+                exercises.get("q1").unwrap(),
+                "a",
+                ContentLanguage::It,
+                &GraderMode::Standard,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("max_tokens"), "{err}");
     }
 
     #[tokio::test]

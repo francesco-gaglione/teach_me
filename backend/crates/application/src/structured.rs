@@ -174,7 +174,11 @@ pub async fn call_complete(
 /// generic `upstream_failed`, and nothing else says why. This is the line that
 /// does: the role, what was spent, the cap and the effort, and the two knobs
 /// that fix it. No automatic retry: a larger cap costs money.
-fn warn_if_out_of_tokens(llm: &dyn LlmProvider, request: &LlmRequest, response: &LlmResponse) {
+pub(crate) fn warn_if_out_of_tokens(
+    llm: &dyn LlmProvider,
+    request: &LlmRequest,
+    response: &LlmResponse,
+) {
     if response.stop_reason != StopReason::MaxTokens {
         return;
     }

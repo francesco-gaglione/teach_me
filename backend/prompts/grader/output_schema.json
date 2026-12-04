@@ -1,5 +1,5 @@
 {
-  "version": "grader-v10",
+  "version": "grader-v12",
   "name": "grade",
   "schema": {
     "type": "object",

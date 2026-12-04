@@ -52,7 +52,7 @@ Il tentativo valutato porta `verdict`, `feedback` e, a volte, `misconception`.
 |---|---|---|---|
 | `correct` | `correct` | «Corretto» | Ciò che c'era di valido, e un'osservazione di approfondimento |
 | `partial` | `partial` | «Quasi» | Ciò che c'è già, e la cosa principale che manca |
-| `incorrect` | `incorrect` | «Non proprio» | L'idea giusta in una frase, e da dove nasce il fraintendimento. **Not for the first three attempts of a socratic `practice` answer:** there the feedback points the direction without stating the right idea (§S2.7, no spoilers before the explanation) |
+| `incorrect` | `incorrect` | «Non proprio» | L'idea giusta in una frase, e da dove nasce il fraintendimento. **Not for the first three attempts of a socratic `practice` answer:** there the feedback only acknowledges what the learner got right and the follow-up does the steering (§S2.7, no spoilers before the explanation) |
 
 **`misconception`: la si mostra alla persona? No.** Si conserva e la legge il Recorder, ma **non compare** né come riga né come tag. Motivi:
 
@@ -251,8 +251,8 @@ Same panel as the sections above («Risposta registrata», «Valuta ora», the `
 
 ### S2.7 Feedback rules specific to the loop (for the Grader; the UI relies on them)
 
-1. **No spoiler in attempts 1-3.** `feedback` says what is there and which direction is missing; it does **not** state the missing idea, and `follow_up.question` does not contain the answer either (a yes/no question, or one whose wording is the answer, is a spoiler). The "idea giusta in una frase" of the table above applies from the explanation (attempt 4) and to `correct`.
-2. **Each follow-up is narrower than the last** (a sub-question of the original, one concept, one step) and **self-contained**: readable without the previous turns (the screen collapses them).
+1. **No spoiler in attempts 1-3; feedback only acknowledges.** `feedback` acknowledges what the person got right, in their own words (one sentence is enough; design target ≤ 200 characters, contract limit 400). If nothing is right, it is one short neutral sentence that does not hint at content. It never says which aspect to look at, never names or alludes to the missing idea: **steering is done only by `follow_up.question`**. `follow_up.question` does not contain the answer either (a yes/no question, or one whose wording is the answer, is a spoiler). Reason (owner decision, issue #22): feedback that points where to look kept stating or hinting the missing point. The "idea giusta in una frase" of the table above applies from the explanation (attempt 4) and to `correct`.
+2. **Each follow-up is narrower than the last**, and it is the only steering tool (a sub-question of the original, one concept, one step) and **self-contained**: readable without the previous turns (the screen collapses them).
 3. The feedback never ends with a question (it would look like a follow-up with no field): the only question of a turn is `follow_up.question`.
 4. Tone: support, specific, no «Peccato», no exclamation points (design-system §10). Do not reuse the wording of the previous feedback (the old turn is one tap away).
 5. The explanation (`explained = true`): the right idea, why the person's reasoning was reasonable, one small example; 200-500 characters typical, ≤ 800; no mention of a later check; no «come ti ho detto».

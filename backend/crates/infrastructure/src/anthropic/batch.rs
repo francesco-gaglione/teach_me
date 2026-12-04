@@ -325,6 +325,43 @@ mod tests {
         assert!(params.get("fallbacks").is_none());
     }
 
+    #[test]
+    fn batch_params_equal_the_direct_body_for_the_same_request() {
+        // A Grader request as the evals runner builds it: structured output and
+        // a per-request max_tokens that must win over the role's.
+        let mut r = req();
+        r.max_output_tokens = Some(1500);
+        r.output = domain::llm::OutputFormat::JsonSchema {
+            name: "grade".into(),
+            schema: json!({"type": "object", "properties": {"verdict": {"type": "string"}}}),
+        };
+        let role = RoleModel {
+            model: "claude-haiku-5-5".into(),
+            effort: Some("low".into()),
+            max_output_tokens: 4096,
+        };
+        let opts = BuildOptions::default();
+        let mut direct = build_body(&r, &role, &opts);
+        direct.as_object_mut().unwrap().remove("stream");
+        let batch = build_batch_body(&[("a".into(), r)], |_| role.clone(), &opts);
+        assert_eq!(batch["requests"][0]["params"], direct);
+        assert_eq!(direct["max_tokens"], 1500);
+    }
+
+    #[test]
+    fn a_max_tokens_stop_and_several_text_blocks_survive_batch_parsing() {
+        let cut = json!({"type": "succeeded", "message": {
+            "id": "m", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
+            "content": [{"type": "text", "text": "{\"verd"}, {"type": "text", "text": "ict"}],
+            "stop_reason": "max_tokens",
+            "usage": {"input_tokens": 10, "output_tokens": 1500}}});
+        let items = parse_batch_results(&line("a", &cut)).unwrap();
+        let response = items[0].outcome.as_ref().unwrap();
+        assert_eq!(response.stop_reason, StopReason::MaxTokens);
+        assert_eq!(response.message.parts.len(), 2);
+        assert_eq!(response.usage.output_tokens, 1500);
+    }
+
     fn line(custom_id: &str, result: &Value) -> String {
         json!({"custom_id": custom_id, "result": result}).to_string()
     }
