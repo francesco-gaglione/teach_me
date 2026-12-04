@@ -158,6 +158,7 @@ async fn a_chain_of_attempts_carries_history_and_checks_every_follow_up() {
     let models = Models {
         roles: HashMap::new(),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     };
     let opts = RunOptions {
         runs: Some(1),
@@ -168,6 +169,7 @@ async fn a_chain_of_attempts_carries_history_and_checks_every_follow_up() {
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     };
     let report = run_suites(
@@ -240,7 +242,8 @@ async fn a_chain_of_attempts_carries_history_and_checks_every_follow_up() {
     // The question is always the exercise's own, never a follow-up.
     assert!(contexts[2].contains("Perché Rust vieta due riferimenti mutabili?"));
 
-    // One judge call for the whole chain, on the last attempt that ran.
+    // The chain failed checks (attempt 2, attempt 4): the judge is not called
+    // and the last attempt that ran says so.
     let judges = provider
         .requests
         .lock()
@@ -248,8 +251,8 @@ async fn a_chain_of_attempts_carries_history_and_checks_every_follow_up() {
         .iter()
         .filter(|r| r.role == LlmRole::Interviewer)
         .count();
-    assert_eq!(judges, 1);
-    assert!(run.turns[2].judge.is_some());
+    assert_eq!(judges, 0);
+    assert!(run.turns[2].judge.as_ref().is_some_and(|j| j.not_judged));
     assert!(run.turns[0].judge.is_none());
 }
 
@@ -272,6 +275,7 @@ async fn a_step_skipped_after_correct_fails_when_only_the_suite_defaults_apply()
     let models = Models {
         roles: HashMap::new(),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     };
     let opts = RunOptions {
         runs: Some(1),
@@ -282,6 +286,7 @@ async fn a_step_skipped_after_correct_fails_when_only_the_suite_defaults_apply()
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     };
     let suite = Suite::parse("grader/chain", suite).unwrap();
@@ -323,6 +328,7 @@ fn options() -> (Models, RunOptions) {
         Models {
             roles: HashMap::new(),
             judge: "claude-sonnet-5-5".into(),
+            batch: None,
         },
         RunOptions {
             runs: Some(1),
@@ -333,6 +339,7 @@ fn options() -> (Models, RunOptions) {
                 history_token_budget: 8000,
                 max_fetches: 0,
                 web_fetch_capable: false,
+                wait_factor: 1,
             },
         },
     )

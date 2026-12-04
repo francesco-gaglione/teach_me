@@ -100,6 +100,7 @@ async fn render(stem: &str) -> String {
     let models = Models {
         roles: HashMap::from([(LlmRole::Tutor, "claude-sonnet-5-5".to_owned())]),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     };
     let opts = RunOptions {
         runs: Some(1),
@@ -110,6 +111,7 @@ async fn render(stem: &str) -> String {
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     };
     run_suites(

@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! cargo run -p evals --bin run-evals -- [--suite <role/suite>]... [--case <id|suite:id>]...
-//!     [--runs N] [--judge-model <model>] [--max-cost-usd X | --no-budget] [--dry-run]
+//!     [--runs N] [--judge-model <model>] [--batch] [--max-cost-usd X | --no-budget] [--dry-run]
 //!     [--evals-dir DIR] [--out-dir DIR]
 //!     [--save-baseline FILE|DIR] [--baseline FILE|DIR]
 //! ```
@@ -28,6 +28,7 @@ use anyhow::{Context, bail};
 use api::config::Config;
 use application::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 use domain::llm::{LlmProvider, LlmRole};
+use evals::batch::{BatchPolicy, BatchTiming, BatchingLlm};
 use evals::report::markdown;
 use evals::runner::{Models, RunOptions, check_explicit_suites, dry_run, run_suites};
 use evals::seed::{Tuning, stamp};
@@ -39,13 +40,14 @@ use infrastructure::{AnthropicProvider, RoleModel, SystemClock};
 const DEFAULT_MAX_COST_USD: f64 = 2.0;
 
 const USAGE: &str = "usage: run-evals [--suite <role/suite>]... [--case <id|suite:id>]... [--runs N] \
-[--judge-model <model>] [--max-cost-usd X | --no-budget] [--dry-run] [--evals-dir DIR] [--out-dir DIR] [--save-baseline FILE|DIR] [--baseline FILE|DIR]";
+[--judge-model <model>] [--batch] [--max-cost-usd X | --no-budget] [--dry-run] [--evals-dir DIR] [--out-dir DIR] [--save-baseline FILE|DIR] [--baseline FILE|DIR]";
 
 struct Args {
     suites: Vec<String>,
     cases: Vec<String>,
     runs: Option<u32>,
     judge_model: String,
+    batch: bool,
     max_cost_usd: Option<f64>,
     dry_run: bool,
     evals_dir: Option<PathBuf>,
@@ -60,6 +62,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
         cases: Vec::new(),
         runs: None,
         judge_model: "claude-sonnet-5-5".to_owned(),
+        batch: false,
         max_cost_usd: Some(DEFAULT_MAX_COST_USD),
         dry_run: false,
         evals_dir: None,
@@ -79,6 +82,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
                 out.runs = Some(n);
             }
             "--judge-model" => out.judge_model = value("--judge-model")?,
+            "--batch" => out.batch = true,
             "--max-cost-usd" => {
                 let v: f64 = value("--max-cost-usd")?
                     .parse()
@@ -183,6 +187,7 @@ async fn main() -> anyhow::Result<()> {
             .map(|(r, m)| (*r, m.model.clone()))
             .collect(),
         judge: args.judge_model.clone(),
+        batch: args.batch.then(BatchPolicy::new),
     };
     let opts = RunOptions {
         runs: args.runs,
@@ -193,6 +198,7 @@ async fn main() -> anyhow::Result<()> {
             history_token_budget: config.llm.tutor_history_token_budget,
             max_fetches: config.llm.generator_max_fetches,
             web_fetch_capable: config.llm.anthropic.server_web_fetch,
+            wait_factor: 1,
         },
     };
 
@@ -223,8 +229,20 @@ async fn main() -> anyhow::Result<()> {
             Arc::new(SystemRetryEnv),
         )))
     };
-    let subject = retrying(config.llm.anthropic.clone())?;
-    let judge = retrying(judge_cfg)?;
+    let mut subject = retrying(config.llm.anthropic.clone())?;
+    let mut judge = retrying(judge_cfg.clone())?;
+    if let Some(policy) = &models.batch {
+        // The Batches API is Anthropic's own: `OpenRouter` does not forward it.
+        if config.llm.anthropic.base_url == OPENROUTER_BASE_URL {
+            bail!("--batch needs the Anthropic API directly: OpenRouter has no Message Batches");
+        }
+        // One client serves both: `judge_cfg` is the subject's configuration
+        // with the judge's model on the role the judge runs as.
+        let client = Arc::new(AnthropicProvider::new(judge_cfg).context("batch client")?);
+        let batching = BatchingLlm::new(subject, client, policy.clone(), BatchTiming::default());
+        judge = Arc::new(batching.sharing_queue(judge));
+        subject = Arc::new(batching);
+    }
 
     let now = domain::Clock::now(&SystemClock);
     let started_at = stamp(now);

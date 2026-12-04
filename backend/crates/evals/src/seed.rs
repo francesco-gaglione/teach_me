@@ -29,6 +29,8 @@ pub struct App {
     pub pool: Pool,
     pub topic: TopicId,
     stubs: HashMap<u32, LessonId>,
+    /// From [`Tuning::wait_factor`]: how much longer than usual to wait for a job.
+    pub wait_factor: u32,
 }
 
 /// Settings the evals need that differ from a server's defaults.
@@ -40,9 +42,18 @@ pub struct Tuning {
     pub max_fetches: u32,
     /// The provider can run the web fetch tool (`server_web_fetch`).
     pub web_fetch_capable: bool,
+    /// 1 normally; larger in batch mode, where a round takes minutes. Applies
+    /// to the job timeout and to the roles' waits for a job.
+    pub wait_factor: u32,
 }
 
 impl Tuning {
+    /// `base` stretched by [`Tuning::wait_factor`].
+    #[must_use]
+    pub fn scaled(&self, base: Duration) -> Duration {
+        base * self.wait_factor.max(1)
+    }
+
     /// Whether the suites that need the Generator's web fetch tool can run.
     #[must_use]
     pub fn web_fetch_available(&self) -> bool {
@@ -103,7 +114,7 @@ pub async fn new_app(
             ..ResearchSettings::default()
         },
         jobs: JobSettings {
-            job_timeout: Duration::from_mins(30),
+            job_timeout: tuning.scaled(Duration::from_mins(30)),
             ..JobSettings::default()
         },
         lessons: LessonSettings {
@@ -154,6 +165,7 @@ pub async fn new_app(
         pool,
         topic: topic.id,
         stubs: HashMap::new(),
+        wait_factor: tuning.wait_factor,
     })
 }
 

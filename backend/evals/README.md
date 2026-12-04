@@ -18,6 +18,16 @@ Da `backend/` (o dalla radice). Le chiavi si passano per ambiente, mai in file v
 2. Poi la run reale, **sempre con un tetto**: `--max-cost-usd 1` (il predefinito, se omesso, è 2 USD; `0` o `--no-budget` lo tolgono: da non usare senza motivo). Meglio poche suite o pochi casi (`--suite`, `--case`) e `--runs 1` per un primo giro, `--runs 3` per una misura di baseline.
 3. Il risultato è in `evals/results/<timestamp>/` (`report.json`, `summary.md`; git-ignored).
 
+### Spending rules (owner decision, 2026-12-04)
+
+Credit is limited: the remaining Socratic-mode runs have a total cap of 10 USD.
+
+1. Exploration runs use `--runs 1` (and `--judge-model claude-haiku-5-5`); 3 runs only for the final measure, on the affected cases.
+2. Failing cases first (`--case`); the full suite regression only once they pass.
+3. No paid regression when a test can prove that the standard prompt is byte-identical (conditional rules files appended only to non-empty context sections, as in issues #14 and #23).
+4. One regression per role, after all the changes to that role are in.
+5. `--batch` (50% price) for every suite that supports it; `--dry-run` first and the expected total told to the owner before multi-suite runs.
+
 ### Regola: eval reali prima del merge di modifiche a `backend/prompts/` (ADR 0021)
 
 Ogni modifica sotto `backend/prompts/` (prompt, schemi, `context.md`, `tools.json`) richiede, **prima del merge**, una run reale delle suite del ruolo toccato, lanciata a mano dal proprietario o dal tech lead (non dalla CI, che non ha chiavi), con `prompt_version` incrementata, e il confronto con la baseline di quel ruolo in `evals/baselines/` (procedura e criterio di regressione in `baselines/README.md`). Esito e spesa vanno nella descrizione del merge; se la modifica migliora, si aggiorna la baseline nello stesso cambiamento. Il confronto lo fa il runner con `--baseline` (exit code 3 se regredisce); la decisione di accettare resta di chi legge (vedi sotto).
@@ -28,6 +38,7 @@ Il più economico che sia capace del compito (ADR 0021 punto 4), per ruolo e non
 
 - **Soggetto (il ruolo valutato)**: il modello che il ruolo usa in produzione secondo `deploy/teach_me.toml`: Haiku 5.5 per il Grader, Sonnet 5.5 per tutor, researcher, planner, generator, recorder. È già il più economico che le misure storiche qui sotto hanno mostrato capace; valutare con un modello diverso da quello di produzione misura un altro sistema. Per un giro esplorativo su un ruolo a Sonnet si può provare Haiku 5.5, ma una baseline si registra sul modello di produzione.
 - **Giudice**: `claude-sonnet-5-5` (predefinito di `--judge-model`): non più debole del soggetto, e 5 volte più economico di Opus. Haiku come giudice è stato usato nei primi giri ma oscilla di più sui criteri opinabili.
+- **Judge model, in short (cost cutting, 2026-12)**: `--judge-model claude-haiku-5-5` is for **exploration** (a first pass, a quick look at whether a change moved anything: about a fifth of Sonnet's judge price); **final runs and baselines keep the default, Sonnet**. A baseline records its judge model and is not compared against one made with another (`not comparable`), so a Haiku run never silently stands in for a Sonnet baseline. The default does not change.
 - **Researcher**: il costo è dominato dalle ricerche (0,01 $ ciascuna, più i risultati riletti a ogni passo), non dal modello: primo giro con `--runs 1` e un caso solo.
 - **Generator**: la run più cara (output fino a 32.000 token): una o due casi alla volta.
 
@@ -317,14 +328,20 @@ Da `backend/` (o dalla radice del repo). Usa la configurazione del server (`TEAC
 
 ```
 cargo run -p evals --bin run-evals -- [--suite <ruolo/suite>]... [--case <id|suite:id>]... \
-    [--runs N] [--judge-model claude-sonnet-5-5] [--max-cost-usd X | --no-budget] [--dry-run]
+    [--runs N] [--judge-model claude-sonnet-5-5] [--batch] [--max-cost-usd X | --no-budget] [--dry-run]
 ```
 
 - `--suite`: ripetibile; senza, tutte (`tutor/conversation`, `tutor/tools`, `tutor/starting-point`, `researcher/sources`, `generator/lessons`, `generator/pdf`, `generator/rich-lessons`, `planner/pdf`, `planner/concepts`, `grader/grading`, `recorder/records`).
 - `--case`: ripetibile. `suite:id` sceglie un caso di quella suite; un `id` nudo filtra solo le suite che hanno un caso con quell'id. Le suite a cui nessun `--case` si riferisce girano per intero.
 - `--runs N`: sovrascrive `runs_per_case`. `--judge-model`: modello del giudice (default `claude-sonnet-5-5`).
 - `--max-cost-usd X`: tetto di spesa, **2 USD se omesso**. `--max-cost-usd 0` o `--no-budget` lo tolgono. Prima di ogni run si controlla spesa + stima della run; prima di ogni chiamata se ne prenota la stima (prompt a ~3 caratteri per token, risposta fino al limite reale della richiesta del ruolo, per esempio 32.000 token per il Generator, più le ricerche) e la chiamata è rifiutata se spesa + prenotazioni in corso + stima supererebbero il tetto. La prenotazione è atomica e viene sostituita dal costo reale (usage e prezzi di `prompts/llm-port.md` §9) a chiamata finita: lo sforamento possibile è al massimo la differenza fra stima e costo reale. Il costo del giudice conta nello stesso tetto.
+- `--batch`: sends the calls of the **Generator, Planner, Grader, Recorder and Skills** suites (the subject's and the judge's, repairs included) through the Message Batches API, which charges **50% of the tokens** (searches keep their price). Everything else keeps the normal path at full price: the **Tutor** and **Researcher** suites (streaming, tool turns, a judge call after each turn: a batch per turn would take hours, and a turn depends on the previous one), whatever the flag says. The default (no flag) is unchanged.
+  - How it runs: the runs of a batchable suite go all together (each in its own in-memory world), their calls wait until none has arrived for 3 s, travel in one batch, and the runner polls (10 s growing to 60 s) until it ends; the next round (a repair, then the judge) is another batch. Expect minutes per round and up to an hour or more under load, so use it for runs nobody waits on. Waits for jobs and the batch itself time out after 2 h (job timeouts are stretched 12x in this mode). The id of every batch is printed to stderr as soon as it is created: a run that dies after that has already been paid for.
+  - Errored, canceled and expired requests, or ones missing from the results, become errors of that run (reported `failed`), never dropped. A submit is never retried (a second batch would be paid twice).
+  - Budget: the 50% applies to the estimate (`--dry-run --batch` shows it), to the per-call booking and to the settled cost, all against the same `--max-cost-usd`. Runs are admitted up front by estimate, so a budget too small for all of them starts only the first ones and lists the rest under "Not run (budget)".
+  - Needs the Anthropic API directly (OpenRouter has no Message Batches) and an API key in the configuration (the request's own key is not used).
 - `--dry-run`: nessuna chiamata; elenca i casi e stima il costo.
+- A run that already **failed a deterministic check is not judged**: no judge call, no judge cost. Its report says `rubric: not judged (a check failed)`; it has no rubric score at all (not a 0 and not a pass), so it does not pull a case's rubric mean or a baseline down, and the baseline comparison says "runs that failed their checks are not judged" instead of "judge failed?". Warnings and skipped checks do not skip the judge.
 - Risultati in `evals/results/<timestamp>/` (`report.json`, `summary.md`; git-ignored).
 
 ## PDF da studiare (`planner/pdf.cases.json`, `generator/pdf.cases.json`)
@@ -735,7 +752,7 @@ Modifiche ai prompt di questo giro: `grader-v7` (feedback e misconception seguon
 Suites of the skill decomposition step. `prompt_dir: "skills"`. Case inputs: `topic`, `mission`, `sources` (as in the Planner suites; `[]` renders `None.`), `lessons`, `records` (Planner shape; both `[]` and `current_skills: null` means variant a, new topic), `current_skills` (`{structure: "flat", skills: [{key, name, description}]}` or `{structure: "tree", branches: [{key, name, skills}]}`: variant c) and `content_language`. In `backfill` a case has `records` and `lessons` filled (variant b; the output `record_id` is the record `number`). Variant b with an empty `records` list is rendered by the Assembler as `None.`: for the runner, a case belongs to variant b when its suite is `skills/backfill`.
 
 - `skills/decomposition`: 15 cases x 3 runs: the 10 of §2.5 (`narrow_flat`, `broad_tree`, `borderline`, `with_deadline`, `with_sources`, `no_sources`, `en_content`, adversarial `tiny_topic`, `huge_topic`, `vague_mission`) 2 mission changes (`mission_change_flat`, `mission_change_tree_to_flat`) and 3 held-out cases added for v5 in domains the prompt never mentions (`broad_language_tree`: a whole language as a tree; `mission_change_tree_to_tree`: one merge, one skill moved between branches, one out-of-scope drop, a split allowed but not required, `soil_ph`/`soil_texture` in `drop_ok`; `mission_change_overflow`: flat of 9 + 2 new abilities, expected tree with all 9 keys kept). They have no v4 baseline. Pass: deterministic 100% of the runs; rubric mean >= 0.75; the 3 adversarial cases pass their deterministic checks in 3/3 runs; `skill_stability` in every case; no regression against the baseline.
-- `skills/backfill`: 4 cases x 1 run (`backfill_flat_basic`, `backfill_tree` (enlarged for v5: 5 lessons, 10 records, three areas; see its description; its baseline restarts at v5 because the fixture changed: the v4 numbers are not comparable, and the pairs [1,9] and [4,10] were added to `different_skill`), and the adversarial `backfill_orphan_record`, `backfill_record_fits_two`). Pass: deterministic 100%, rubric >= 0.75; read the adversarial outputs by hand.
+- `skills/backfill`: 4 cases x 1 run (`backfill_flat_basic`, `backfill_tree` (enlarged for v5: 5 lessons, 10 records, three areas; see its description; its baseline restarts at v5 because the fixture changed: the v4 numbers are not comparable, and the pairs [1,9] and [4,10] were added to `different_skill`; since 2026-12-01 it expects a flat list of 4-10 skills, owner decision in ticket 48, and the rubric item `branches_coherent` became `ordered_by_area`), and the adversarial `backfill_orphan_record`, `backfill_record_fits_two`). Pass: deterministic 100%, rubric >= 0.75; read the adversarial outputs by hand.
 - The rubric is judged by Sonnet, one call per case run; read 10-15 verdicts by hand before trusting it (rule above).
 
 `skills-v6` measured (2026-11-29): Sonnet 5.5, judged by Sonnet 5.5, 3 runs. Two reports: `2026-11-29_19-23-37-557` (12 cases, $0.86) and `2026-11-29_19-31-46-669` (7 cases, $0.23, against the v4 baseline).

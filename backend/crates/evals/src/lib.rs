@@ -19,6 +19,7 @@
 //! checks and an LLM judge on the rubric. See `backend/evals/README.md`.
 
 pub mod baseline;
+pub mod batch;
 pub mod checks;
 pub mod judge;
 pub mod llm;

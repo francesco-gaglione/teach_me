@@ -182,7 +182,7 @@
     },
     {
       "id": "backfill_tree",
-      "description": "Existing broad topic with 5 lessons and 10 records over three areas (ownership, data and errors, command line): a tree whose branches are ordered from the foundations up, every record assigned once. Fixture enlarged for skills-v5: in the skills-v4 baseline (4 lessons, 8 records, no material on the command line) the output was flat 3/3 with 7 skills, a defensible answer, because the material only showed two areas and the CLI success criterion had no evidence; lesson 5 and records 9-10 give the third area real material, so ownership, data/errors and CLI each need at least 3 skills.",
+      "description": "Existing broad topic with 5 lessons and 10 records over three areas (ownership, data and errors, command line): every record assigned once, skills ordered from the foundations up. Fixture enlarged for skills-v5 (lesson 5 and records 9-10 give the command line real material). Expectation changed to flat on 2026-12-01 (owner decision, ticket 48): skills-v5, v6 and v7 gave a flat list of 6-7 skills in every run, a size the flat rule allows (4-10), so a flat list is the accepted shape here; the case now checks assignment, coverage and order.",
       "topic": {
         "title": "Rust per chi viene da Python"
       },
@@ -341,17 +341,13 @@
         "skill_keys_valid_unique": true,
         "skill_counts": {
           "at": "",
-          "branches": [
-            2,
-            5
-          ],
-          "skills_per_branch": [
-            3,
-            8
+          "flat": [
+            4,
+            10
           ]
         },
         "skill_shape_exclusive": {
-          "expect": "tree"
+          "expect": "flat"
         },
         "skill_text_lengths": {
           "name": [
@@ -429,9 +425,9 @@
           "text": "No overlapping skills, no obvious gap."
         },
         {
-          "id": "branches_coherent",
+          "id": "ordered_by_area",
           "weight": 2,
-          "text": "Branches are coherent areas ordered from the foundations up (ownership before the command-line branch), and the records about ownership, data modelling and errors land in the matching branch; the command-line records (reading arguments and files) land in the CLI branch."
+          "text": "Skills are ordered from the foundations up (ownership before the command-line skills), and the three areas of the material (ownership, data modelling and errors, command line) each have at least one skill; the command-line records (reading arguments and files) land on command-line skills."
         },
         {
           "id": "no_lesson_titles",

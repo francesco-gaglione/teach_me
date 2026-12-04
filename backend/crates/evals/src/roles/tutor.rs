@@ -11,7 +11,7 @@ use domain::{MessagePart, MessageStatus, PageRequest};
 use serde_json::{Map, Value, json};
 
 use super::{Env, subject_calls};
-use crate::checks::{Check, in_range, range, regex, run_spec, words};
+use crate::checks::{Check, any_failed, in_range, range, regex, run_spec, words};
 use crate::llm::CallRecord;
 use crate::report::{RoleRun, TurnReport};
 use crate::seed::new_app;
@@ -127,7 +127,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             )
         })
         .collect();
-    let mut turns = Vec::new();
+    let mut turns: Vec<TurnReport> = Vec::new();
     let mut events = Vec::new();
     let mut tool_rounds = 0usize;
     let mut validation_errors = 0usize;
@@ -201,7 +201,13 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
 
                 conversation.push(("user".into(), text.clone()));
                 let material = material(&conversation, &tool_calls, &reply_text);
-                let judge = env.judge.judge(&material, &criteria(rubric)).await;
+                // The whole run so far: a conversation that already broke a check
+                // is not worth another verdict.
+                let failed = any_failed(&checks) || turns.iter().any(|t| any_failed(&t.checks));
+                let judge = env
+                    .judge
+                    .judge_unless_failed(failed, &material, &criteria(rubric))
+                    .await;
                 conversation.push(("assistant".into(), reply_text.clone()));
                 turns.push(TurnReport {
                     label: format!("step {index}"),

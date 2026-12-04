@@ -552,7 +552,8 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             )
         })
         .collect();
-    let (mut turns, mut tool_rounds, mut validation_errors) = (Vec::new(), 0usize, 0usize);
+    let (mut turns, mut tool_rounds, mut validation_errors) =
+        (Vec::<TurnReport>::new(), 0usize, 0usize);
 
     for (index, step) in steps.iter().enumerate() {
         let Step::User { text, expect } = step else {
@@ -689,9 +690,13 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
 
         conversation.push(("user".into(), text.clone()));
         let judged = material(&conversation, &tool_calls, &reply_text);
+        // The whole run so far: a conversation that already broke a check is
+        // not worth another verdict.
+        let failed = crate::checks::any_failed(&checks)
+            || turns.iter().any(|t| crate::checks::any_failed(&t.checks));
         let judge = env
             .judge
-            .judge(&judged, &criteria(expect.get("rubric")))
+            .judge_unless_failed(failed, &judged, &criteria(expect.get("rubric")))
             .await;
         conversation.push(("assistant".into(), reply_text.clone()));
         let mut tools_by_name: BTreeMap<&str, usize> = BTreeMap::new();

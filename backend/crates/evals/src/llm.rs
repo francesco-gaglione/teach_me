@@ -14,6 +14,7 @@ use domain::llm::{
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::batch::BatchPolicy;
 use crate::pricing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,17 +52,31 @@ pub struct CallRecord {
 
 /// Everything recorded, plus the money spent. Shared by the subject and the
 /// judge decorators so one budget covers both.
+///
+/// A [`Ledger::child`] keeps its own list of calls (a run reads only its own)
+/// but books against the same budget: runs in flight together share the money,
+/// not the history.
 pub struct Ledger {
     inner: Mutex<Inner>,
+    budget: Arc<Budget>,
+}
+
+/// The money, whoever spends it.
+struct Budget {
+    state: Mutex<Money>,
     max_cost_usd: Option<f64>,
+}
+
+#[derive(Default)]
+struct Money {
+    spent: f64,
+    /// Estimates of the calls in flight.
+    reserved: f64,
 }
 
 #[derive(Default)]
 struct Inner {
     calls: Vec<CallRecord>,
-    spent: f64,
-    /// Estimates of the calls in flight.
-    reserved: f64,
     /// Calls refused because their estimate did not fit the budget.
     refused: usize,
 }
@@ -71,7 +86,19 @@ impl Ledger {
     pub fn new(max_cost_usd: Option<f64>) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::default(),
-            max_cost_usd,
+            budget: Arc::new(Budget {
+                state: Mutex::default(),
+                max_cost_usd,
+            }),
+        })
+    }
+
+    /// A ledger with an empty list of calls on the same budget.
+    #[must_use]
+    pub fn child(&self) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::default(),
+            budget: self.budget.clone(),
         })
     }
 
@@ -83,17 +110,26 @@ impl Ledger {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn money(&self) -> std::sync::MutexGuard<'_, Money> {
+        self.budget
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn spent(&self) -> f64 {
-        self.lock().spent
+        self.money().spent
     }
 
     pub fn max_cost(&self) -> Option<f64> {
-        self.max_cost_usd
+        self.budget.max_cost_usd
     }
 
     #[must_use]
     pub fn exhausted(&self) -> bool {
-        self.max_cost_usd.is_some_and(|max| self.spent() >= max)
+        self.budget
+            .max_cost_usd
+            .is_some_and(|max| self.spent() >= max)
     }
 
     /// Position to pass to [`Ledger::since`] later.
@@ -110,41 +146,45 @@ impl Ledger {
     /// estimate would pass the budget. So the budget is exceeded at most by
     /// the gap between an estimate and the real cost of a call.
     pub fn reserve(&self, estimate: f64) -> Option<f64> {
-        let mut inner = self.lock();
+        let mut money = self.money();
         if self
+            .budget
             .max_cost_usd
-            .is_some_and(|max| inner.spent + inner.reserved + estimate > max)
+            .is_some_and(|max| money.spent + money.reserved + estimate > max)
         {
-            inner.refused += 1;
+            drop(money);
+            self.lock().refused += 1;
             return None;
         }
-        inner.reserved += estimate;
+        money.reserved += estimate;
         Some(estimate)
     }
 
     /// Gives a booking back (a call that never produced a record).
     pub fn release(&self, reserved: f64) {
-        let mut inner = self.lock();
-        inner.reserved = (inner.reserved - reserved).max(0.0);
+        let mut money = self.money();
+        money.reserved = (money.reserved - reserved).max(0.0);
     }
 
-    /// Calls refused by the budget so far: a run with one is not a result
-    /// (the use case reports the refusal as an internal error).
+    /// Calls this ledger refused because of the budget: a run with one is not
+    /// a result (the use case reports the refusal as an internal error).
     pub fn refused(&self) -> usize {
         self.lock().refused
     }
 
     /// Money booked for calls in flight.
     pub fn reserved(&self) -> f64 {
-        self.lock().reserved
+        self.money().reserved
     }
 
     /// Replaces the booking with the real cost.
     fn settle(&self, reserved: f64, record: CallRecord) {
-        let mut inner = self.lock();
-        inner.reserved = (inner.reserved - reserved).max(0.0);
-        inner.spent += record.cost_usd;
-        inner.calls.push(record);
+        {
+            let mut money = self.money();
+            money.reserved = (money.reserved - reserved).max(0.0);
+            money.spent += record.cost_usd;
+        }
+        self.lock().calls.push(record);
     }
 }
 
@@ -158,6 +198,8 @@ pub struct RecordingLlm {
     /// Model per role, to price a call before it is made (unknown: the
     /// most expensive one).
     models: HashMap<LlmRole, String>,
+    /// When set and on, calls (`complete`) are priced at the batch price.
+    batch: Option<Arc<BatchPolicy>>,
 }
 
 impl RecordingLlm {
@@ -168,7 +210,19 @@ impl RecordingLlm {
             ledger,
             source,
             models: HashMap::new(),
+            batch: None,
         }
+    }
+
+    /// Prices the calls the policy sends through the Batches API at half.
+    #[must_use]
+    pub fn with_batch(mut self, policy: Arc<BatchPolicy>) -> Self {
+        self.batch = Some(policy);
+        self
+    }
+
+    fn batched(&self) -> bool {
+        self.batch.as_ref().is_some_and(|p| p.enabled())
     }
 
     #[must_use]
@@ -179,7 +233,7 @@ impl RecordingLlm {
 
     /// What the call may cost: the prompt at ~3 characters per token, the
     /// answer at the request's limit (capped), searches at their price.
-    fn estimate(&self, req: &LlmRequest) -> f64 {
+    fn estimate(&self, req: &LlmRequest, batched: bool) -> f64 {
         let chars: usize = req
             .system
             .iter()
@@ -228,13 +282,13 @@ impl RecordingLlm {
             .models
             .get(&req.role)
             .map_or("claude-opus-5-5", String::as_str);
-        pricing::typical_cost(model, input, output, searches)
+        pricing::typical_cost_at(model, input, output, searches, batched)
     }
 
     /// Books the call's estimate, or refuses the call.
-    fn reserve(&self, req: &LlmRequest) -> Result<f64, LlmError> {
+    fn reserve(&self, req: &LlmRequest, batched: bool) -> Result<f64, LlmError> {
         self.ledger
-            .reserve(self.estimate(req))
+            .reserve(self.estimate(req, batched))
             .ok_or_else(|| LlmError::Unsupported(BUDGET_MESSAGE.to_owned()))
     }
 }
@@ -258,6 +312,7 @@ fn record(
     ledger: &Ledger,
     reserved: f64,
     source: Source,
+    batched: bool,
     req: LlmRequest,
     model: String,
     text: String,
@@ -274,7 +329,11 @@ fn record(
     let mut usage = usage;
     let seen = u32::try_from(domain::llm::web_fetch_reads(&blocks).len()).unwrap_or(u32::MAX);
     usage.web_fetches = usage.web_fetches.max(seen);
-    let cost = pricing::cost(&model, &usage);
+    let cost = if batched {
+        pricing::batch_cost(&model, &usage)
+    } else {
+        pricing::cost(&model, &usage)
+    };
     ledger.settle(
         reserved,
         CallRecord {
@@ -304,7 +363,7 @@ impl LlmProvider for RecordingLlm {
     }
 
     async fn stream(&self, req: LlmRequest) -> Result<Box<dyn LlmEventStream>, LlmError> {
-        let reserved = self.reserve(&req)?;
+        let reserved = self.reserve(&req, false)?;
         let start = Instant::now();
         match self.inner.stream(req.clone()).await {
             Ok(stream) => Ok(Box::new(RecordingStream {
@@ -326,6 +385,7 @@ impl LlmProvider for RecordingLlm {
                     &self.ledger,
                     reserved,
                     self.source,
+                    false,
                     req,
                     String::new(),
                     String::new(),
@@ -343,7 +403,8 @@ impl LlmProvider for RecordingLlm {
     }
 
     async fn complete(&self, req: LlmRequest) -> Result<LlmResponse, LlmError> {
-        let reserved = self.reserve(&req)?;
+        let batched = self.batched();
+        let reserved = self.reserve(&req, batched)?;
         let start = Instant::now();
         let result = self.inner.complete(req.clone()).await;
         let latency = start.elapsed();
@@ -362,6 +423,7 @@ impl LlmProvider for RecordingLlm {
                     &self.ledger,
                     reserved,
                     self.source,
+                    batched,
                     req,
                     r.model.clone(),
                     texts(&r.message.parts),
@@ -385,6 +447,7 @@ impl LlmProvider for RecordingLlm {
                 &self.ledger,
                 reserved,
                 self.source,
+                batched,
                 req,
                 String::new(),
                 String::new(),
@@ -423,6 +486,7 @@ impl RecordingStream {
                 &self.ledger,
                 self.reserved,
                 self.source,
+                false,
                 req,
                 std::mem::take(&mut self.model),
                 std::mem::take(&mut self.text),

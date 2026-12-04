@@ -39,6 +39,22 @@ pub struct JudgeReport {
     /// `None` when the judge could not answer.
     pub score: Option<f64>,
     pub error: Option<String>,
+    /// The judge was not called because a deterministic check had already
+    /// failed the run: no criteria, no score, and not a score of 0 either.
+    pub not_judged: bool,
+}
+
+impl JudgeReport {
+    /// What a run that failed its checks gets in place of a verdict.
+    #[must_use]
+    pub fn not_judged() -> Self {
+        Self {
+            criteria: Vec::new(),
+            score: None,
+            error: None,
+            not_judged: true,
+        }
+    }
 }
 
 pub struct Judge {
@@ -121,6 +137,24 @@ impl Judge {
         Self { llm }
     }
 
+    /// [`Judge::judge`], unless the run has already failed a deterministic
+    /// check (`checks_failed`): then the call, and its cost, are skipped and
+    /// the report says so. A run that cannot pass gains nothing from a verdict.
+    pub async fn judge_unless_failed(
+        &self,
+        checks_failed: bool,
+        material: &str,
+        criteria: &[Criterion],
+    ) -> Option<JudgeReport> {
+        if criteria.is_empty() {
+            return None;
+        }
+        if checks_failed {
+            return Some(JudgeReport::not_judged());
+        }
+        self.judge(material, criteria).await
+    }
+
     /// Judges `material` against `criteria`. No criteria: nothing to judge.
     pub async fn judge(&self, material: &str, criteria: &[Criterion]) -> Option<JudgeReport> {
         if criteria.is_empty() {
@@ -149,6 +183,7 @@ impl Judge {
             criteria: Vec::new(),
             score: None,
             error: Some(error),
+            not_judged: false,
         };
         let response = match self.llm.complete(req).await {
             Ok(r) => r,
@@ -160,6 +195,7 @@ impl Judge {
                 score: score(&results),
                 criteria: results,
                 error: None,
+                not_judged: false,
             },
             Err(e) => failed(format!("unreadable verdict: {e}")),
         })
@@ -198,6 +234,40 @@ mod tests {
         let r = parse_verdict(text, &crit()).unwrap();
         assert!(r[0].met && !r[1].met);
         assert_eq!(score(&r), Some(0.75));
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_is_not_judged_and_costs_no_call() {
+        struct Never;
+        #[async_trait::async_trait]
+        impl LlmProvider for Never {
+            fn capabilities(&self, _: LlmRole) -> domain::llm::LlmCapabilities {
+                unreachable!("the judge must not be called")
+            }
+            async fn stream(
+                &self,
+                _: LlmRequest,
+            ) -> Result<Box<dyn domain::llm::LlmEventStream>, domain::llm::LlmError> {
+                unreachable!("the judge must not be called")
+            }
+            async fn complete(
+                &self,
+                _: LlmRequest,
+            ) -> Result<domain::llm::LlmResponse, domain::llm::LlmError> {
+                unreachable!("the judge must not be called")
+            }
+        }
+        let judge = Judge::new(Arc::new(Never));
+        let report = judge
+            .judge_unless_failed(true, "material", &crit())
+            .await
+            .unwrap();
+        assert!(report.not_judged);
+        assert!(report.criteria.is_empty());
+        assert_eq!(report.score, None);
+        assert_eq!(report.error, None);
+        // No criteria at all: nothing to judge, as before.
+        assert!(judge.judge_unless_failed(true, "m", &[]).await.is_none());
     }
 
     #[test]

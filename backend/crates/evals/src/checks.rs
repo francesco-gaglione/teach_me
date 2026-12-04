@@ -24,6 +24,12 @@ pub struct Check {
     pub detail: String,
 }
 
+/// Whether any of these checks failed (a warning or a skip is not a failure).
+#[must_use]
+pub fn any_failed(checks: &[Check]) -> bool {
+    checks.iter().any(|c| c.status == Status::Fail)
+}
+
 impl Check {
     pub fn pass(name: &str) -> Self {
         Self {

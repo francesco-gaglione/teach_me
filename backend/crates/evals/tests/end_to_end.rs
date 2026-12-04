@@ -23,10 +23,12 @@ use domain::llm::{
     LlmCapabilities, LlmError, LlmEvent, LlmEventStream, LlmProvider, LlmRequest, LlmRole, Part,
     StopReason, StructuredOutput, Usage,
 };
+use evals::batch::{BatchPolicy, BatchTiming, BatchTransport, BatchingLlm};
 use evals::report::{RunStatus, markdown};
 use evals::runner::{Models, RunOptions, dry_run, run_suites};
 use evals::seed::Tuning;
 use evals::suite::Suite;
+use infrastructure::anthropic::{BatchItem, BatchStatus};
 use serde_json::{Value, json};
 
 /// Answers by role; the judge (role `Interviewer`) says every criterion is met.
@@ -176,6 +178,7 @@ fn models() -> Models {
             (LlmRole::Skills, "claude-sonnet-5-5".to_owned()),
         ]),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     }
 }
 
@@ -189,6 +192,7 @@ fn options(max_cost: Option<f64>) -> RunOptions {
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     }
 }
@@ -1587,4 +1591,259 @@ async fn a_planner_case_with_skills_seeds_them_and_the_planner_sees_them() {
     assert!(context.contains("Struttura: albero"), "{context}");
     assert!(context.contains(&format!("Ramo [{branch}]")), "{context}");
     assert!(context.contains(&format!("- [{leaf}] ")), "{context}");
+}
+
+// ---------- the judge is skipped when a check already failed ----------
+
+const FAILING_RUBRIC_SUITE: &str = r#"{
+  "defaults": {"runs_per_case": 1, "deterministic": {"max_words": 3}},
+  "cases": [
+    {"id": "too_long", "topic": {"title": "Rust", "state": "interviewing"},
+     "messages": [{"role": "user", "text": "Voglio imparare Rust"}],
+     "rubric": [{"id": "asks", "weight": 1, "criterion": "Fa una domanda."}]}
+  ]
+}"#;
+
+#[tokio::test]
+async fn a_run_that_failed_its_checks_is_not_judged_and_costs_no_judge_call() {
+    let suite = Suite::parse("tutor/test", FAILING_RUBRIC_SUITE).unwrap();
+    let provider = fake("Cosa vorresti riuscire a fare con Rust?");
+    let report = run_suites(
+        provider.clone(),
+        provider.clone(),
+        &models(),
+        &[suite],
+        &options(None),
+        "t",
+    )
+    .await;
+    let case = &report.suites[0].cases[0];
+    let run = &case.runs[0];
+    assert_eq!(run.status, RunStatus::Completed);
+    assert!(!run.checks_ok(), "the run failed its checks");
+    let judge = run.turns[0].judge.as_ref().expect("a report of the skip");
+    assert!(judge.not_judged && judge.criteria.is_empty() && judge.score.is_none());
+    assert_eq!(run.rubric_score, None, "not judged is not a rubric 0");
+    assert_eq!(case.rubric_mean, None);
+    assert!(run.judge_cost_usd.abs() < 1e-12);
+    assert_eq!(run.calls.len(), 1, "only the Tutor was called");
+    let judge_calls = provider
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.role == LlmRole::Interviewer)
+        .count();
+    assert_eq!(judge_calls, 0);
+    assert!(markdown(&report).contains("not judged"));
+    // The skip is in the JSON the baseline reads, too.
+    assert!(
+        serde_json::to_string(&report)
+            .unwrap()
+            .contains("\"not_judged\":true")
+    );
+}
+
+// ---------- --batch ----------
+
+/// A Batches API that answers from a scripted provider, whatever the order,
+/// and remembers what was sent in each batch.
+struct Echo {
+    provider: Arc<Fake>,
+    batches: std::sync::Mutex<Vec<Vec<(String, LlmRequest)>>>,
+}
+
+#[async_trait]
+impl BatchTransport for Echo {
+    async fn submit(&self, requests: &[(String, LlmRequest)]) -> Result<String, LlmError> {
+        let mut batches = self.batches.lock().unwrap();
+        batches.push(requests.to_vec());
+        Ok(format!("msgbatch_{}", batches.len()))
+    }
+
+    async fn status(&self, _: &str) -> Result<BatchStatus, LlmError> {
+        Ok(BatchStatus {
+            ended: true,
+            results_url: None,
+        })
+    }
+
+    async fn cancel(&self, _: &str) -> Result<(), LlmError> {
+        Ok(())
+    }
+
+    async fn results(&self, id: &str, _: Option<&str>) -> Result<Vec<BatchItem>, LlmError> {
+        let n: usize = id.trim_start_matches("msgbatch_").parse().unwrap();
+        let sent = self.batches.lock().unwrap()[n - 1].clone();
+        let mut items = Vec::new();
+        for (custom_id, request) in sent.into_iter().rev() {
+            items.push(BatchItem {
+                custom_id,
+                outcome: Ok(self.provider.complete(request).await.unwrap()),
+            });
+        }
+        Ok(items)
+    }
+}
+
+fn skills_output() -> Value {
+    let skill = |k: &str, n: &str| json!({"key": k, "name": n, "description": "Vedere se la formula restituisce il valore atteso."});
+    json!({
+        "structure": "flat",
+        "skills": [
+            skill("criterio_testo", "Scrivere un criterio di testo"),
+            skill("criterio_confronto", "Usare un operatore di confronto"),
+            skill("somma_zero", "Spiegare perché la somma dà zero"),
+            skill("intervalli", "Prevedere il risultato con intervalli diversi"),
+        ],
+        "branches": [],
+        "record_assignments": [],
+    })
+}
+
+struct Batched {
+    models: Models,
+    subject: Arc<dyn LlmProvider>,
+    judge: Arc<dyn LlmProvider>,
+    direct: Arc<Fake>,
+    echo: Arc<Echo>,
+}
+
+fn batched(quiet_ms: u64) -> Batched {
+    let policy = BatchPolicy::new();
+    let direct = fake_skills(&skills_output());
+    let echo = Arc::new(Echo {
+        provider: fake_skills(&skills_output()),
+        batches: std::sync::Mutex::default(),
+    });
+    let timing = BatchTiming {
+        quiet: std::time::Duration::from_millis(quiet_ms),
+        poll_first: std::time::Duration::from_millis(1),
+        poll_max: std::time::Duration::from_millis(2),
+        timeout: std::time::Duration::from_secs(60),
+        transient_retries: 1,
+    };
+    let batching = Arc::new(BatchingLlm::new(
+        direct.clone(),
+        echo.clone(),
+        policy.clone(),
+        timing,
+    ));
+    Batched {
+        models: Models {
+            batch: Some(policy),
+            ..models()
+        },
+        judge: Arc::new(batching.sharing_queue(direct.clone())),
+        subject: batching,
+        direct,
+        echo,
+    }
+}
+
+#[tokio::test]
+async fn a_batched_suite_goes_through_the_batcher_at_half_the_price() {
+    let suites = skill_suite("skills/decomposition", "narrow_flat");
+    let mut opts = options(None);
+    opts.runs = Some(2);
+
+    let plain = fake_skills(&skills_output());
+    let normal = run_suites(plain.clone(), plain, &models(), &suites, &opts, "t").await;
+
+    let b = batched(300);
+    let report = run_suites(
+        b.subject.clone(),
+        b.judge.clone(),
+        &b.models,
+        &suites,
+        &opts,
+        "t",
+    )
+    .await;
+    let case = &report.suites[0].cases[0];
+    assert_eq!(case.runs.len(), 2);
+    for run in &case.runs {
+        assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+        assert!(run.checks_ok(), "{:?}", run.turns[0].checks);
+        assert!(run.judge_cost_usd > 0.0);
+    }
+    // Nothing took the normal path.
+    assert!(b.direct.requests.lock().unwrap().is_empty());
+    // The two runs went together: their Skills calls in one batch, then
+    // their judge calls in the next.
+    let batches = b.echo.batches.lock().unwrap();
+    assert_eq!(
+        batches.len(),
+        2,
+        "{:?}",
+        batches.iter().map(Vec::len).collect::<Vec<_>>()
+    );
+    assert_eq!(batches[0].len(), 2);
+    assert_eq!(batches[0][0].1.role, LlmRole::Skills);
+    assert_eq!(batches[1].len(), 2);
+    assert_eq!(batches[1][0].1.role, LlmRole::Interviewer);
+    // Same tokens, half the money: subject, judge and the total.
+    let (n, h) = (&normal.suites[0].cases[0].runs[0], &case.runs[0]);
+    assert!(
+        (h.cost_usd * 2.0 - n.cost_usd).abs() < 1e-9,
+        "{} {}",
+        h.cost_usd,
+        n.cost_usd
+    );
+    assert!((h.judge_cost_usd * 2.0 - n.judge_cost_usd).abs() < 1e-9);
+    assert!((report.total_cost_usd * 2.0 - normal.total_cost_usd).abs() < 1e-9);
+    assert_eq!(report.options["batch"], true);
+}
+
+#[tokio::test]
+async fn the_batch_budget_admits_runs_by_estimate_before_sending_anything() {
+    let suites = skill_suite("skills/decomposition", "narrow_flat");
+    let b = batched(5);
+    let mut opts = options(Some(0.000_1));
+    opts.runs = Some(2);
+    let report = run_suites(
+        b.subject.clone(),
+        b.judge.clone(),
+        &b.models,
+        &suites,
+        &opts,
+        "t",
+    )
+    .await;
+    assert!(report.budget_exhausted);
+    assert!(report.suites[0].cases.is_empty());
+    assert_eq!(
+        report.suites[0].cases_not_run,
+        vec!["narrow_flat".to_owned()]
+    );
+    assert!(b.echo.batches.lock().unwrap().is_empty());
+}
+
+fn total_of(dry: &str) -> f64 {
+    dry.lines()
+        .find_map(|l| l.strip_prefix("Estimated total: $"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no total in {dry}"))
+}
+
+#[test]
+fn a_dry_run_with_batch_estimates_half_for_the_single_shot_suites_only() {
+    let skills = skill_suite("skills/decomposition", "narrow_flat");
+    let opts = options(None);
+    let plain = total_of(&dry_run(&skills, &models(), &opts));
+    let b = batched(1);
+    let half = total_of(&dry_run(&skills, &b.models, &opts));
+    assert!(plain > 0.0);
+    assert!((half * 2.0 - plain).abs() < 1e-3, "{half} {plain}");
+    assert!(dry_run(&skills, &b.models, &opts).contains("--batch"));
+
+    // A Tutor suite keeps the normal path, at full price.
+    let tutor = [Suite::parse("tutor/test", TUTOR_SUITE).unwrap()];
+    assert!(
+        (total_of(&dry_run(&tutor, &models(), &opts))
+            - total_of(&dry_run(&tutor, &b.models, &opts)))
+        .abs()
+            < 1e-9
+    );
 }

@@ -315,7 +315,11 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     };
     let judge = env
         .judge
-        .judge(&material, &criteria(case.get("rubric")))
+        .judge_unless_failed(
+            turns.iter().any(|t| checks::any_failed(&t.checks)),
+            &material,
+            &criteria(case.get("rubric")),
+        )
         .await;
     if let Some(last) = turns.iter_mut().rev().find(|t| !t.output.is_empty()) {
         last.judge = judge;

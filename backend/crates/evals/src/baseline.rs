@@ -44,6 +44,12 @@ pub struct CaseBaseline {
     pub runs_checks_ok: usize,
     pub rubric_mean: Option<f64>,
     pub rubric_min: Option<f64>,
+    /// Runs the judge skipped because a check had failed.
+    #[serde(default)]
+    pub runs_not_judged: usize,
+    /// Runs with at least one failed check.
+    #[serde(default)]
+    pub runs_check_failed: usize,
     /// Subject plus judge cost divided by the runs (the README compares the
     /// cost per run; the suite's `cost_usd` alone cannot give it per case).
     pub cost_per_run_usd: f64,
@@ -93,6 +99,16 @@ impl Baseline {
                     runs_checks_ok: c.runs_checks_ok,
                     rubric_mean: c.rubric_mean,
                     rubric_min: c.rubric_min,
+                    runs_not_judged: c
+                        .runs
+                        .iter()
+                        .filter(|r| {
+                            r.turns
+                                .iter()
+                                .any(|t| t.judge.as_ref().is_some_and(|j| j.not_judged))
+                        })
+                        .count(),
+                    runs_check_failed: c.runs.iter().filter(|r| r.checks_failed > 0).count(),
                     cost_per_run_usd: per_run,
                     failed_checks: failed.into_iter().collect(),
                 },
@@ -315,7 +331,16 @@ fn compare_case(suite: &str, id: &str, base: &CaseBaseline, now: &CaseBaseline) 
     }
     if let (Some(b), None) = (base.rubric_mean, now.rubric_mean) {
         // No score at all means the judge (or the run) failed: not an improvement.
-        out.push(format!("no rubric score (baseline {b:.2}): judge failed?"));
+        // Only when the skipped judgments are exactly the runs that failed
+        // their checks: otherwise the judge itself failed somewhere.
+        if now.runs_not_judged > 0 && now.runs_not_judged == now.runs_check_failed {
+            // A run that failed its checks is not judged: no score, not a zero.
+            out.push(format!(
+                "no rubric score (baseline {b:.2}): runs that failed their checks are not judged"
+            ));
+        } else {
+            out.push(format!("no rubric score (baseline {b:.2}): judge failed?"));
+        }
     }
     if let (Some(b), Some(n)) = (base.rubric_mean, now.rubric_mean)
         && b - n > RUBRIC_MEAN_DROP + EPS

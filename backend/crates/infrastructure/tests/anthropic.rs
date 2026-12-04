@@ -74,6 +74,8 @@ impl Reply {
 
 #[derive(Debug, Clone)]
 struct Captured {
+    /// `POST /v1/messages/batches`...
+    request_line: String,
     headers: Vec<(String, String)>,
     body: Value,
 }
@@ -158,8 +160,10 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Captured {
         data.extend_from_slice(&buf[..n]);
     }
     Captured {
+        request_line: head.lines().next().unwrap_or_default().to_owned(),
         headers,
-        body: serde_json::from_slice(&data[head_end..head_end + length]).unwrap(),
+        // A GET has no body.
+        body: serde_json::from_slice(&data[head_end..head_end + length]).unwrap_or(Value::Null),
     }
 }
 
@@ -1072,4 +1076,94 @@ async fn a_402_for_exhausted_credit_is_reported_as_credit_exhausted_not_as_a_bad
         .await
         .unwrap_err();
     assert_eq!(error, LlmError::CreditExhausted);
+}
+
+// ---------- batches ----------
+
+#[tokio::test]
+async fn a_batch_is_submitted_polled_and_read_by_custom_id() {
+    let results = [
+        json!({"custom_id": "req-2", "result": {"type": "errored", "error": {"type": "error",
+            "error": {"type": "overloaded_error", "message": "busy"}}}}),
+        json!({"custom_id": "req-1", "result": {"type": "succeeded", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+            "content": [{"type": "text", "text": "ciao"}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 7, "output_tokens": 3}}}}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    let json_reply = |body: Value| Reply {
+        status: 200,
+        headers: vec![("content-type", "application/json".into())],
+        body: vec![body.to_string().into_bytes()],
+        hang: false,
+    };
+    let server = serve(vec![
+        json_reply(json!({"id": "msgbatch_1", "processing_status": "in_progress"})),
+        json_reply(json!({"id": "msgbatch_1", "processing_status": "in_progress"})),
+        json_reply(json!({"id": "msgbatch_1", "processing_status": "ended",
+            "results_url": "http://127.0.0.1:1/elsewhere"})),
+        Reply {
+            status: 200,
+            headers: vec![("content-type", "application/binary".into())],
+            body: vec![results.into_bytes()],
+            hang: false,
+        },
+    ])
+    .await;
+    let provider = provider(&server, |_| {});
+
+    let requests = vec![
+        ("req-1".to_owned(), request()),
+        ("req-2".to_owned(), request()),
+    ];
+    let id = provider.submit_batch(&requests).await.unwrap();
+    assert_eq!(id, "msgbatch_1");
+    assert!(!provider.batch_status(&id).await.unwrap().ended);
+    let status = provider.batch_status(&id).await.unwrap();
+    assert!(status.ended);
+
+    // A results URL on another host never gets the credential: the standard
+    // path on the configured host is read instead.
+    let items = provider
+        .batch_results(&id, status.results_url.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1].custom_id, "req-1");
+    let ok = items[1].outcome.as_ref().unwrap();
+    assert_eq!(ok.usage.input_tokens, 7);
+    assert!(items[0].outcome.is_err());
+
+    let seen = server.captured.lock().unwrap().clone();
+    assert_eq!(seen[0].request_line, "POST /v1/messages/batches HTTP/1.1");
+    assert_eq!(seen[0].header("x-api-key"), Some(KEY));
+    let sent = seen[0].body["requests"].as_array().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["custom_id"], "req-1");
+    assert!(sent[0]["params"].get("stream").is_none());
+    assert_eq!(
+        seen[1].request_line,
+        "GET /v1/messages/batches/msgbatch_1 HTTP/1.1"
+    );
+    assert_eq!(seen[1].header("x-api-key"), Some(KEY));
+    assert_eq!(
+        seen[3].request_line,
+        "GET /v1/messages/batches/msgbatch_1/results HTTP/1.1"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_batch_maps_the_http_error_and_is_not_retried() {
+    let server = serve(vec![Reply::error(
+        400,
+        r#"{"error":{"type":"invalid_request_error","message":"bad batch"}}"#,
+    )])
+    .await;
+    let error = provider(&server, |_| {})
+        .submit_batch(&[("req-1".to_owned(), request())])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LlmError::InvalidRequest(m) if m == "bad batch"));
+    assert_eq!(server.captured.lock().unwrap().len(), 1);
 }

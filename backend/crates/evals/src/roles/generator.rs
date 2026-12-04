@@ -387,7 +387,11 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     );
     let judge = env
         .judge
-        .judge(&material, &criteria(case.get("rubric")))
+        .judge_unless_failed(
+            crate::checks::any_failed(&checks),
+            &material,
+            &criteria(case.get("rubric")),
+        )
         .await;
     let issue_codes: Vec<Vec<&str>> = docs
         .iter()

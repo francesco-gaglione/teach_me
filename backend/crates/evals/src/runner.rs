@@ -6,9 +6,10 @@ use std::sync::Arc;
 use domain::llm::{LlmProvider, LlmRole};
 use serde_json::{Value, json};
 
+use crate::batch::{BATCH_WAIT_FACTOR, BatchPolicy, suite_is_batchable};
 use crate::judge::{JUDGE_ROLE, Judge};
 use crate::llm::{BUDGET_MESSAGE, InjectingLlm, Ledger, PlannedLlm, RecordingLlm, Source};
-use crate::pricing::typical_cost;
+use crate::pricing::typical_cost_at;
 use crate::report::{
     CallSummary, Report, RoleRun, RunReport, RunStatus, SkippedCase, SuiteReport, summarize_case,
     tally,
@@ -32,9 +33,17 @@ pub struct RunOptions {
 pub struct Models {
     pub roles: HashMap<LlmRole, String>,
     pub judge: String,
+    /// `--batch`: the single-shot suites run through the Message Batches API.
+    pub batch: Option<Arc<BatchPolicy>>,
 }
 
 impl Models {
+    /// Whether the calls of a suite of this role cost the batch price.
+    #[must_use]
+    pub fn batched(&self, role: Role) -> bool {
+        self.batch.is_some() && suite_is_batchable(role)
+    }
+
     fn of(&self, role: LlmRole) -> &str {
         self.roles
             .get(&role)
@@ -64,6 +73,11 @@ fn judged_steps(case: &Case) -> usize {
 /// cautious side, since it decides whether a run may start.
 #[must_use]
 pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32) -> f64 {
+    // In batch mode the tokens of a batchable suite cost half, judge included.
+    let batched = models.batched(role);
+    let typical_cost = |model: &str, input, output, searches| {
+        typical_cost_at(model, input, output, searches, batched)
+    };
     let judge = |n: usize, input: u32, output: u32| {
         n as f64 * typical_cost(&models.judge, input, output, 0)
     };
@@ -192,7 +206,13 @@ pub fn estimate_case(suite: &Suite, case: &Case, models: &Models, tuning: &Tunin
         .unwrap_or(3)
         .min(tuning.max_fetches);
     // Up to 8000 tokens a page, read again by a repair in four runs of ten.
-    base + typical_cost(models.of(LlmRole::Generator), pages * 8_000 * 14 / 10, 0, 0)
+    base + typical_cost_at(
+        models.of(LlmRole::Generator),
+        pages * 8_000 * 14 / 10,
+        0,
+        0,
+        models.batched(suite.role),
+    )
 }
 
 /// The `--dry-run` listing: nothing is called.
@@ -230,8 +250,13 @@ pub fn dry_run(suites: &[Suite], models: &Models, opts: &RunOptions) -> String {
     }
     let _ = writeln!(
         out,
-        "\nEstimated total: ${total:.4} (judge: `{}`)",
-        models.judge
+        "\nEstimated total: ${total:.4} (judge: `{}`{})",
+        models.judge,
+        if models.batch.is_some() {
+            "; --batch: half the price for the Generator, Planner, Grader, Recorder and Skills suites"
+        } else {
+            ""
+        }
     );
     if let Some(max) = opts.max_cost_usd {
         let _ = writeln!(
@@ -272,8 +297,67 @@ pub fn wanted(opts: &RunOptions, suite: &Suite, id: &str) -> bool {
     !pointed_at || chosen
 }
 
+/// The two providers and what a run's `Env` is made of: every run (and, in
+/// batch mode, every run in flight) gets its own decorators over them, since
+/// the planned plan and the injected pages are armed one case at a time.
+struct World<'a> {
+    subject: Arc<dyn LlmProvider>,
+    judge: Arc<dyn LlmProvider>,
+    models: &'a Models,
+    tuning: Tuning,
+}
+
+impl World<'_> {
+    fn env(&self, ledger: Arc<Ledger>) -> Env {
+        let mut recording =
+            RecordingLlm::new(self.subject.clone(), ledger.clone(), Source::Subject)
+                .with_models(self.models.roles.clone());
+        let mut judge_recording =
+            RecordingLlm::new(self.judge.clone(), ledger.clone(), Source::Judge)
+                .with_models(HashMap::from([(JUDGE_ROLE, self.models.judge.clone())]));
+        if let Some(policy) = &self.models.batch {
+            recording = recording.with_batch(policy.clone());
+            judge_recording = judge_recording.with_batch(policy.clone());
+        }
+        let planned = Arc::new(PlannedLlm::new(Arc::new(recording)));
+        // Above the recorder: the recorded request (and its price) is what the
+        // provider receives, the simulated read included.
+        let injector = Arc::new(InjectingLlm::new(planned.clone()));
+        Env {
+            llm: injector.clone(),
+            planned,
+            injector,
+            judge: Arc::new(Judge::new(Arc::new(judge_recording))),
+            ledger,
+            tuning: self.tuning,
+        }
+    }
+}
+
+/// Puts a case's runs in the report, in order.
+fn finish_case(
+    suite: &Suite,
+    case: &Case,
+    mut runs: Vec<RunReport>,
+    cases: &mut Vec<crate::report::CaseReport>,
+    not_run: &mut Vec<String>,
+) {
+    if suite.role == Role::Skills {
+        roles::skills::apply_stability(suite, case, &mut runs);
+    }
+    if runs.is_empty() {
+        not_run.push(case.id.clone());
+    } else {
+        cases.push(summarize_case(&case.id, runs));
+    }
+}
+
 /// Runs the suites against `subject` (the models under evaluation) and
 /// `judge_llm`. Calls of both go through one ledger, so one budget covers all.
+///
+/// In batch mode (`models.batch`) the runs of a batchable suite go all at once:
+/// their calls meet in the batcher and travel together. They are admitted by
+/// estimate, up front, against what is left of the budget.
 pub async fn run_suites(
     subject: Arc<dyn LlmProvider>,
     judge_llm: Arc<dyn LlmProvider>,
@@ -283,24 +367,10 @@ pub async fn run_suites(
     started_at: &str,
 ) -> Report {
     let ledger = Ledger::new(opts.max_cost_usd);
-    let recording: Arc<dyn LlmProvider> = Arc::new(
-        RecordingLlm::new(subject, ledger.clone(), Source::Subject)
-            .with_models(models.roles.clone()),
-    );
-    let planned = Arc::new(PlannedLlm::new(recording));
-    // Above the recorder: the recorded request (and its price) is what the
-    // provider receives, the simulated read included.
-    let injector = Arc::new(InjectingLlm::new(planned.clone()));
-    let judge_recording: Arc<dyn LlmProvider> = Arc::new(
-        RecordingLlm::new(judge_llm, ledger.clone(), Source::Judge)
-            .with_models(HashMap::from([(JUDGE_ROLE, models.judge.clone())])),
-    );
-    let env = Env {
-        llm: injector.clone(),
-        planned,
-        injector,
-        judge: Arc::new(Judge::new(judge_recording)),
-        ledger: ledger.clone(),
+    let mut world = World {
+        subject,
+        judge: judge_llm,
+        models,
         tuning: opts.tuning,
     };
     let mut reports = Vec::new();
@@ -323,46 +393,102 @@ pub async fn run_suites(
             });
             continue;
         }
-        for case in suite.cases.iter().filter(|c| wanted(opts, suite, &c.id)) {
-            if let Some(reason) = case_skip_reason(suite, case, &opts.tuning) {
-                skipped.push(SkippedCase {
-                    id: case.id.clone(),
-                    reason,
-                });
-                continue;
-            }
-            if stopped {
-                not_run.push(case.id.clone());
-                continue;
-            }
-            let mut runs = Vec::new();
-            for n in 1..=suite.runs_per_case(opts.runs) {
-                let estimate = estimate_case(suite, case, models, &opts.tuning);
-                if let Some(max) = ledger.max_cost()
-                    && ledger.spent() + estimate > max
-                {
-                    stopped = true;
-                    break;
+        let batched = models.batched(suite.role);
+        // Rounds take minutes in batch mode: so do the waits for a job.
+        world.tuning.wait_factor = if batched { BATCH_WAIT_FACTOR } else { 1 };
+        let env = world.env(ledger.clone());
+        if let Some(policy) = &models.batch {
+            // Between suites nothing is in flight: safe to flip.
+            policy.set_enabled(batched);
+        }
+        if batched {
+            // (case, run number) in report order, admitted by estimate.
+            let mut admitted: Vec<(&Case, u32)> = Vec::new();
+            let mut order: Vec<&Case> = Vec::new();
+            let mut committed = ledger.spent();
+            for case in suite.cases.iter().filter(|c| wanted(opts, suite, &c.id)) {
+                if let Some(reason) = case_skip_reason(suite, case, &opts.tuning) {
+                    skipped.push(SkippedCase {
+                        id: case.id.clone(),
+                        reason,
+                    });
+                    continue;
                 }
-                let refused = ledger.refused();
-                let run = one_run(&env, suite, case, n).await;
-                if ledger.refused() > refused {
-                    stopped = true;
-                    break;
+                order.push(case);
+                if stopped {
+                    continue;
                 }
-                runs.push(run);
-                if ledger.exhausted() {
-                    stopped = true;
-                    break;
+                for n in 1..=suite.runs_per_case(opts.runs) {
+                    let estimate = estimate_case(suite, case, models, &opts.tuning);
+                    if let Some(max) = ledger.max_cost()
+                        && committed + estimate > max
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    committed += estimate;
+                    admitted.push((case, n));
                 }
             }
-            if suite.role == Role::Skills {
-                roles::skills::apply_stability(suite, case, &mut runs);
+            let finished = futures_util::future::join_all(admitted.iter().map(|&(case, n)| {
+                // Its own list of calls, the same money.
+                let run_env = world.env(ledger.child());
+                async move {
+                    let run = one_run(&run_env, suite, case, n).await;
+                    (case.id.clone(), run, run_env.ledger.refused() > 0)
+                }
+            }))
+            .await;
+            let mut by_case: HashMap<String, Vec<RunReport>> = HashMap::new();
+            for (id, run, refused) in finished {
+                if refused {
+                    stopped = true;
+                } else {
+                    by_case.entry(id).or_default().push(run);
+                }
             }
-            if runs.is_empty() {
-                not_run.push(case.id.clone());
-            } else {
-                cases.push(summarize_case(&case.id, runs));
+            if ledger.exhausted() {
+                stopped = true;
+            }
+            for case in order {
+                let runs = by_case.remove(&case.id).unwrap_or_default();
+                finish_case(suite, case, runs, &mut cases, &mut not_run);
+            }
+        } else {
+            for case in suite.cases.iter().filter(|c| wanted(opts, suite, &c.id)) {
+                if let Some(reason) = case_skip_reason(suite, case, &opts.tuning) {
+                    skipped.push(SkippedCase {
+                        id: case.id.clone(),
+                        reason,
+                    });
+                    continue;
+                }
+                if stopped {
+                    not_run.push(case.id.clone());
+                    continue;
+                }
+                let mut runs = Vec::new();
+                for n in 1..=suite.runs_per_case(opts.runs) {
+                    let estimate = estimate_case(suite, case, models, &opts.tuning);
+                    if let Some(max) = ledger.max_cost()
+                        && ledger.spent() + estimate > max
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    let refused = ledger.refused();
+                    let run = one_run(&env, suite, case, n).await;
+                    if ledger.refused() > refused {
+                        stopped = true;
+                        break;
+                    }
+                    runs.push(run);
+                    if ledger.exhausted() {
+                        stopped = true;
+                        break;
+                    }
+                }
+                finish_case(suite, case, runs, &mut cases, &mut not_run);
             }
         }
         reports.push(SuiteReport {
@@ -381,6 +507,7 @@ pub async fn run_suites(
         options: json!({
             "suites": suites.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
             "runs": opts.runs, "max_cost_usd": opts.max_cost_usd, "judge_model": models.judge,
+            "batch": models.batch.is_some(),
             "cases": opts.cases, "max_searches": opts.tuning.max_searches,
             "max_fetches": opts.tuning.max_fetches,
             "web_fetch_capable": opts.tuning.web_fetch_capable,

@@ -11,6 +11,8 @@ const TABLE: [(&str, f64, f64); 3] = [
 /// Cache reads cost 0.1x the input price, cache writes 1.25x (`llm-port.md` §13.6).
 const CACHE_READ: f64 = 0.1;
 const CACHE_WRITE: f64 = 1.25;
+/// The Message Batches API charges half the tokens (not the searches).
+pub const BATCH_FACTOR: f64 = 0.5;
 /// One server-side web search (`evals/README.md`: 10 USD per 1000).
 const WEB_SEARCH_USD: f64 = 0.01;
 
@@ -35,6 +37,16 @@ pub struct Cost {
 
 #[must_use]
 pub fn cost(model: &str, usage: &Usage) -> Cost {
+    price(model, usage, 1.0)
+}
+
+/// The cost of a call made through the Message Batches API.
+#[must_use]
+pub fn batch_cost(model: &str, usage: &Usage) -> Cost {
+    price(model, usage, BATCH_FACTOR)
+}
+
+fn price(model: &str, usage: &Usage, token_factor: f64) -> Cost {
     let name = normalize_model(model);
     let known = TABLE.iter().find(|(m, _, _)| *m == name);
     let (input, output) = known.map_or((4.0, 20.0), |(_, i, o)| (*i, *o));
@@ -43,7 +55,7 @@ pub fn cost(model: &str, usage: &Usage) -> Cost {
         + f64::from(usage.cache_read_tokens) * input * CACHE_READ
         + f64::from(usage.cache_write_tokens) * input * CACHE_WRITE;
     Cost {
-        usd: tokens / 1_000_000.0 + f64::from(usage.web_searches) * WEB_SEARCH_USD,
+        usd: tokens * token_factor / 1_000_000.0 + f64::from(usage.web_searches) * WEB_SEARCH_USD,
         price_assumed: known.is_none(),
     }
 }
@@ -52,7 +64,20 @@ pub fn cost(model: &str, usage: &Usage) -> Cost {
 /// check before a run starts. From `llm-port.md` §13.6 and `evals/README.md`.
 #[must_use]
 pub fn typical_cost(model: &str, input_tokens: u32, output_tokens: u32, searches: u32) -> f64 {
-    cost(
+    typical_cost_at(model, input_tokens, output_tokens, searches, false)
+}
+
+/// [`typical_cost`], optionally at the batch price.
+#[must_use]
+pub fn typical_cost_at(
+    model: &str,
+    input_tokens: u32,
+    output_tokens: u32,
+    searches: u32,
+    batched: bool,
+) -> f64 {
+    let price = if batched { batch_cost } else { cost };
+    price(
         model,
         &Usage {
             input_tokens,
@@ -91,6 +116,38 @@ mod tests {
         };
         let c = cost("claude-sonnet-5-5", &usage);
         assert!((c.usd - (2.0 + 10.0 + 0.2 + 0.02)).abs() < 1e-9);
+        assert!(!c.price_assumed);
+    }
+
+    #[test]
+    fn a_batched_call_costs_half_the_tokens_but_the_full_searches() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_read_tokens: 1_000_000,
+            web_searches: 2,
+            ..Usage::default()
+        };
+        let full = cost("claude-sonnet-5-5", &usage);
+        let half = batch_cost("claude-sonnet-5-5", &usage);
+        assert!((half.usd - ((2.0 + 10.0 + 0.2) / 2.0 + 0.02)).abs() < 1e-9);
+        assert!(half.usd < full.usd);
+        let typical = typical_cost("claude-haiku-5-5", 1_000_000, 1_000_000, 0);
+        let batched = typical_cost_at("claude-haiku-5-5", 1_000_000, 1_000_000, 0, true);
+        assert!((batched - typical / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn haiku_is_priced_so_it_can_judge() {
+        let c = cost(
+            "claude-haiku-5-5",
+            &Usage {
+                input_tokens: 1_000_000,
+                output_tokens: 1_000_000,
+                ..Usage::default()
+            },
+        );
+        assert!((c.usd - 0.6).abs() < 1e-9);
         assert!(!c.price_assumed);
     }
 

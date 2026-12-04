@@ -100,6 +100,7 @@ pub async fn wait_for_job(
     lesson: Option<domain::LessonId>,
     timeout: Duration,
 ) -> anyhow::Result<domain::Job> {
+    let timeout = timeout * app.wait_factor.max(1);
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let job = app

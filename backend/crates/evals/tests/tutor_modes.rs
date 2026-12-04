@@ -156,6 +156,7 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
     let models = Models {
         roles: HashMap::from([(LlmRole::Tutor, "claude-sonnet-5-5".to_owned())]),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     };
     let opts = RunOptions {
         runs: Some(1),
@@ -166,6 +167,7 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     };
     let report = run_suites(
@@ -232,6 +234,7 @@ fn models() -> Models {
     Models {
         roles: HashMap::from([(LlmRole::Tutor, "claude-sonnet-5-5".to_owned())]),
         judge: "claude-sonnet-5-5".into(),
+        batch: None,
     }
 }
 
@@ -245,6 +248,7 @@ fn options(max_cost_usd: Option<f64>) -> RunOptions {
             history_token_budget: 8000,
             max_fetches: 0,
             web_fetch_capable: false,
+            wait_factor: 1,
         },
     }
 }

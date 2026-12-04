@@ -117,6 +117,9 @@ pub fn tally(turns: &[TurnReport]) -> (usize, usize, usize, Option<f64>) {
     let mut warned = 0;
     let mut skipped = 0;
     let (mut met, mut total) = (0.0, 0.0);
+    // A turn left unjudged would make the share of the others look like the
+    // run's: no score at all, not a partial one.
+    let mut unjudged = false;
     for t in turns {
         for c in &t.checks {
             match c.status {
@@ -127,6 +130,7 @@ pub fn tally(turns: &[TurnReport]) -> (usize, usize, usize, Option<f64>) {
             }
         }
         if let Some(j) = &t.judge {
+            unjudged |= j.not_judged;
             for c in &j.criteria {
                 total += c.weight;
                 if c.met {
@@ -135,7 +139,12 @@ pub fn tally(turns: &[TurnReport]) -> (usize, usize, usize, Option<f64>) {
             }
         }
     }
-    (failed, warned, skipped, (total > 0.0).then(|| met / total))
+    (
+        failed,
+        warned,
+        skipped,
+        (total > 0.0 && !unjudged).then(|| met / total),
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -309,10 +318,20 @@ pub fn markdown(report: &Report) -> String {
                     .iter()
                     .filter_map(|t| t.judge.as_ref().map(|j| (t.label.clone(), j)))
                     .flat_map(|(label, j)| {
-                        j.criteria
-                            .iter()
-                            .filter(|k| !k.met)
-                            .map(move |k| format!("[{label}] rubric `{}`: {}", k.id, k.reason))
+                        let skipped = j
+                            .not_judged
+                            .then(|| format!("[{label}] rubric: not judged (a check failed)"));
+                        skipped
+                            .into_iter()
+                            .chain(
+                                j.criteria
+                                    .iter()
+                                    .filter(|k| !k.met)
+                                    .map(move |k| {
+                                        format!("[{label}] rubric `{}`: {}", k.id, k.reason)
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
                             .collect::<Vec<_>>()
                     })
                     .collect();
@@ -334,4 +353,108 @@ pub fn markdown(report: &Report) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::judge::{CriterionResult, JudgeReport};
+
+    fn turn(checks: Vec<Check>, judge: Option<JudgeReport>) -> TurnReport {
+        TurnReport {
+            checks,
+            judge,
+            ..TurnReport::default()
+        }
+    }
+
+    fn judged(met: bool) -> JudgeReport {
+        JudgeReport {
+            criteria: vec![CriterionResult {
+                id: "a".into(),
+                weight: 1.0,
+                met,
+                reason: String::new(),
+            }],
+            score: Some(f64::from(u8::from(met))),
+            error: None,
+            not_judged: false,
+        }
+    }
+
+    #[test]
+    fn a_run_that_was_not_judged_has_no_rubric_score_not_a_zero() {
+        let failed = vec![Check::of("c", false, || "no".into())];
+        let (nfailed, _, _, score) = tally(&[turn(failed, Some(JudgeReport::not_judged()))]);
+        assert_eq!(nfailed, 1);
+        assert_eq!(score, None);
+        // One turn judged and one not: no partial score either.
+        let (_, _, _, score) = tally(&[
+            turn(Vec::new(), Some(judged(true))),
+            turn(Vec::new(), Some(JudgeReport::not_judged())),
+        ]);
+        assert_eq!(score, None);
+    }
+
+    fn run_of(turns: Vec<TurnReport>) -> RunReport {
+        let (failed, warned, skipped, score) = tally(&turns);
+        RunReport {
+            run: 1,
+            status: RunStatus::Completed,
+            error: None,
+            turns,
+            extras: Value::Null,
+            metrics: BTreeMap::new(),
+            calls: Vec::new(),
+            models: Vec::new(),
+            prompt_version: String::new(),
+            cost_usd: 0.0,
+            judge_cost_usd: 0.0,
+            latency_ms: 0,
+            checks_failed: failed,
+            checks_warned: warned,
+            checks_skipped: skipped,
+            rubric_score: score,
+        }
+    }
+
+    #[test]
+    fn unjudged_runs_do_not_drag_the_rubric_mean_and_are_not_passes() {
+        let failed_run = run_of(vec![turn(
+            vec![Check::of("c", false, || "no".into())],
+            Some(JudgeReport::not_judged()),
+        )]);
+        let good_run = run_of(vec![turn(Vec::new(), Some(judged(true)))]);
+        let case = summarize_case("x", vec![failed_run.clone(), good_run]);
+        assert_eq!(case.rubric_mean, Some(1.0));
+        assert_eq!(case.runs_checks_ok, 1);
+        let only_failed = summarize_case("y", vec![failed_run]);
+        assert_eq!(only_failed.rubric_mean, None);
+        assert_eq!(only_failed.runs_checks_ok, 0);
+    }
+
+    #[test]
+    fn the_summary_says_a_run_was_not_judged() {
+        let run = run_of(vec![turn(
+            vec![Check::of("c", false, || "no".into())],
+            Some(JudgeReport::not_judged()),
+        )]);
+        let report = Report {
+            started_at: "t".into(),
+            options: Value::Null,
+            suites: vec![SuiteReport {
+                id: "s".into(),
+                prompt_version: "v".into(),
+                cases: vec![summarize_case("x", vec![run])],
+                pass_criteria: Value::Null,
+                cost_usd: 0.0,
+                cases_not_run: Vec::new(),
+                skipped: None,
+                cases_skipped: Vec::new(),
+            }],
+            total_cost_usd: 0.0,
+            budget_exhausted: false,
+        };
+        assert!(markdown(&report).contains("rubric: not judged (a check failed)"));
+    }
 }

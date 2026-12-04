@@ -4,6 +4,7 @@
 //! `reqwest`. Always streams (long outputs would otherwise hit HTTP timeouts)
 //! and never retries: retry policy lives in the application layer (ADR 0004).
 
+mod batch;
 mod request;
 mod sse;
 mod translate;
@@ -20,6 +21,7 @@ use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use serde_json::Value;
 
 use crate::secret::Secret;
+pub use batch::{BatchFailure, BatchItem, BatchStatus, parse_batch_results};
 use request::{BuildOptions, build_body};
 pub use request::{DEFAULT_WEB_FETCH_TOOL, DEFAULT_WEB_SEARCH_TOOL};
 use sse::SseParser;

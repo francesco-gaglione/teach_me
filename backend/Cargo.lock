@@ -613,6 +613,7 @@ dependencies = [
  "application",
  "async-trait",
  "domain",
+ "futures-util",
  "infrastructure",
  "regex",
  "serde",
