@@ -75,6 +75,10 @@ pub struct RolePrompts {
     /// Template of the quality improvement request (`{{warnings}}`,
     /// `{{previous_document}}`); empty for the roles without one.
     pub improve_template: &'static str,
+    /// Rules the Generator gets right after a non-empty `{{skills_section}}` /
+    /// `{{socratic_section}}`; empty for the other roles.
+    pub skills_rules: &'static str,
+    pub socratic_rules: &'static str,
     pub version: &'static str,
 }
 
@@ -99,6 +103,8 @@ impl LessonPrompts {
                 repair_template: include_str!("../../../prompts/planner/repair.md"),
                 kickoff_web_template: "",
                 improve_template: "",
+                skills_rules: "",
+                socratic_rules: "",
                 version: include_str!("../../../prompts/planner/VERSION"),
             },
             generator: RolePrompts {
@@ -108,6 +114,8 @@ impl LessonPrompts {
                 repair_template: include_str!("../../../prompts/generator/repair.md"),
                 kickoff_web_template: include_str!("../../../prompts/generator/kickoff_web.md"),
                 improve_template: include_str!("../../../prompts/generator/improve.md"),
+                skills_rules: include_str!("../../../prompts/generator/skills_rules.md"),
+                socratic_rules: include_str!("../../../prompts/generator/socratic_rules.md"),
                 version: include_str!("../../../prompts/generator/VERSION"),
             },
             grader: RolePrompts {
@@ -117,6 +125,8 @@ impl LessonPrompts {
                 repair_template: "",
                 kickoff_web_template: "",
                 improve_template: "",
+                skills_rules: "",
+                socratic_rules: "",
                 version: include_str!("../../../prompts/grader/VERSION"),
             },
             recorder: RolePrompts {
@@ -126,6 +136,8 @@ impl LessonPrompts {
                 repair_template: include_str!("../../../prompts/recorder/repair.md"),
                 kickoff_web_template: "",
                 improve_template: "",
+                skills_rules: "",
+                socratic_rules: "",
                 version: include_str!("../../../prompts/recorder/VERSION"),
             },
         }
@@ -143,6 +155,8 @@ pub const fn skill_prompts() -> RolePrompts {
         repair_template: include_str!("../../../prompts/skills/repair.md"),
         kickoff_web_template: "",
         improve_template: "",
+        skills_rules: "",
+        socratic_rules: "",
         version: include_str!("../../../prompts/skills/VERSION"),
     }
 }

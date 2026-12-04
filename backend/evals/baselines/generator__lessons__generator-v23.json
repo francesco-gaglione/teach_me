@@ -1,0 +1,87 @@
+{
+  "suite": "generator/lessons",
+  "prompt_version": "generator-v23",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 4.246806199999998,
+  "cases": {
+    "fill_blank_no_leak": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.20833333333333334,
+      "rubric_min": 0.0,
+      "cost_per_run_usd": 0.2401597333333333,
+      "failed_checks": [
+        "fill_blank_answer_not_in_adjacent_text",
+        "job_succeeded",
+        "validator_pass_within_3"
+      ]
+    },
+    "go_to_rust_compare_and_code_options": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 0.1818181818181818,
+      "rubric_min": 0.0,
+      "cost_per_run_usd": 0.30510153333333334,
+      "failed_checks": [
+        "job_succeeded",
+        "must_include_missing_component",
+        "quiz_option_char_ratio_max",
+        "validator_pass_within_3"
+      ]
+    },
+    "photo_reuse_glossary": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.3508771929824561,
+      "rubric_min": 0.2631578947368421,
+      "cost_per_run_usd": 0.1291672,
+      "failed_checks": [
+        "quiz_option_char_ratio_max"
+      ]
+    },
+    "preference_more_practice": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.19607843137254902,
+      "rubric_min": 0.0,
+      "cost_per_run_usd": 0.20859326666666664,
+      "failed_checks": [
+        "min_exercises",
+        "prose_words"
+      ]
+    },
+    "rust_first_lesson": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.6153846153846153,
+      "rubric_min": 0.5384615384615384,
+      "cost_per_run_usd": 0.2318266,
+      "failed_checks": [
+        "forbidden_phrases"
+      ]
+    },
+    "rust_second_lesson_recall_and_link": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.3703703703703703,
+      "rubric_min": 0.3333333333333333,
+      "cost_per_run_usd": 0.13874386666666666,
+      "failed_checks": [
+        "quiz_option_char_ratio_max"
+      ]
+    },
+    "strength_thin_sources": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.5,
+      "rubric_min": 0.4444444444444444,
+      "cost_per_run_usd": 0.16200986666666664,
+      "failed_checks": [
+        "quiz_option_char_ratio_max"
+      ]
+    }
+  }
+}

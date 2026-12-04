@@ -1,0 +1,84 @@
+{
+  "suite": "recorder/records",
+  "prompt_version": "recorder-v9",
+  "model": "claude-haiku-5-5, claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 0.4906170300000081,
+  "cases": {
+    "existing_term_and_record_not_duplicated": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.012989866666666667,
+      "failed_checks": []
+    },
+    "explained_only_zero_records": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.003642076666666666,
+      "failed_checks": []
+    },
+    "flashcard_only_weak_evidence": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.005759866666666666,
+      "failed_checks": []
+    },
+    "misconception_corrected": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.029800933333333335,
+      "failed_checks": [
+        "card_front_single_question"
+      ]
+    },
+    "real_lesson_1_unproven_point": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 0.7017543859649122,
+      "rubric_min": 0.631578947368421,
+      "cost_per_run_usd": 0.04381733333333334,
+      "failed_checks": [
+        "card_front_single_question"
+      ]
+    },
+    "real_lesson_2_second_attempt_pass": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 0.7647058823529412,
+      "rubric_min": 0.7058823529411765,
+      "cost_per_run_usd": 0.0312992,
+      "failed_checks": [
+        "card_front_single_question"
+      ]
+    },
+    "rich_lesson_limits": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.5833333333333334,
+      "rubric_min": 0.375,
+      "cost_per_run_usd": 0.017755866666666665,
+      "failed_checks": []
+    },
+    "supersession": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.01847386666666667,
+      "failed_checks": [
+        "card_front_single_question",
+        "no_exclamation_marks"
+      ]
+    }
+  }
+}

@@ -40,6 +40,7 @@ const KICKOFF: &str = "Procedi.";
 const CONTEXT_ROWS: u32 = 500;
 
 /// Use case `CompleteLesson`, registered as the handler of `lesson_completion`.
+#[derive(Clone)]
 pub struct RunLessonCompletion {
     topics: Arc<dyn TopicRepository>,
     missions: Arc<dyn MissionRepository>,
@@ -54,6 +55,9 @@ pub struct RunLessonCompletion {
     settings: LessonSettings,
     /// Skill evidence from the graded attempts; `None` is the feature off.
     evidence: Option<Arc<SkillEvidence>>,
+    /// Where the Topic's skills are read to show them to the Recorder; `None`
+    /// leaves `{{skills_section}}` empty.
+    skills: Option<Arc<dyn domain::SkillRepository>>,
 }
 
 impl RunLessonCompletion {
@@ -85,7 +89,16 @@ impl RunLessonCompletion {
             ids,
             settings,
             evidence: None,
+            skills: None,
         }
+    }
+
+    /// Shows the Recorder the Topic's skills (the exercises already carry the
+    /// one they evidence).
+    #[must_use]
+    pub fn with_skills(mut self, skills: Arc<dyn domain::SkillRepository>) -> Self {
+        self.skills = Some(skills);
+        self
     }
 
     /// Writes skill evidence for the attempts graded here, and for any whose
@@ -314,6 +327,13 @@ impl RunLessonCompletion {
             .await
             .map_err(|e| internal(job, "read the glossary", &e))?;
 
+        let skill_branches = match &self.skills {
+            Some(repo) => repo
+                .branches(topic.user_id, lesson.topic_id)
+                .await
+                .map_err(|e| internal(job, "read the skills", &e))?,
+            None => Vec::new(),
+        };
         let context = render_template_in(
             role.context_template,
             topic.language,
@@ -329,6 +349,10 @@ impl RunLessonCompletion {
                         .map_or_else(String::new, |m| one_line(m.content.why())),
                 ),
                 ("plan_section", &recorder_plan_section(plan)),
+                (
+                    "skills_section",
+                    &crate::socratic_input::skills_block(&skill_branches),
+                ),
                 (
                     "lesson_glossary_section",
                     &document_glossary_section(document),
@@ -595,7 +619,7 @@ mod tests {
         json!({
             "records": [{
                 "kind": "demonstrated", "title": "t", "body": "b", "evidence": "e",
-                "evidence_blocks": ["q1"], "supersedes": []
+                "evidence_blocks": ["q1"], "supersedes": [], "skill_key": null
             }],
             "terms": [],
             "cards": [card]

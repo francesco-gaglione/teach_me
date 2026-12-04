@@ -1,0 +1,36 @@
+{
+  "suite": "generator/english",
+  "prompt_version": "generator-v23",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 1.4016298999999999,
+  "cases": {
+    "fill_blank_no_leak_en": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.42424242424242425,
+      "rubric_min": 0.2727272727272727,
+      "cost_per_run_usd": 0.22423686666666665,
+      "failed_checks": [
+        "fill_blank_answer_not_in_adjacent_text",
+        "job_succeeded",
+        "validator_pass_within_3"
+      ]
+    },
+    "rust_first_lesson_en": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.5632183908045977,
+      "rubric_min": 0.4827586206896552,
+      "cost_per_run_usd": 0.24297310000000003,
+      "failed_checks": [
+        "fill_blank_answer_not_in_adjacent_text",
+        "job_succeeded",
+        "quiz_option_char_ratio_max",
+        "validator_pass_within_3"
+      ]
+    }
+  }
+}

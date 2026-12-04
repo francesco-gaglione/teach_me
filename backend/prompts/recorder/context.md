@@ -8,7 +8,7 @@ Perché la persona studia (mission): {{mission_why}}
 {{content_language}}
 
 ## Piano della lezione
-{{plan_section}}
+{{plan_section}}{{skills_section}}
 
 ## Termini presentati dalla lezione (candidati: entrano solo se dimostrati)
 {{lesson_glossary_section}}

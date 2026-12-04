@@ -106,6 +106,10 @@ struct LessonEnv {
     settings: LessonSettings,
     /// Read-aloud wiring; `None` is the feature off.
     audio: Option<crate::audio_queue::tests::Env>,
+    /// What the Generator is told about tutoring (default: nothing).
+    socratic: crate::SocraticInput,
+    /// Whether the Recorder is shown the Topic's skills (default: no).
+    recorder_skills: bool,
 }
 
 impl LessonEnv {
@@ -165,6 +169,8 @@ impl LessonEnv {
                 ..LessonSettings::default()
             },
             audio: None,
+            socratic: crate::SocraticInput::default(),
+            recorder_skills: false,
         }
     }
 
@@ -196,7 +202,8 @@ impl LessonEnv {
             self.settings,
         )
         .with_documents(self.f.repo.clone())
-        .with_skills(self.f.repo.clone());
+        .with_skills(self.f.repo.clone())
+        .with_socratic(self.socratic.clone());
         Arc::new(match &self.audio {
             Some(a) => handler.with_audio(a.preparer.clone()),
             None => handler,
@@ -204,22 +211,25 @@ impl LessonEnv {
     }
 
     fn completion_handler(&self) -> Arc<RunLessonCompletion> {
-        Arc::new(
-            RunLessonCompletion::new(
-                self.f.repo.clone(),
-                self.f.repo.clone(),
-                self.f.repo.clone(),
-                self.f.repo.clone(),
-                self.f.repo.clone(),
-                self.grader(),
-                self.f.llm.clone(),
-                LessonPrompts::embedded().recorder,
-                self.f.clock.clone(),
-                self.ids.clone(),
-                self.settings,
-            )
-            .with_evidence(self.skill_evidence()),
+        let handler = RunLessonCompletion::new(
+            self.f.repo.clone(),
+            self.f.repo.clone(),
+            self.f.repo.clone(),
+            self.f.repo.clone(),
+            self.f.repo.clone(),
+            self.grader(),
+            self.f.llm.clone(),
+            LessonPrompts::embedded().recorder,
+            self.f.clock.clone(),
+            self.ids.clone(),
+            self.settings,
         )
+        .with_evidence(self.skill_evidence());
+        Arc::new(if self.recorder_skills {
+            handler.with_skills(self.f.repo.clone())
+        } else {
+            handler
+        })
     }
 
     fn skill_evidence(&self) -> Arc<crate::SkillEvidence> {

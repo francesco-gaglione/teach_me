@@ -20,7 +20,7 @@ Fuori scope:
 {{preferences_section}}
 
 ## Piano della lezione (da seguire)
-{{plan_section}}
+{{plan_section}}{{skills_section}}{{socratic_section}}
 
 ## Che cosa la persona ha già dimostrato (record attivi)
 {{records_section}}

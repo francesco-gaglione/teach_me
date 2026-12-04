@@ -1,0 +1,27 @@
+{
+  "suite": "recorder/english",
+  "prompt_version": "recorder-v9",
+  "model": "claude-haiku-5-5, claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 0.09722239499999752,
+  "cases": {
+    "explained_only_zero_records_en": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.0037719983333333335,
+      "failed_checks": []
+    },
+    "misconception_corrected_en": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6875,
+      "rubric_min": 0.5,
+      "cost_per_run_usd": 0.028635466666666665,
+      "failed_checks": []
+    }
+  }
+}

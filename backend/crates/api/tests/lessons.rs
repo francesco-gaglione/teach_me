@@ -248,7 +248,7 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     let grade = json!({"verdict": "partial", "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": null, "follow_up": {"number": 1, "question": "E se cambiasse il tempo?"}, "explained": false, "points_met": null}).to_string();
     let recorder = json!({
         "records": [{"kind": "demonstrated", "title": "Compensare uno stop", "body": "Hai scelto la compensazione senza rumore.",
-            "evidence": "Hai risposto bene.", "evidence_blocks": ["q1"], "supersedes": []}],
+            "evidence": "Hai risposto bene.", "evidence_blocks": ["q1"], "supersedes": [], "skill_key": null}],
         "terms": [{"key": "stop", "term": "stop", "definition": "Unità di luce.", "avoid": [], "evidence_blocks": ["q1"]}],
         "cards": [{"front": "Da f/8 a f/5.6?", "back": "Raddoppia la luce.", "record_index": 0, "term_key": null, "unpassed_block": null}]
     })

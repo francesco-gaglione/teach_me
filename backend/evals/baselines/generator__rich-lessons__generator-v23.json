@@ -1,0 +1,75 @@
+{
+  "suite": "generator/rich-lessons",
+  "prompt_version": "generator-v23",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 3.4024468000000034,
+  "cases": {
+    "beginner_no_records_recall_section": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.26666666666666666,
+      "rubric_min": 0.24,
+      "cost_per_run_usd": 0.13950386666666667,
+      "failed_checks": [
+        "estimated_minutes_range",
+        "must_include_block_types",
+        "quiz_option_char_ratio_max"
+      ]
+    },
+    "five_concepts_no_recall_block_budget": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 0.4000000000000001,
+      "rubric_min": 0.26666666666666666,
+      "cost_per_run_usd": 0.3173624,
+      "failed_checks": [
+        "fill_blank_answer_not_in_adjacent_text",
+        "forbidden_phrases",
+        "job_succeeded",
+        "term_first_mention_is_glossary_link",
+        "validator_pass_within_3"
+      ]
+    },
+    "four_concepts_with_recall_block_budget": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.4375,
+      "rubric_min": 0.3125,
+      "cost_per_run_usd": 0.2794370666666666,
+      "failed_checks": [
+        "concept_chain",
+        "exercises_per_concept_section",
+        "job_succeeded",
+        "no_exclamation_in_feedback",
+        "quiz_option_char_ratio_max",
+        "validator_pass_within_3"
+      ]
+    },
+    "narrow_plan_four_concepts_no_filler": {
+      "runs": 3,
+      "runs_checks_ok": 1,
+      "rubric_mean": 0.5072463768115942,
+      "rubric_min": 0.391304347826087,
+      "cost_per_run_usd": 0.22210126666666666,
+      "failed_checks": [
+        "estimated_minutes_range",
+        "forbidden_phrases",
+        "quiz_option_char_ratio_max"
+      ]
+    },
+    "rust_second_lesson_records_no_recall": {
+      "runs": 3,
+      "runs_checks_ok": 0,
+      "rubric_mean": 0.23611111111111113,
+      "rubric_min": 0.20833333333333334,
+      "cost_per_run_usd": 0.1757443333333333,
+      "failed_checks": [
+        "estimated_minutes_range",
+        "term_first_mention_is_glossary_link"
+      ]
+    }
+  }
+}

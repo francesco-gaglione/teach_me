@@ -26,6 +26,7 @@ pub mod researcher;
 pub mod sdui;
 pub mod shape;
 pub mod skills;
+pub mod socratic_seed;
 pub mod tutor;
 pub mod tutor_modes;
 
