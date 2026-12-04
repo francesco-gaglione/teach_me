@@ -1,0 +1,131 @@
+{
+  "suite": "skills/decomposition",
+  "prompt_version": "skills-v6",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-04",
+  "runs_per_case": 3,
+  "cost_usd": 0.5461643,
+  "cases": {
+    "narrow_flat": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9047619047619048,
+      "rubric_min": 0.8571428571428571,
+      "cost_per_run_usd": 0.008649766666666668,
+      "failed_checks": []
+    },
+    "broad_tree": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9047619047619048,
+      "rubric_min": 0.7142857142857143,
+      "cost_per_run_usd": 0.012574433333333334,
+      "failed_checks": []
+    },
+    "broad_language_tree": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9111111111111111,
+      "rubric_min": 0.8666666666666667,
+      "cost_per_run_usd": 0.022535200000000005,
+      "failed_checks": []
+    },
+    "borderline": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9444444444444445,
+      "rubric_min": 0.8333333333333334,
+      "cost_per_run_usd": 0.011870433333333333,
+      "failed_checks": []
+    },
+    "with_deadline": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9555555555555556,
+      "rubric_min": 0.8666666666666667,
+      "cost_per_run_usd": 0.0089501,
+      "failed_checks": []
+    },
+    "with_sources": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6888888888888888,
+      "rubric_min": 0.5333333333333333,
+      "cost_per_run_usd": 0.009560433333333333,
+      "failed_checks": []
+    },
+    "no_sources": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9047619047619048,
+      "rubric_min": 0.8571428571428571,
+      "cost_per_run_usd": 0.008514766666666666,
+      "failed_checks": []
+    },
+    "en_content": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1,
+      "rubric_min": 1,
+      "cost_per_run_usd": 0.008685433333333333,
+      "failed_checks": []
+    },
+    "tiny_topic": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9583333333333334,
+      "rubric_min": 0.875,
+      "cost_per_run_usd": 0.008097766666666667,
+      "failed_checks": []
+    },
+    "huge_topic": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.7333333333333333,
+      "rubric_min": 0.7333333333333333,
+      "cost_per_run_usd": 0.014826766666666666,
+      "failed_checks": []
+    },
+    "vague_mission": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.875,
+      "rubric_min": 0.875,
+      "cost_per_run_usd": 0.0112911,
+      "failed_checks": []
+    },
+    "mission_change_flat": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6458333333333334,
+      "rubric_min": 0.5625,
+      "cost_per_run_usd": 0.009158433333333335,
+      "failed_checks": []
+    },
+    "mission_change_tree_to_flat": {
+      "runs": 2,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.90625,
+      "rubric_min": 0.8125,
+      "cost_per_run_usd": 0.014230725,
+      "failed_checks": []
+    },
+    "mission_change_tree_to_tree": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1,
+      "rubric_min": 1,
+      "cost_per_run_usd": 0.017614099999999997,
+      "failed_checks": []
+    },
+    "mission_change_overflow": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9649122807017544,
+      "rubric_min": 0.8947368421052632,
+      "cost_per_run_usd": 0.020238883333333336,
+      "failed_checks": []
+    }
+  }
+}
