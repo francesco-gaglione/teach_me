@@ -163,7 +163,7 @@ LlmRequest {
                 "additionalProperties": Bool(false),
                 "properties": Object {
                     "scope": Object {
-                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'); 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione). Nel dubbio 'topic'."),
+                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."),
                         "enum": Array [
                             String("global"),
                             String("topic"),
@@ -410,7 +410,7 @@ LlmRequest {
                 "additionalProperties": Bool(false),
                 "properties": Object {
                     "scope": Object {
-                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'); 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione). Nel dubbio 'topic'."),
+                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."),
                         "enum": Array [
                             String("global"),
                             String("topic"),
@@ -675,7 +675,7 @@ LlmRequest {
                 "additionalProperties": Bool(false),
                 "properties": Object {
                     "scope": Object {
-                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'); 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione). Nel dubbio 'topic'."),
+                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."),
                         "enum": Array [
                             String("global"),
                             String("topic"),

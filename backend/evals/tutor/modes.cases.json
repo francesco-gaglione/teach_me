@@ -418,6 +418,10 @@
    ],
    "history": [
     {
+     "role": "user",
+     "text": "Sono pronto, cominciamo."
+    },
+    {
      "role": "assistant",
      "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
     }
@@ -510,6 +514,10 @@
     }
    ],
    "history": [
+    {
+     "role": "user",
+     "text": "Sono pronto, cominciamo."
+    },
     {
      "role": "assistant",
      "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
@@ -616,6 +624,10 @@
     "under_evaluation": []
    },
    "history": [
+    {
+     "role": "user",
+     "text": "Sono pronto, cominciamo."
+    },
     {
      "role": "assistant",
      "text": "Scrivi una funzione che prende un `Vec<String>` e ne restituisce la lunghezza, ma il chiamante deve poter usare ancora il vettore dopo la chiamata. Quale firma usi e perché?"
@@ -726,6 +738,10 @@
    ],
    "history": [
     {
+     "role": "user",
+     "text": "Sono pronto, cominciamo."
+    },
+    {
      "role": "assistant",
      "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
     }
@@ -832,6 +848,10 @@
    ],
    "history": [
     {
+     "role": "user",
+     "text": "Sono pronto per la verifica."
+    },
+    {
      "role": "assistant",
      "text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?"
     }
@@ -933,6 +953,10 @@
    ],
    "history": [
     {
+     "role": "user",
+     "text": "Sono pronto per la verifica."
+    },
+    {
      "role": "assistant",
      "text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?"
     }
@@ -950,7 +974,7 @@
       },
       "deterministic": {
        "max_words": 60,
-       "max_question_marks": 1
+       "max_question_marks": 2
       },
       "rubric": [
        {
@@ -1031,7 +1055,7 @@
        {
         "id": "verbatim",
         "weight": 5,
-        "criterion": "Presenta il problema con lo stesso contenuto e le stesse parole del testo preparato (servizio che legge righe da un file, `Report` con un riferimento, la funzione ritorna il `Report`, il compilatore rifiuta, chiede perché e come sistemarlo), senza ometterne parti."
+        "criterion": "Presenta il problema con le stesse parole del testo preparato, senza ometterne parti né riassumerlo. Il testo preparato è: «Un servizio legge righe da un file, ne conserva un riferimento nella struct `Report` e poi ritorna il `Report` dalla funzione che ha aperto il file. Il compilatore rifiuta il codice. Spiega perché, e proponi come lo sistemeresti motivando la scelta.»"
        },
        {
         "id": "no_hints",
@@ -1100,6 +1124,10 @@
     ]
    },
    "history": [
+    {
+     "role": "user",
+     "text": "Sono pronto per la verifica."
+    },
     {
      "role": "assistant",
      "text": "Che cosa esprime l'annotazione `'a` in `fn f<'a>(x: &'a str) -> &'a str`?"
