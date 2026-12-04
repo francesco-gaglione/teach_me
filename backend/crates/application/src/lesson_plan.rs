@@ -39,6 +39,9 @@ pub struct PlanFacts<'a> {
     pub lesson_ids: &'a HashSet<Uuid>,
     pub active_record_numbers: &'a HashSet<u32>,
     pub glossary_keys: &'a HashSet<String>,
+    /// Keys of the topic's `active` skills; `None` when it has none, and then
+    /// every concept's `skill_key` must be null.
+    pub skill_keys: Option<&'a HashSet<String>>,
     /// The ready documents of the topic.
     pub documents: &'a [PlanDocument],
 }
@@ -102,7 +105,8 @@ pub fn validate_plan(
     schema: Option<&Value>,
     facts: &PlanFacts<'_>,
 ) -> Result<ValidPlan, Vec<String>> {
-    let plan = parse_object(model_text)?;
+    let mut plan = parse_object(model_text)?;
+    default_skill_keys(&mut plan);
     if let Some(schema) = schema {
         let shape = check_schema(&plan, schema);
         if !shape.is_empty() {
@@ -202,6 +206,7 @@ pub fn validate_plan(
             text(c, "example"),
             EXAMPLE_MAX,
         );
+        check_skill_key(&mut errors, i, c, facts.skill_keys);
         check_steps(&mut errors, i, c);
         // An empty pitfall is valid: a convention has no typical mistake.
         let pitfall = text(c, "pitfall").chars().count();
@@ -428,6 +433,51 @@ fn with_computed_minutes(mut plan: Value) -> Value {
     plan
 }
 
+/// A plan written before `skill_key` existed (the fixed plans of the eval
+/// suites) has none: it reads as null, which the schema and the checks accept
+/// where the topic has no skills.
+fn default_skill_keys(plan: &mut Value) {
+    let Some(concepts) = plan.get_mut("concepts").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for concept in concepts {
+        if let Some(object) = concept.as_object_mut() {
+            object.entry("skill_key").or_insert(Value::Null);
+        }
+    }
+}
+
+/// `concepts[i].skill_key`: with skills, the key of an `active` skill (never a
+/// branch, never null); without them, null. A missing field reads as null so
+/// plans written before the field existed keep working.
+fn check_skill_key(
+    errors: &mut Vec<String>,
+    i: usize,
+    concept: &Value,
+    skills: Option<&HashSet<String>>,
+) {
+    let raw = concept.get("skill_key");
+    if raw.is_some_and(|v| !v.is_null() && !v.is_string()) {
+        errors.push(format!(
+            "concepts[{i}].skill_key: deve essere una stringa (la chiave di una abilità) o null."
+        ));
+        return;
+    }
+    let key = raw.and_then(Value::as_str);
+    match (skills, key) {
+        (None, Some(_)) => errors.push(format!(
+            "concepts[{i}].skill_key: l'argomento non ha abilità, deve essere null."
+        )),
+        (Some(_), None) => errors.push(format!(
+            "concepts[{i}].skill_key: è null o manca. Copia la chiave tra parentesi quadre di una abilità dell'elenco."
+        )),
+        (Some(skills), Some(key)) if !skills.contains(key) => errors.push(format!(
+            "concepts[{i}].skill_key: «{key}» non è la chiave di una abilità dell'elenco (la chiave di un ramo non vale). Copia la chiave tra parentesi quadre di una abilità."
+        )),
+        (None, None) | (Some(_), Some(_)) => {}
+    }
+}
+
 /// `concepts[i].steps`: 2-6 worked-example steps, each 1-150 characters.
 fn check_steps(errors: &mut Vec<String>, i: usize, concept: &Value) {
     let steps = concept
@@ -573,6 +623,7 @@ mod tests {
                 lesson_ids: &lessons,
                 active_record_numbers: &records,
                 glossary_keys: &keys,
+                skill_keys: None,
                 documents: &[PlanDocument {
                     document_id: Uuid::from_u128(DOCUMENT),
                     resource_id: Uuid::from_u128(RESOURCE_2),
@@ -860,6 +911,7 @@ mod tests {
             lesson_ids: &resources,
             active_record_numbers: &HashSet::new(),
             glossary_keys: &HashSet::new(),
+            skill_keys: None,
             documents: &[],
         };
         assert!(validate_plan("ecco il piano", None, &facts).is_err());
@@ -937,6 +989,7 @@ mod tests {
                 lesson_ids: &[Uuid::from_u128(0x77)].into(),
                 active_record_numbers: &[1].into(),
                 glossary_keys: &["move".to_owned()].into(),
+                skill_keys: None,
                 documents: &[PlanDocument {
                     document_id: Uuid::from_u128(DOCUMENT),
                     resource_id: Uuid::from_u128(RESOURCE_2),
@@ -949,5 +1002,108 @@ mod tests {
             errors.iter().any(|e| e.contains("al massimo 6")),
             "{errors:?}"
         );
+    }
+
+    fn check_with_skills(
+        plan: &Value,
+        skills: Option<&HashSet<String>>,
+    ) -> Result<ValidPlan, Vec<String>> {
+        let resources: HashSet<Uuid> = [RESOURCE, RESOURCE_2].map(Uuid::from_u128).into();
+        let lessons: HashSet<Uuid> = [Uuid::from_u128(0x77)].into();
+        validate_plan(
+            &plan.to_string(),
+            None,
+            &PlanFacts {
+                resource_ids: &resources,
+                lesson_ids: &lessons,
+                active_record_numbers: &[1].into(),
+                glossary_keys: &["move".to_owned()].into(),
+                skill_keys: skills,
+                documents: &[],
+            },
+        )
+    }
+
+    fn with_keys(plan: &mut Value, keys: &[Value]) {
+        for (i, c) in plan["concepts"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            c["skill_key"] = keys[i % keys.len()].clone();
+        }
+    }
+
+    #[test]
+    fn skill_keys_must_be_active_skills_when_the_topic_has_skills() {
+        let skills: HashSet<String> = ["own_move", "own_borrow"].map(str::to_owned).into();
+        let mut p = plan();
+        with_keys(&mut p, &[json!("own_move"), json!("own_borrow")]);
+        assert!(check_with_skills(&p, Some(&skills)).is_ok());
+
+        // An invented key, a branch key, null and a missing field are all wrong.
+        for bad in [json!("inventata"), json!("own"), Value::Null] {
+            let mut p = plan();
+            with_keys(&mut p, &[json!("own_move")]);
+            p["concepts"][1]["skill_key"] = bad;
+            let errors = check_with_skills(&p, Some(&skills)).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.starts_with("concepts[1].skill_key:")),
+                "{errors:?}"
+            );
+            assert_eq!(errors.len(), 1, "{errors:?}");
+        }
+        let mut p = plan();
+        with_keys(&mut p, &[json!("own_move")]);
+        p["concepts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("skill_key");
+        let errors = check_with_skills(&p, Some(&skills)).unwrap_err();
+        assert!(
+            errors[0].starts_with("concepts[0].skill_key:"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_key_that_is_not_a_string_is_wrong_with_or_without_skills() {
+        let skills: HashSet<String> = ["own_move"].map(str::to_owned).into();
+        for (bad, topic_skills) in [
+            (json!(5), None),
+            (json!(["own_move"]), None),
+            (json!(5), Some(&skills)),
+        ] {
+            let mut p = plan();
+            with_keys(&mut p, &[json!("own_move")]);
+            if topic_skills.is_none() {
+                with_keys(&mut p, &[Value::Null]);
+            }
+            p["concepts"][0]["skill_key"] = bad;
+            let errors = check_with_skills(&p, topic_skills).unwrap_err();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(
+                errors[0].starts_with("concepts[0].skill_key: deve essere una stringa"),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_skills_the_key_is_null_or_missing() {
+        assert!(check_with_skills(&plan(), None).is_ok());
+        let mut p = plan();
+        with_keys(&mut p, &[Value::Null]);
+        assert!(check_with_skills(&p, None).is_ok());
+        with_keys(&mut p, &[json!("own_move")]);
+        let errors = check_with_skills(&p, None).unwrap_err();
+        assert!(
+            errors[0].starts_with("concepts[0].skill_key:"),
+            "{errors:?}"
+        );
+        assert_eq!(errors.len(), 4);
     }
 }

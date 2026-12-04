@@ -171,6 +171,7 @@ impl App {
                 lesson_id: lesson,
                 at,
                 records: vec![NewRecord {
+                    skill_key: None,
                     id: LearningRecordId::new(uid(0x3000 + n)),
                     kind: RecordKind::Demonstrated,
                     title: format!("Record {n}"),
@@ -179,6 +180,7 @@ impl App {
                     supersedes,
                 }],
                 terms: vec![TermUpsert {
+                    skill_key: None,
                     id: GlossaryTermId::new(uid(0x4000 + n)),
                     key: format!("term{n}"),
                     term: format!("Termine {n}"),
@@ -187,6 +189,7 @@ impl App {
                 }],
                 cards: vec![
                     NewCard {
+                        skill_key: None,
                         id: ReviewCardId::new(uid(0x5000 + n)),
                         target: CardTarget::Record(0),
                         front: format!("rec{n}"),
@@ -194,6 +197,7 @@ impl App {
                         unpassed_block: None,
                     },
                     NewCard {
+                        skill_key: None,
                         id: ReviewCardId::new(uid(0x6000 + n)),
                         target: CardTarget::Term(0),
                         front: format!("term{n}"),
@@ -942,4 +946,60 @@ async fn a_card_born_unpassed_is_to_consolidate_until_two_good_votes_and_again_a
         )
         .await;
     assert_eq!(u.body["to_consolidate"], true);
+}
+
+#[tokio::test]
+async fn an_again_on_a_record_card_with_a_skill_lowers_it_and_the_undo_restores_it() {
+    let app = App::new().await;
+    app.complete_lesson(1, vec![]).await;
+    // A decomposition whose skill `a` is at level 2, and the record card tied to it.
+    let title = domain::TopicTitle::parse("Fotografia").unwrap();
+    let draft = |k: &str| domain::SkillDraft {
+        key: k.into(),
+        name: k.into(),
+        description: "d".into(),
+    };
+    let tree = domain::SkillTree::flat(&title, ["a", "b", "c", "d"].map(draft).to_vec()).unwrap();
+    domain::SkillRepository::replace_tree(
+        &infrastructure::SqliteSkillRepository::new(app.pool.clone()),
+        domain::UserId::OWNER,
+        app.topic,
+        tree.branches(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE skills SET level = 2, peak_level = 2 WHERE key = 'a'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE review_cards SET skill_key = 'a' WHERE id = ?")
+        .bind(uid(REC1).to_string())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let level = || async {
+        sqlx::query_scalar::<_, i64>("SELECT level FROM skills WHERE key = 'a'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    let rows = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM skill_evidence WHERE skill_key = 'a' AND source = 'review' AND result = 'fail'",
+        )
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+    };
+
+    app.advance(Duration::hours(24));
+    let r = app.vote(REC1, "again", 0).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!((level().await, rows().await), (1, 1));
+
+    let r = app
+        .post(&format!("/api/v1/reviews/{}/undo", uid(REC1)), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!((level().await, rows().await), (2, 0));
 }

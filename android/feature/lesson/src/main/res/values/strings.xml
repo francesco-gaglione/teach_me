@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Top bar -->
     <string name="lesson_close">Chiudi lezione</string>
     <string name="lesson_index_button">Indice, termini e fonti</string>
@@ -446,4 +446,193 @@
     <string name="lessonreq_announce_ready_plain">Lezione pronta. Apri lezione disponibile.</string>
     <string name="lessonreq_announce_failed_retry">Preparazione interrotta. Riprova disponibile.</string>
     <string name="lessonreq_announce_failed">Preparazione non riuscita.</string>
+    <!-- Skill map (docs/design/screens/skill-map.md) -->
+    <string name="progress_switch_map">Mappa</string>
+    <string name="skillmap_unavailable_title">La mappa nasce dopo la ricerca</string>
+    <string name="skillmap_unavailable_body">Quando ho trovato le fonti scompongo l\'argomento in abilità: le vedrai qui, e potrai confermarle prima di cominciare.</string>
+    <string name="skillmap_loading_a11y">Mappa delle abilità</string>
+    <string name="skillmap_loading_slow">Sto ancora caricando…</string>
+    <string name="skillmap_error_title">Non riesco a caricare la mappa.</string>
+    <string name="skillmap_error_prepare">Non riesco a preparare la mappa.</string>
+    <string name="skillmap_retry">Riprova</string>
+    <string name="skillmap_retrying">Riprovo…</string>
+    <string name="skillmap_refresh_failed">Non riesco ad aggiornare la mappa.</string>
+    <string name="skillmap_generating_title">Sto scomponendo l\'argomento in abilità…</string>
+    <string name="skillmap_generating_body">Di solito ci vogliono pochi minuti. Puoi lasciare l\'app.</string>
+    <string name="skillmap_regenerating_title">Sto aggiornando le abilità dopo il cambio di mission.</string>
+    <string name="skillmap_job_failed_title">Non sono riuscito a scomporre l\'argomento</string>
+    <string name="skillmap_job_failed_body">Puoi riprovare: la ricerca resta com\'è.</string>
+    <string name="skillmap_job_failed_details">Dettagli</string>
+
+    <!-- Proposal (the confirmation screen comes with its own stage) -->
+    <string name="skillmap_proposal_title">Proposta di abilità</string>
+    <plurals name="skillmap_proposal_branches">
+        <item quantity="one">%1$d ramo</item>
+        <item quantity="other">%1$d rami</item>
+    </plurals>
+    <plurals name="skillmap_proposal_skills">
+        <item quantity="one">%1$d abilità</item>
+        <item quantity="other">%1$d abilità</item>
+    </plurals>
+    <string name="skillmap_proposal_body_tree">Ho scomposto l\'argomento in %1$s e %2$s. Diagnosi e lezioni seguono questo elenco, ramo per ramo, nell\'ordine proposto.</string>
+    <string name="skillmap_proposal_body_flat">Ho scomposto l\'argomento in %1$s. Diagnosi e lezioni seguono questo elenco.</string>
+    <string name="skillmap_unconfirmed_title">Elenco non confermato</string>
+    <string name="skillmap_unconfirmed_body">Qui serve solo a tenere traccia di ciò che dimostri. Lo confermi se attivi la modalità socratica.</string>
+    <string name="skillmap_unconfirmed_settings">Impostazioni dell\'argomento</string>
+    <string name="skillmap_proposal_confirm">Conferma le abilità</string>
+    <string name="skillmap_proposal_confirming">Confermo…</string>
+    <string name="skillmap_proposal_after">Dopo la conferma parte la diagnosi del primo ramo.</string>
+    <string name="skillmap_proposal_after_flat">Dopo la conferma parte la diagnosi.</string>
+    <string name="skillmap_proposal_change">Voglio cambiare qualcosa</string>
+    <string name="skillmap_proposal_failed_title">Non sono riuscito a confermare le abilità</string>
+    <string name="skillmap_proposal_branch_a11y">Ramo %1$d: %2$s. %3$s.</string>
+    <string name="skillmap_toast_confirmed">Abilità confermate.</string>
+    <string name="skillmap_toast_next_step">Vai al prossimo passo</string>
+    <string name="skillmap_toast_changed">La proposta è cambiata: ecco l\'elenco aggiornato.</string>
+    <string name="skillmap_toast_already">Le abilità sono già confermate.</string>
+
+    <!-- Header, summary -->
+    <string name="skillmap_mode_socratic">Modalità socratica · Obiettivo: livello %1$d</string>
+    <string name="skillmap_mode_standard">Modalità standard · Obiettivo: livello %1$d</string>
+    <string name="skillmap_change">Cambia</string>
+    <string name="skillmap_how_it_works">Come funziona il metodo</string>
+    <string name="skillmap_pane_mode_socratic">Socratica</string>
+    <string name="skillmap_pane_mode_standard">Standard</string>
+    <string name="skillmap_pane_target">Obiettivo: livello %1$d</string>
+    <string name="skillmap_pane_modes_title">Modalità e obiettivo</string>
+    <string name="skillmap_summary_label">Le tue abilità</string>
+    <string name="skillmap_percent">%1$d%%</string>
+    <string name="skillmap_percent_a11y" tools:ignore="PluralsCandidate">%1$d per cento dell\'obiettivo</string>
+    <string name="skillmap_summary_caption">Percentuale del tuo obiettivo (livello %1$d).</string>
+    <string name="skillmap_all_at_target">Tutte le abilità sono al livello %1$d.</string>
+    <string name="skillmap_estimates_note">I livelli con «circa» sono una stima dalle tue lezioni passate. Una breve diagnosi li conferma.</string>
+    <string name="skillmap_order_socratic">Ordine del percorso.</string>
+    <string name="skillmap_order_standard">Ordine proposto, puoi seguirlo o no.</string>
+
+    <!-- Completion (skill-map.md section 3.6) -->
+    <string name="skillmap_completed_title">Argomento completato</string>
+    <string name="skillmap_completed_body">Hai dimostrato tutte le abilità. I ripassi le terranno allenate.</string>
+    <string name="skillmap_completed_passed">Hai superato la verifica finale.</string>
+    <string name="skillmap_recheck_title">Da riverificare</string>
+    <string name="skillmap_recheck_body">Alcune abilità sono scese sotto l\'obiettivo. Quando le hai riportate su, una nuova verifica finale conferma l\'argomento.</string>
+    <string name="skillmap_recheck_body_standard">Alcune abilità sono scese sotto l\'obiettivo. Quando le hai riportate su, una nuova verifica finale conferma l\'argomento, oppure riporti tutte le abilità all\'obiettivo.</string>
+
+    <!-- Levels -->
+    <string name="skill_level_0">Non lo conosci</string>
+    <string name="skill_level_1">Ne hai sentito parlare</string>
+    <string name="skill_level_2">Riesci a seguirlo</string>
+    <string name="skill_level_3">Sai farlo con aiuto</string>
+    <string name="skill_level_4">Sai farlo da solo</string>
+    <string name="skill_level_5">Sai insegnarlo</string>
+    <string name="skillmap_level_line">Livello %1$d · %2$s</string>
+    <string name="skillmap_level_line_estimated">Circa livello %1$d · %2$s</string>
+    <string name="skillmap_level_line_at_target">%1$s · all\'obiettivo</string>
+    <string name="skillmap_not_placed">Da valutare con la diagnosi</string>
+    <string name="skillmap_estimated_note">Livello stimato: lo confermiamo con la diagnosi.</string>
+    <string name="skillmap_peak_note">Un tempo eri al livello %1$d.</string>
+    <string name="skillmap_row_a11y">%1$s. Livello %2$d di %3$d: %4$s.</string>
+    <string name="skillmap_row_a11y_above">%1$s. Livello %2$d: %3$s.</string>
+    <string name="skillmap_row_a11y_not_placed">%1$s. Da valutare con la diagnosi.</string>
+    <string name="skillmap_row_a11y_at_target">All\'obiettivo.</string>
+    <string name="skillmap_row_a11y_estimated">Livello stimato.</string>
+    <string name="skillmap_row_details">Dettagli</string>
+
+    <!-- Branches -->
+    <string name="skillmap_branch_not_started">Da iniziare</string>
+    <string name="skillmap_branch_diagnosing">Diagnosi in corso</string>
+    <string name="skillmap_branch_learning">In studio</string>
+    <string name="skillmap_branch_assessment_ready">Verifica pronta</string>
+    <string name="skillmap_branch_passed">Superato</string>
+    <string name="skillmap_branch_reinforce">Da rinforzare: %1$s</string>
+    <string name="skillmap_branch_open">Apri il ramo</string>
+    <string name="skillmap_branch_close">Chiudi il ramo</string>
+    <string name="skillmap_branch_state_open">Aperto</string>
+    <string name="skillmap_branch_state_closed">Chiuso</string>
+    <string name="skillmap_branch_a11y" tools:ignore="PluralsCandidate">Ramo %1$d: %2$s. %3$s. %4$d per cento dell\'obiettivo.</string>
+    <string name="skillmap_branch_a11y_reinforce">Da rinforzare: %1$s.</string>
+    <string name="skillmap_retired_title">Abilità non più nel percorso (%1$d)</string>
+    <string name="skillmap_retired_note">Tolta con un cambio di mission. Il livello resta registrato.</string>
+
+    <!-- Skill sheet and legend -->
+    <string name="skillmap_sheet_percent">%1$d%% dell\'obiettivo</string>
+    <string name="skillmap_sheet_close">Chiudi</string>
+    <string name="skillmap_legend_title">Livelli</string>
+    <string name="skillmap_legend_target">%1$d %2$s · obiettivo</string>
+    <string name="skillmap_legend_line">%1$d %2$s</string>
+    <string name="skillmap_legend_rule">Il livello scende di uno dopo una verifica a memoria sbagliata, al massimo una volta al giorno; due prove in giorni diversi lo riportano su.</string>
+    <string name="skillmap_legend_button">Cosa significano i livelli</string>
+
+    <!-- Final assessment (skill-map.md section 6) -->
+    <string name="skillmap_final_title">Verifica finale</string>
+    <string name="skillmap_final_locked">Si sblocca quando tutte le abilità sono al livello %1$d.</string>
+    <string name="skillmap_final_locked_branches">Prima superi la verifica di ogni ramo.</string>
+    <string name="skillmap_final_optional">Facoltativa: l\'argomento si completa anche senza, quando tutte le abilità sono all\'obiettivo.</string>
+    <string name="skillmap_final_available_tree">Tutte le abilità sono all\'obiettivo. Una domanda per ramo sull\'abilità più debole, più un problema che le mette insieme.</string>
+    <string name="skillmap_final_available_flat">Tutte le abilità sono all\'obiettivo. Una domanda per abilità, più un problema che le mette insieme.</string>
+    <string name="skillmap_final_available_standard">Facoltativa.</string>
+    <string name="skillmap_final_next_step">Vai al prossimo passo</string>
+    <string name="skillmap_final_cooldown">Potrai ripeterla %1$s.</string>
+    <string name="skillmap_final_cooldown_note">Si ripete quando le abilità sono tornate all\'obiettivo. Nel frattempo le lezioni si concentrano su quelle da rinforzare.</string>
+    <string name="skillmap_final_passed">Superata.</string>
+    <string name="skillmap_final_passed_note">Se due o più abilità scendessero sotto l\'obiettivo, l\'argomento tornerebbe «da riverificare».</string>
+    <string name="skillmap_when_today">oggi alle %1$s</string>
+    <string name="skillmap_when_tomorrow">domani alle %1$s</string>
+    <string name="skillmap_when_date">il %1$s alle %2$s</string>
+
+    <!-- Next step (next-step.md) -->
+    <string name="nextstep_eyebrow">Prossimo passo</string>
+    <string name="nextstep_error_title">Non riesco a leggere il prossimo passo.</string>
+    <string name="nextstep_map_link">Vedi la mappa delle abilità</string>
+    <string name="nextstep_unknown_reason">Aggiorna l\'app per vedere il prossimo passo.</string>
+    <string name="nextstep_none_title">Nessuna abilità da imparare</string>
+    <string name="nextstep_none_body">Non ci sono abilità attive in questo argomento. Guarda la mappa per vedere cosa è cambiato.</string>
+    <string name="nextstep_skills_generating_title">Sto scomponendo l\'argomento in abilità</string>
+    <string name="nextstep_skills_generating_reason">Prima di cominciare preparo l\'elenco di ciò che devi imparare. Puoi lasciare l\'app.</string>
+    <string name="nextstep_confirm_title">Conferma le abilità da imparare</string>
+    <string name="nextstep_confirm_reason">Ho scomposto l\'argomento in abilità. Guardale e confermale: poi parte la diagnosi.</string>
+    <string name="nextstep_confirm_action">Guarda le abilità</string>
+    <string name="nextstep_reviews_title">Prima ripassa</string>
+    <plurals name="nextstep_reviews_reason">
+        <item quantity="one">Hai %1$d scheda da ripassare su questo argomento: richiamarla adesso la fissa. La prossima lezione si sblocca dopo.</item>
+        <item quantity="other">Hai %1$d schede da ripassare su questo argomento: richiamarle adesso le fissa. La prossima lezione si sblocca dopo.</item>
+    </plurals>
+    <string name="nextstep_reviews_action">Ripassa ora</string>
+    <string name="nextstep_recheck_title">Continua con il Tutor</string>
+    <string name="nextstep_recheck_reason">Il Tutor ha una domanda per te, in chat.</string>
+    <string name="nextstep_go_to_chat">Vai alla chat</string>
+    <string name="nextstep_lesson_generating_title">Sto preparando la prossima lezione</string>
+    <string name="nextstep_completed_title">Argomento completato</string>
+    <string name="nextstep_completed_reason">Hai dimostrato tutte le abilità e superato la verifica finale. I ripassi continueranno a tenerle allenate.</string>
+    <string name="nextstep_completed_map">Vedi la mappa</string>
+    <string name="nextstep_completed_tutor">Parla con il Tutor</string>
+    <string name="nextstep_settings">Impostazioni dell\'argomento</string>
+    <string name="nextstep_diagnostic_title">Diagnosi</string>
+    <string name="nextstep_diagnostic_title_branch">Diagnosi: %1$s</string>
+    <string name="nextstep_diagnostic_reason">Prima di spiegarti qualcosa vediamo che cosa sai già: qualche domanda, dalla più facile alla più difficile. Non serve a giudicarti, serve a partire dal punto giusto.</string>
+    <string name="nextstep_lesson_title">Prossima lezione</string>
+    <string name="nextstep_lesson_reason_branch">La scelgo io: si concentra sulle abilità del ramo «%1$s» che non sono ancora all\'obiettivo.</string>
+    <string name="nextstep_lesson_reason">La scelgo io: si concentra sulle abilità che non sono ancora all\'obiettivo.</string>
+    <string name="nextstep_branch_assessment_title">Verifica del ramo</string>
+    <string name="nextstep_branch_assessment_title_branch">Verifica del ramo «%1$s»</string>
+    <string name="nextstep_branch_assessment_reason">Tutte le abilità del ramo sono all\'obiettivo. Una domanda aperta per abilità, senza rilanci. Ogni risposta giusta conta come prova, anche se la verifica non è superata.</string>
+    <string name="nextstep_cooldown_title">Verifica da ripetere</string>
+    <string name="nextstep_cooldown_reason">Potrai ripeterla %1$s. Il tempo fra due prove aiuta a fissare.</string>
+    <string name="nextstep_cooldown_reason_unknown">Potrai ripeterla più tardi. Il tempo fra due prove aiuta a fissare.</string>
+    <string name="nextstep_final_title">Verifica finale</string>
+    <string name="nextstep_final_reason">Tutte le abilità sono all\'obiettivo. Ultimo passo: una domanda per ramo sull\'abilità più debole e un problema che le mette insieme.</string>
+    <string name="nextstep_final_reason_flat">Tutte le abilità sono all\'obiettivo. Ultimo passo: una domanda per abilità e un problema che le mette insieme.</string>
+    <string name="nextstep_final_recheck_reason">Alcune abilità erano scese e ora sono tornate all\'obiettivo. Per riconfermare l\'argomento serve una nuova verifica finale.</string>
+    <string name="nextstep_via_heading">Come vuoi farlo?</string>
+    <string name="nextstep_via_chat">In chat</string>
+    <string name="nextstep_via_chat_hint">Domande che si adattano</string>
+    <string name="nextstep_via_lesson">Come lezione</string>
+    <string name="nextstep_via_lesson_resume">Riprendi come lezione</string>
+    <string name="nextstep_via_lesson_hint">Domande fisse</string>
+    <string name="nextstep_via_last">Ultima scelta</string>
+    <string name="nextstep_via_change_lesson">Cambia: come lezione</string>
+    <string name="nextstep_via_change_lesson_resume">Cambia: riprendi la lezione</string>
+    <string name="nextstep_via_change_chat">Cambia: in chat</string>
+    <string name="nextstep_via_a11y">%1$s: %2$s.</string>
+    <string name="nextstep_via_a11y_last">%1$s: %2$s. Ultima scelta.</string>
+    <string name="nextstep_escape_line">Preferisci scegliere tu?</string>
 </resources>

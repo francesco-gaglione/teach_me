@@ -86,6 +86,8 @@ fn frame(id: Option<u64>, event: &TopicEvent) -> Event {
                 "topic_id": scope.topic_id().map(|t| t.to_string()),
             }),
         ),
+        TopicEventPayload::SkillsProposed => ("skills_proposed", json!({})),
+        TopicEventPayload::SkillsUpdated => ("skills_updated", json!({})),
     };
     envelope(
         id,

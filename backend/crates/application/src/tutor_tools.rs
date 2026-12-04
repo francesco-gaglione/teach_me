@@ -933,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_prompts_define_the_four_tools_in_a_fixed_order() {
+    fn embedded_prompts_define_the_six_tools_in_a_fixed_order() {
         let names: Vec<_> = kit()
             .definitions()
             .into_iter()
@@ -948,7 +948,10 @@ mod tests {
                 SAVE_MISSION_DRAFT,
                 PROPOSE_MISSION_CHANGE,
                 REQUEST_LESSON,
-                SAVE_PREFERENCE
+                SAVE_PREFERENCE,
+                // tutor-v6: exam-mode tools, always offered; wired in issue #17.
+                "next_question",
+                "grade_answer"
             ]
         );
     }

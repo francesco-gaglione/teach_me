@@ -20,6 +20,11 @@ pub enum JobKind {
     LessonCompletion,
     /// Extract the text of an uploaded PDF.
     DocumentImport,
+    /// Split the topic into skills once its research is done.
+    SkillDecomposition,
+    /// Decompose a topic that existed before skills, assign its records and
+    /// cards to the skills and estimate the levels (`skills.md` §7.5).
+    SkillBackfill,
 }
 
 impl JobKind {
@@ -36,6 +41,8 @@ impl JobKind {
             Self::LessonGeneration => "lesson_generation",
             Self::LessonCompletion => "lesson_completion",
             Self::DocumentImport => "document_import",
+            Self::SkillDecomposition => "skill_decomposition",
+            Self::SkillBackfill => "skill_backfill",
         }
     }
 }
@@ -53,6 +60,8 @@ impl FromStr for JobKind {
             "lesson_generation" => Ok(Self::LessonGeneration),
             "lesson_completion" => Ok(Self::LessonCompletion),
             "document_import" => Ok(Self::DocumentImport),
+            "skill_decomposition" => Ok(Self::SkillDecomposition),
+            "skill_backfill" => Ok(Self::SkillBackfill),
             other => Err(UnknownJobValue(other.to_owned())),
         }
     }
@@ -170,6 +179,9 @@ pub enum JobResult {
         page_count: u32,
         section_count: u32,
     },
+    /// The job succeeded and has nothing to report: its `result` is `null`
+    /// on the wire (`jobs.md` §2, socratic kinds).
+    Empty,
 }
 
 /// Why a job failed. The string forms are part of the API contract.

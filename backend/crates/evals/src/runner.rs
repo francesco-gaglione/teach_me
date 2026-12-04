@@ -69,7 +69,10 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
     };
     match role {
         Role::Tutor => {
-            let turns = user_steps(case) as f64;
+            // A case with a session mode runs tool rounds (next_question,
+            // grade_answer): about two model calls per turn.
+            let rounds = if case.get("mode").is_some() { 2.0 } else { 1.0 };
+            let turns = user_steps(case) as f64 * rounds;
             turns * typical_cost(models.of(LlmRole::Tutor), 3_500, 700, 0) * 1.3
                 + judge(judged_steps(case), 3_500, 700)
         }
@@ -85,12 +88,35 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
             // Planner input is small; the Generator is refused, so only the plan and the judge.
             typical_cost(models.of(LlmRole::Planner), 4_000, 4_000, 0) * 1.3 + judge(1, 4_000, 700)
         }
+        Role::Skills => {
+            // One call (two with a repair) and the judge; a backfill also reads every record.
+            let records = case.array("records").len() as u32;
+            typical_cost(
+                models.of(LlmRole::Skills),
+                4_000 + records * 150,
+                2_500 + records * 20,
+                0,
+            ) * 1.3
+                + judge(1, 5_000 + records * 150, 700)
+        }
         Role::Generator => {
             typical_cost(models.of(LlmRole::Generator), 10_000, 14_000, 0) * 1.4
                 + judge(1, 9_000, 1_000)
         }
         Role::Grader => {
-            typical_cost(models.of(LlmRole::Grader), 2_100, 500, 0) + judge(1, 2_000, 400)
+            // A chain (`steps`) is one Grader call per attempt, each with the
+            // earlier attempts in its prompt, and one judge call over all.
+            let calls = case
+                .get("steps")
+                .and_then(Value::as_array)
+                .map_or(1, |s| s.len().max(1));
+            let call = typical_cost(
+                models.of(LlmRole::Grader),
+                2_100 + 250 * calls as u32,
+                500,
+                0,
+            );
+            call * calls as f64 + judge(1, 2_000 + 700 * calls as u32, 400)
         }
         Role::Recorder => {
             let open = case
@@ -329,6 +355,9 @@ pub async fn run_suites(
                     stopped = true;
                     break;
                 }
+            }
+            if suite.role == Role::Skills {
+                roles::skills::apply_stability(suite, case, &mut runs);
             }
             if runs.is_empty() {
                 not_run.push(case.id.clone());

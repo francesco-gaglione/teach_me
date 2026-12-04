@@ -144,6 +144,18 @@ impl MissionService {
         if let Some(job) = &follow_up {
             self.jobs.announce(job);
         }
+        if previous.is_some() {
+            // A confirmed mission change: the skills get a new version. The
+            // confirmation is done and never fails because of this.
+            crate::skill_job::start_after_mission_change(
+                &self.jobs,
+                self.topics.as_ref(),
+                self.events.as_ref(),
+                self.clock.as_ref(),
+                &topic,
+            )
+            .await;
+        }
         self.snapshot(topic_id).await
     }
 

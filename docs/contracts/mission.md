@@ -1,6 +1,8 @@
 # Contratto: Mission e preferenze
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.4** (2026-11-18: tool `request_lesson`, §6), v1.3 (2026-11-15: proposta superata, §3 `replaces_version`), v1.2 (2026-11-11).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.6** (2026-11-29: `skills_proposed` in both tutoring modes, §5), v1.5 (2026-11-29: skill decomposition after research and after a mission change, §5), v1.4 (2026-11-18: tool `request_lesson`, §6), v1.3 (2026-11-15: proposta superata, §3 `replaces_version`), v1.2 (2026-11-11).
+> **v1.6:** `skills_proposed` is sent in both tutoring modes (`standard` and `socratic`), §5.
+> **v1.5:** skill decomposition after research and after a confirmed mission change, skill confirmation before the diagnosis in socratic mode (§5), new SSE events `skills_proposed` and `skills_updated` (§5); the Tutor modes and tools are normative in `chat.md` §6 (§6).
 > **v1.2:** nuovo campo `starting_point` della mission (che cosa la persona sa già), `null` per le versioni precedenti; il Tutor lo chiede sempre nell'intervista (§2, §6, §8).
 > **v1.1:** le preferenze, comprese quelle globali, sono dell'utente: valgono solo per i suoi argomenti e non entrano mai nei prompt di altri. La conferma della mission riesce anche senza chiave LLM (`users.md` §3).
 > Valgono `api-conventions.md`, `folders-topics.md` e `chat.md`. I path omettono il prefisso `/api/v1`.
@@ -127,6 +129,8 @@ Transizioni (`docs/mvp.md` §5, semplificato dal tech lead per i cambi di missio
 
 **Con una mission confermata** (cambio di mission, `propose_mission_change`): la bozza **non cambia lo stato del Topic** (resta `researching` o `ready`), così lezioni e ripassi non si bloccano mentre una proposta è in attesa; la bozza è visibile come card e nella vista Mission. La conferma rende la bozza la mission corrente senza cambiare stato (l'app propone all'utente di rifare la ricerca delle fonti, `resources.md` §3; nessuna ricerca automatica). Questo sostituisce la transizione `Ready → MissionProposed` di `docs/mvp.md` §5.
 
+**Skill decomposition (v1.5).** At the end of the `research` job the job `skill_decomposition` starts (`jobs.md` §1). The same job starts after a confirmed mission change and produces a new `version` (`skills.md` §3). The Topic becomes `ready` as today; `skills_state` (`folders-topics.md` §1) goes from `generating` to `proposed`. In socratic mode the confirmation (`POST /topics/{id}/skills/confirm`, `skills.md` §10) is the new confirmation step, before the diagnosis (`skills.md` §1).
+
 Ogni cambio di stato emette `topic_updated` (`chat.md` §3). Nuovi eventi SSE:
 
 | `type` | `payload` | Quando |
@@ -135,6 +139,8 @@ Ogni cambio di stato emette `topic_updated` (`chat.md` §3). Nuovi eventi SSE:
 | `mission_confirmed` | `{ "mission": Mission }` | Bozza confermata |
 | `preference_saved` | `{ "preference": Preference }` | Il Tutor ha salvato una preferenza |
 | `preference_deleted` | `{ "preference_id": "...", "scope": "topic", "topic_id": "..." }` | Preferenza eliminata via `DELETE /preferences/{id}`. Emesso sul Topic della preferenza; per le globali su **tutti** i Topic con uno stream aperto |
+| `skills_proposed` | `{}` | (v1.5, v1.6) A new decomposition version to confirm is saved by `skill_decomposition` or `skill_backfill` (`skills_state` = `proposed`). Sent in both tutoring modes (`standard` and `socratic`): the decomposition is saved as `proposed` in both. The app re-reads `skills` (`skills.md` §10) |
+| `skills_updated` | `{}` | (v1.5) Levels, branch status, `completion` or next step changed. The app re-reads `skills` and `next-step` (`skills.md` §10) |
 
 ## 6. Tool del Tutor (informativo)
 
@@ -150,6 +156,8 @@ Non fanno parte del contratto HTTP; fissano l'intento per `llm-engineer` e backe
 L'ammissibilità dipende dai dati (c'è o no una mission confermata), non dallo stato del Topic. Al più un tool di mission per turno del Tutor.
 
 `start_research` non è un tool: la ricerca parte dalla conferma della mission (`resources.md`). `request_lesson` dalla v1.4; un turno ha al più una card, quindi niente `request_lesson` nello stesso turno di un tool di mission.
+
+(v1.5) The Tutor modes and the socratic tools (`next_question`, `grade_answer`) are normative in `chat.md` §6, the home of `tutor-tools-v5`; this section stays informative.
 
 ## 7. Precisazioni (dopo l'implementazione, v1.1)
 

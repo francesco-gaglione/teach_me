@@ -152,6 +152,14 @@ struct GradeDto {
     verdict: &'static str,
     feedback: String,
     misconception: Option<String>,
+    follow_up: Option<FollowUpDto>,
+    explained: bool,
+}
+
+#[derive(Serialize)]
+struct FollowUpDto {
+    number: u8,
+    question: String,
 }
 
 #[derive(Serialize)]
@@ -180,6 +188,11 @@ impl From<&Attempt> for AttemptDto {
                 verdict: g.verdict.as_str(),
                 feedback: g.feedback.clone(),
                 misconception: g.misconception.clone(),
+                follow_up: g.follow_up.as_ref().map(|f| FollowUpDto {
+                    number: f.number,
+                    question: f.question.clone(),
+                }),
+                explained: g.explained,
             }),
             answered_at: format_instant(a.answered_at),
             created_at: format_instant(a.created_at),
@@ -346,6 +359,8 @@ async fn generate(
 ) -> Result<Response, ApiError> {
     // No body is read: an empty one and `{}` are both fine.
     let topic_id = TopicId::new(path_id(&topic_id)?);
+    // Socratic mode: a lesson only when the next step is one (`lessons.md` §3).
+    state.next_step.require_lesson_step(user, topic_id).await?;
     let job = state.lessons.request_generation(user, topic_id).await?;
     Ok((StatusCode::ACCEPTED, Json(JobDto::from(&job))).into_response())
 }

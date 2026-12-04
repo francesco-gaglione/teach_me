@@ -105,6 +105,9 @@ pub fn default_role_models() -> HashMap<LlmRole, RoleModel> {
         (LlmRole::Generator, role("claude-opus-5-5", "low", 32_000)),
         (LlmRole::Grader, role("claude-haiku-5-5", "medium", 4096)),
         (LlmRole::Recorder, role("claude-sonnet-5-5", "medium", 8192)),
+        // Reasoning plus a tree of up to 40 skills and one assignment per record
+        // (200 at most): ~6k tokens of JSON, the rest is room for thinking.
+        (LlmRole::Skills, role("claude-sonnet-5-5", "medium", 16_000)),
     ])
 }
 

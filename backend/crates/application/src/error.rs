@@ -39,6 +39,10 @@ pub enum AppError {
     /// The resource is in a state that does not allow the operation.
     #[error("conflict: {0:?}")]
     Conflict(ConflictReason),
+    /// The request is valid but the flow behind it is not built yet
+    /// (`501 not_implemented`, temporary: `skills.md` §10).
+    #[error("not implemented")]
+    NotImplemented,
     /// Unexpected storage failure; never shown to the client.
     #[error("storage failure: {0}")]
     Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -88,6 +92,8 @@ pub enum ConflictReason {
     /// The lesson is completed: it takes no more attempts and no second
     /// completion.
     LessonCompleted,
+    /// The previous attempt at the exercise is still being graded.
+    AttemptPending,
     /// A suspended card is not voted on.
     CardSuspended,
     /// The vote is on an old version of the card: it was already applied, or
@@ -106,6 +112,19 @@ pub enum ConflictReason {
     ImportInProgress,
     /// Read-aloud is off on this server (no speech engine configured).
     ReadAloudOff,
+    /// The skill decomposition is not open for confirmation: none proposed,
+    /// already confirmed, or another version than the open one.
+    SkillsNotOpen,
+    /// A confirmed topic with no active skill has no next step.
+    NoActiveSkills,
+    /// Socratic mode: the action needs the confirmed decomposition.
+    SkillsNotConfirmed,
+    /// Socratic mode: the requested action is not the topic's next step.
+    NotNextStep,
+    /// Standard mode: only an unlocked final assessment can be started.
+    AssessmentLocked,
+    /// The next step already has a lesson to open or a job to follow.
+    StepInProgress,
 }
 
 impl AppError {

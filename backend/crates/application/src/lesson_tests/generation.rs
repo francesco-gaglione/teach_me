@@ -152,6 +152,7 @@ async fn the_generator_sees_the_plan_by_basis_and_the_active_records() {
         let mut s = env.f.repo.0.lock().unwrap();
         for (n, status) in [(1, RecordStatus::Superseded), (2, RecordStatus::Active)] {
             s.records.push(LearningRecord {
+                skill_key: None,
                 id: LearningRecordId::new(Uuid::from_u128(0x90 + u128::from(n))),
                 topic_id: topic,
                 number: n,
@@ -497,4 +498,140 @@ async fn generation_needs_a_ready_topic_and_no_active_generation() {
             .await,
         Err(AppError::Conflict(ConflictReason::TopicNotReady))
     ));
+}
+
+// ----------------------------------------------------------- skills
+
+pub(super) fn skill_tree() -> domain::SkillTree {
+    let title = domain::TopicTitle::parse("Fotografia").unwrap();
+    let draft = |k: &str| domain::SkillDraft {
+        key: k.into(),
+        name: format!("Abilità {k}"),
+        description: "Sa fare\nla cosa.".into(),
+    };
+    domain::SkillTree::flat(
+        &title,
+        ["stop", "tempo", "diaframma", "iso"].map(draft).to_vec(),
+    )
+    .unwrap()
+}
+
+pub(super) fn with_skill_keys(mut plan: Value, keys: &[&str]) -> Value {
+    for (i, c) in plan["concepts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        c["skill_key"] = keys.get(i).map_or(Value::Null, |k| json!(k));
+    }
+    plan
+}
+
+impl LessonEnv {
+    async fn with_skills(self, tree: &domain::SkillTree) -> Self {
+        use domain::SkillRepository;
+        self.f
+            .repo
+            .replace_tree(domain::UserId::OWNER, self.f.topic, tree.branches())
+            .await
+            .unwrap();
+        self
+    }
+}
+
+#[tokio::test]
+async fn the_planner_sees_the_skills_and_the_chosen_keys_are_saved_with_the_plan() {
+    let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
+    let env = LessonEnv::new(vec![say(&plan.to_string()), say(&lesson_doc().to_string())])
+        .await
+        .with_skills(&skill_tree())
+        .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    {
+        let calls = env.f.llm.requests.lock().unwrap();
+        let context = &calls[0].system[1].text;
+        assert!(
+            context
+                .contains("Struttura: piatta\n- [stop] Abilità stop: Sa fare la cosa.\n- [tempo]"),
+            "{context}"
+        );
+        assert!(!context.contains("Ramo ["));
+        assert!(!context.contains("{{"));
+    }
+    let stored = env.f.repo.0.lock().unwrap().lessons[0].plan.clone();
+    let keys: Vec<&str> = stored["concepts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["skill_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["stop", "stop", "tempo", "diaframma"]);
+}
+
+#[tokio::test]
+async fn a_topic_without_skills_says_none_and_needs_null_keys() {
+    let env = LessonEnv::new(vec![
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    {
+        let calls = env.f.llm.requests.lock().unwrap();
+        assert!(
+            calls[0].system[1].text.contains("## Abilità dell'argomento (ogni concetto ne allena una: copia la chiave tra parentesi quadre)\nNessuna.\n"),
+            "{}",
+            calls[0].system[1].text
+        );
+    }
+
+    // A key where there are no skills is repaired to null, once.
+    let wrong = with_skill_keys(plan_json(), &["stop", "stop", "stop", "stop"]);
+    let env = LessonEnv::new(vec![
+        say(&wrong.to_string()),
+        say(&with_skill_keys(plan_json(), &[]).to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    assert_eq!(calls[1].trace_label, "planner.repair");
+    assert!(format!("{:?}", calls[1].messages).contains("concepts[0].skill_key"));
+}
+
+#[tokio::test]
+async fn a_wrong_skill_key_is_repaired_once_then_rejected() {
+    // A key that is not a skill: the model must pick one from the list.
+    let bad = with_skill_keys(plan_json(), &["stop", "inventata", "tempo", "iso"]);
+    let good = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let env = LessonEnv::new(vec![
+        say(&bad.to_string()),
+        say(&good.to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await
+    .with_skills(&skill_tree())
+    .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    {
+        let calls = env.f.llm.requests.lock().unwrap();
+        assert_eq!(calls[1].trace_label, "planner.repair");
+        assert!(format!("{:?}", calls[1].messages).contains("- concepts[1].skill_key:"));
+    }
+
+    // Null with skills (and a branch key) still wrong after the repair: invalid output.
+    let nulls = with_skill_keys(plan_json(), &[]);
+    let env = LessonEnv::new(vec![say(&nulls.to_string()), say(&nulls.to_string())])
+        .await
+        .with_skills(&skill_tree())
+        .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::InvalidOutput);
+    assert_eq!(env.calls(), 2);
 }

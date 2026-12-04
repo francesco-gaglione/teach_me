@@ -20,6 +20,7 @@ pub mod preferences;
 pub mod ready;
 pub mod resources;
 pub mod reviews;
+pub mod skills;
 pub mod state;
 pub mod stream_limit;
 pub mod telemetry;

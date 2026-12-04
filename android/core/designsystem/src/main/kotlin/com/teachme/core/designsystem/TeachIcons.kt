@@ -147,6 +147,12 @@ object TeachIcons {
 
     @DrawableRes val Compass = R.drawable.ic_lucide_compass
 
+    @DrawableRes val Zap = R.drawable.ic_lucide_zap
+
+    @DrawableRes val Signal = R.drawable.ic_lucide_signal
+
+    @DrawableRes val CornerDownRight = R.drawable.ic_lucide_corner_down_right
+
     @DrawableRes val Sparkles = R.drawable.ic_lucide_sparkles
 
     @DrawableRes val Pause = R.drawable.ic_lucide_pause

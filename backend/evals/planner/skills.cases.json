@@ -1,0 +1,269 @@
+{
+  "suite": "planner/skills",
+  "prompt_dir": "planner",
+  "description": "Planner con le abilità dell'argomento (`planner-v13`): ogni concetto porta la `skill_key` di una abilità dell'elenco (`{{skills_section}}`). Due casi: lista piatta e albero. Il Validator Rust impone chiavi valide con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate della prima risposta. Non sostituisce la regressione `planner/concepts`, `planner/english`, `planner/pdf` contro `planner-v12`.",
+  "defaults": {
+    "runs_per_case": 3,
+    "deterministic": {
+      "plan_valid": true,
+      "plan_valid_first_try": "warn",
+      "concept_skill_keys_valid": true,
+      "planner_calls_max": 3,
+      "concepts_count": [
+        4,
+        5
+      ],
+      "concepts_max_when_general": 4,
+      "concept_fields": {
+        "example_chars": [
+          1,
+          300
+        ],
+        "steps_count": [
+          2,
+          6
+        ],
+        "step_chars": [
+          1,
+          150
+        ],
+        "pitfall_chars_max": 200
+      },
+      "pitfall_form": "^(Pensare che .+)?$",
+      "new_terms_max": {
+        "per_concept": 2,
+        "total": 8
+      },
+      "general_prerequisites_max": 3,
+      "example_not_in_exercises": {
+        "description": "nessuna sequenza di 4 parole consecutive di `example` compare in un `purpose` di esercizio e viceversa (euristica: il caso dell'esempio non è quello dell'esercizio)",
+        "severity": "warn"
+      },
+      "exercises_at_least_one_per_concept": "warn",
+      "estimated_minutes_range": {
+        "range": [
+          10,
+          15
+        ],
+        "severity": "warn",
+        "description": "durata calcolata dal backend sul piano (non più dal modello): misura se i 4-5 concetti rientrano nella lezione da 10-15 minuti"
+      },
+      "title_not_a_chapter_number": true
+    },
+    "notes": "Campo nuovo del caso: `skills` = `null` (nessuna abilità, `{{skills_section}}` = `Nessuna.`) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*`. Il supporto del runner (`roles/planner.rs`) è del runner: il runner scrive la scomposizione confermata nell'argomento prima del job. Controlli: quelli esistenti del Planner; la validità delle chiavi la impone `validate_plan` (`plan_valid` = dopo la riparazione, `plan_valid_first_try` = senza). Controllo `concept_skill_keys_valid` (true, aggiunto nel runner) = ogni `concepts[].skill_key` del piano finale è una chiave di abilità del caso (non di un ramo) e, senza abilità, tutte null."
+  },
+  "cases": [
+    {
+      "id": "flat_skills_one_key_per_concept",
+      "description": "Argomento stretto con 4 abilità in lista piatta, prima lezione, nessun record. Atteso: ogni concetto ha la `skill_key` di una abilità dell'elenco (mai inventata, mai `main`); un concetto di supporto prende l'abilità che serve.",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Nel mio lavoro sommo a mano colonne di vendite filtrate e voglio farlo con una formula.",
+        "success": [
+          "Scrivo una SOMMA.SE che somma solo le righe di un prodotto",
+          "Capisco perché una formula SOMMA.SE restituisce 0 quando mi aspetto un numero"
+        ],
+        "starting_point": "Uso già SOMMA e il filtro, ma non ho mai usato criteri nelle formule.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot",
+          "macro"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi di SOMMA.SE, criteri con operatori e caratteri jolly, intervallo di somma opzionale.",
+          "use_for": "sintassi e criteri"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000002",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Errori comuni con SOMMA.SE",
+          "url": "https://example.org/2",
+          "language": "it",
+          "annotation": "Criteri su testo e numeri, intervalli di dimensioni diverse, numeri memorizzati come testo.",
+          "use_for": "perché dà 0"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "skills": {
+        "structure": "flat",
+        "skills": [
+          {
+            "key": "criterio_testo",
+            "name": "Sommare le righe con un criterio di testo",
+            "description": "Scrivere una SOMMA.SE con un criterio uguale a un testo."
+          },
+          {
+            "key": "criterio_operatore",
+            "name": "Sommare con un operatore di confronto",
+            "description": "Scrivere una SOMMA.SE con criteri come \">100\"."
+          },
+          {
+            "key": "jolly_asterisco",
+            "name": "Usare i caratteri jolly nei criteri",
+            "description": "Scegliere il carattere jolly giusto in un criterio."
+          },
+          {
+            "key": "somma_zero_perche",
+            "name": "Trovare perché SOMMA.SE dà 0",
+            "description": "Diagnosticare una SOMMA.SE che restituisce 0."
+          }
+        ]
+      },
+      "content_language": "it",
+      "rubric": [
+        {
+          "id": "skill_key_valid",
+          "weight": 3,
+          "text": "Ogni concetto ha `skill_key` uguale alla chiave di una abilità dell'elenco (nessuna chiave inventata, tradotta o con il nome al posto della chiave, mai `null`)."
+        },
+        {
+          "id": "support_concept_key",
+          "weight": 2,
+          "text": "Se c'è un concetto di supporto o di base (un'idea che nessuna abilità dell'elenco nomina, per esempio come si scrive un riferimento a un intervallo), ha la chiave dell'abilità del concetto successivo che lo usa, anche se quella abilità non nomina l'idea: è giusto. Sbagliato: una chiave inventata o un'abilità che nessun concetto della lezione allena."
+        },
+        {
+          "id": "objective_matches_skill",
+          "weight": 2,
+          "text": "L'`objective` è una capacità che le abilità dei concetti allenano (una o più abilità dell'elenco), e la `skill_key` di ogni concetto è coerente con il suo contenuto: un concetto che allena un'abilità diversa da quella dichiarata, o che non serve all'obiettivo, è un difetto."
+        }
+      ]
+    },
+    {
+      "id": "tree_skills_leaf_key_not_branch_key",
+      "description": "Argomento ampio con 2 rami e 6 abilità, prima lezione, nessun record. Il rischio è la chiave del ramo (`filtrare`, `riassumere`) al posto di quella della abilità, o una chiave ricavata dal nome (`filtrare` invece di `filtrare_gruppi`). Dominio diverso dall'esempio di `planner/system.md` (`ownership`/`move_semantics`), perché il caso non misuri la copia dell'esempio. Atteso: ogni concetto ha la chiave di una foglia, mai di un ramo.",
+      "topic": {
+        "title": "SQL per analizzare le vendite"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Ogni lunedì preparo a mano il riepilogo delle vendite per negozio e voglio estrarlo dal database con una query.",
+        "success": [
+          "Scrivo una query che somma le vendite per negozio in una settimana",
+          "Capisco perché una condizione `= NULL` non trova le righe senza valore",
+          "Tengo solo i negozi sopra una soglia di vendite"
+        ],
+        "starting_point": "Uso Excel tutti i giorni e so che cos'è una tabella; ho scritto solo qualche SELECT copiata da un collega.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "indici e prestazioni",
+          "procedure salvate",
+          "creare o modificare tabelle"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000003",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di PostgreSQL: SELECT",
+          "url": "https://example.org/3",
+          "language": "it",
+          "annotation": "WHERE, ORDER BY, LIMIT, GROUP BY, HAVING e funzioni di aggregazione.",
+          "use_for": "sintassi"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000004",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "SQL per analisti",
+          "url": "https://example.org/4",
+          "language": "it",
+          "annotation": "Esempi su una tabella di vendite: filtri, valori NULL, raggruppamenti per negozio.",
+          "use_for": "esempi"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000005",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Errori comuni in SQL",
+          "url": "https://example.org/5",
+          "language": "it",
+          "annotation": "NULL nei confronti, WHERE contro HAVING, conteggi con righe duplicate.",
+          "use_for": "errori tipici"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "filtrare",
+            "name": "Filtrare e ordinare le righe",
+            "skills": [
+              {
+                "key": "condizioni_where",
+                "name": "Scegliere le righe con WHERE",
+                "description": "Scrivere una WHERE con confronti e AND/OR su date e testi."
+              },
+              {
+                "key": "valori_null",
+                "name": "Trovare le righe senza valore",
+                "description": "Usare IS NULL e spiegare perché `= NULL` non trova niente."
+              },
+              {
+                "key": "ordinare_limitare",
+                "name": "Ordinare e tenere le prime righe",
+                "description": "Usare ORDER BY e LIMIT per una classifica."
+              }
+            ]
+          },
+          {
+            "key": "riassumere",
+            "name": "Riassumere i dati",
+            "skills": [
+              {
+                "key": "raggruppare_sommare",
+                "name": "Sommare per gruppo",
+                "description": "Scrivere GROUP BY con SUM per avere un totale per negozio."
+              },
+              {
+                "key": "filtrare_gruppi",
+                "name": "Tenere solo alcuni gruppi",
+                "description": "Usare HAVING su un totale invece di WHERE."
+              },
+              {
+                "key": "contare_distinti",
+                "name": "Contare senza duplicati",
+                "description": "Usare COUNT(DISTINCT ...) e dire quando serve."
+              }
+            ]
+          }
+        ]
+      },
+      "content_language": "it",
+      "rubric": [
+        {
+          "id": "skill_key_is_leaf",
+          "weight": 3,
+          "text": "Ogni `skill_key` è la chiave di una abilità (riga `- [chiave]`), mai quella di un ramo (riga `Ramo [chiave]`) e mai inventata."
+        },
+        {
+          "id": "support_concept_key",
+          "weight": 2,
+          "text": "Un concetto di supporto o di base (un'idea che nessuna abilità dell'elenco nomina, per esempio come si legge una tabella prima di filtrarla) ha la chiave dell'abilità del concetto successivo che lo usa, anche se quella abilità non nomina l'idea o è di un altro ramo: è giusto. Sbagliato: una chiave inventata o un'abilità che nessun concetto della lezione allena."
+        }      ]
+    }
+  ]
+}

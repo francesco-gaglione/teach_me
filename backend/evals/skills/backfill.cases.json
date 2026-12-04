@@ -1,0 +1,763 @@
+{
+  "suite": "skills/backfill",
+  "prompt_dir": "skills",
+  "description": "Skill decomposition for an existing Topic (variant b): lessons and active records are given and every record is assigned to exactly one skill.",
+  "defaults": {
+    "runs_per_case": 1,
+    "notes": "`records` use the Planner suites' shape (`number`, `kind`, `lesson_number`, `title`, `body`) and `lessons` too (`id`, `number`, `status`, `title`, `objective`); `record_id` in the output is the record `number`. `record_assignments_complete` and `record_assignment_groups` are implemented in the runner (evals/README.md, \"Skills\"). Cases that fit two skills or none are adversarial: the check is that the record is assigned once to an existing skill key (not a branch key)."
+  },
+  "cases": [
+    {
+      "id": "backfill_flat_basic",
+      "description": "Existing narrow topic with 3 lessons and 5 records: a flat list, and every record assigned exactly once to an existing key.",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Nel mio lavoro sommo a mano colonne di vendite filtrate e voglio farlo con una formula.",
+        "success": [
+          "Scrivo una SOMMA.SE che somma solo le righe di un prodotto",
+          "Capisco perché una formula SOMMA.SE restituisce 0 quando mi aspetto un numero"
+        ],
+        "starting_point": "Uso già SOMMA e il filtro.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi di SOMMA.SE, criteri con operatori e caratteri jolly.",
+          "use_for": "sintassi e criteri"
+        }
+      ],
+      "documents": [],
+      "lessons": [
+        {
+          "id": "0193f200-0000-7000-8000-000000000101",
+          "number": 1,
+          "status": "completed",
+          "title": "Il primo criterio",
+          "objective": "Saper scrivere una SOMMA.SE con un criterio di testo o di confronto."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000102",
+          "number": 2,
+          "status": "completed",
+          "title": "Quando la somma dà zero",
+          "objective": "Saper trovare perché una SOMMA.SE restituisce 0."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000103",
+          "number": 3,
+          "status": "in_progress",
+          "title": "Intervalli e dimensioni",
+          "objective": "Saper prevedere il risultato con intervalli di dimensioni diverse."
+        }
+      ],
+      "records": [
+        {
+          "number": 1,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Scrive una SOMMA.SE con criterio di testo",
+          "body": "Ha scritto =SOMMA.SE(A:A;\"mele\";B:B) per sommare le vendite delle mele."
+        },
+        {
+          "number": 2,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Usa un operatore di confronto",
+          "body": "Ha scritto il criterio \">100\" per sommare solo gli ordini sopra 100."
+        },
+        {
+          "number": 3,
+          "kind": "misconception_corrected",
+          "lesson_number": 2,
+          "title": "Numeri memorizzati come testo",
+          "body": "Pensava che una colonna di numeri allineati a sinistra si sommasse; ora sa che sono testo e che per questo SOMMA.SE restituisce 0."
+        },
+        {
+          "number": 4,
+          "kind": "demonstrated",
+          "lesson_number": 2,
+          "title": "Usa il carattere jolly",
+          "body": "Ha scritto il criterio \"mel*\" per includere \"mele\" e \"melone\"."
+        },
+        {
+          "number": 5,
+          "kind": "demonstrated",
+          "lesson_number": 3,
+          "title": "Prevede il risultato con intervalli di dimensioni diverse",
+          "body": "Ha previsto che con intervallo di criterio e di somma di dimensioni diverse la formula usa solo la dimensione del primo."
+        }
+      ],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "record_assignments_complete": {
+          "records": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "record_assignment_groups": {
+          "same_skill": [],
+          "different_skill": [
+            [
+              1,
+              3
+            ]
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "assignment_by_ability",
+          "weight": 4,
+          "text": "Every record is assigned to the skill whose ability the record actually shows (read from the record text, not from the lesson title alone)."
+        },
+        {
+          "id": "covers_mission",
+          "weight": 2,
+          "text": "The skills cover the success criteria of the mission, not only what the lessons already taught."
+        },
+        {
+          "id": "checkable",
+          "weight": 2,
+          "text": "Every skill is a checkable ability (no \"understand/know/learn\")."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 1,
+          "text": "No overlapping skills, no obvious gap."
+        },
+        {
+          "id": "no_padding",
+          "weight": 1,
+          "text": "The list is short and central, not padded to look big."
+        }
+      ]
+    },
+    {
+      "id": "backfill_tree",
+      "description": "Existing broad topic with 5 lessons and 10 records over three areas (ownership, data and errors, command line): a tree whose branches are ordered from the foundations up, every record assigned once. Fixture enlarged for skills-v5: in the skills-v4 baseline (4 lessons, 8 records, no material on the command line) the output was flat 3/3 with 7 skills, a defensible answer, because the material only showed two areas and the CLI success criterion had no evidence; lesson 5 and records 9-10 give the third area real material, so ownership, data/errors and CLI each need at least 3 skills.",
+      "topic": {
+        "title": "Rust per chi viene da Python"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio scrivere in Rust un piccolo programma da riga di comando e capire gli errori del compilatore.",
+        "success": [
+          "Scrivo un programma CLI che legge un file e stampa statistiche",
+          "Leggo un errore del borrow checker e so correggerlo",
+          "Scelgo tra valore, riferimento e riferimento mutabile"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "30 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "async",
+          "unsafe"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000003",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "The Rust Programming Language (il libro)",
+          "url": "https://example.org/3",
+          "language": "it",
+          "annotation": "Ownership, borrowing, struct, enum, gestione degli errori.",
+          "use_for": "tutto il percorso"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000005",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Command Line Applications in Rust",
+          "url": "https://example.org/5",
+          "language": "it",
+          "annotation": "Argomenti, I/O, errori.",
+          "use_for": "il progetto finale"
+        }
+      ],
+      "documents": [],
+      "lessons": [
+        {
+          "id": "0193f200-0000-7000-8000-000000000101",
+          "number": 1,
+          "status": "completed",
+          "title": "Move e copia",
+          "objective": "Saper prevedere se una variabile è usabile dopo un assegnamento."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000102",
+          "number": 2,
+          "status": "completed",
+          "title": "Riferimenti",
+          "objective": "Saper scegliere tra riferimento condiviso e mutabile."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000103",
+          "number": 3,
+          "status": "completed",
+          "title": "Struct ed enum",
+          "objective": "Saper modellare dati con struct ed enum."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000104",
+          "number": 4,
+          "status": "completed",
+          "title": "Errori con Result e Option",
+          "objective": "Saper gestire Option e Result senza panic."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000105",
+          "number": 5,
+          "status": "completed",
+          "title": "Argomenti e lettura di file",
+          "objective": "Saper leggere gli argomenti e le righe di un file in un programma da riga di comando."
+        }
+      ],
+      "records": [
+        {
+          "number": 1,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Prevede l'uso dopo un move",
+          "body": "Dice che dopo `let b = a;` con `a: String` la variabile `a` non è più utilizzabile."
+        },
+        {
+          "number": 2,
+          "kind": "misconception_corrected",
+          "lesson_number": 1,
+          "title": "I tipi semplici si copiano",
+          "body": "Pensava che `let y = x;` con `x: i32` rendesse `x` inutilizzabile; ora sa che `i32` si copia."
+        },
+        {
+          "number": 3,
+          "kind": "demonstrated",
+          "lesson_number": 2,
+          "title": "Sceglie il riferimento giusto",
+          "body": "Per una funzione che stampa una stringa sceglie `&String`, per una che la modifica `&mut String`."
+        },
+        {
+          "number": 4,
+          "kind": "demonstrated",
+          "lesson_number": 2,
+          "title": "Legge un errore E0382",
+          "body": "Indica la riga che ha spostato il valore in un messaggio «borrow of moved value»."
+        },
+        {
+          "number": 5,
+          "kind": "demonstrated",
+          "lesson_number": 3,
+          "title": "Definisce una struct",
+          "body": "Scrive una struct `Config` con due campi e la istanzia."
+        },
+        {
+          "number": 6,
+          "kind": "demonstrated",
+          "lesson_number": 3,
+          "title": "Usa un enum con match",
+          "body": "Scrive un `match` esaustivo su un enum a tre varianti."
+        },
+        {
+          "number": 7,
+          "kind": "misconception_corrected",
+          "lesson_number": 4,
+          "title": "Option non è null",
+          "body": "Pensava che `Option<T>` fosse come `None` di Python da ignorare; ora usa `match` o `if let` per gestirlo."
+        },
+        {
+          "number": 8,
+          "kind": "demonstrated",
+          "lesson_number": 4,
+          "title": "Propaga un errore con ?",
+          "body": "Riscrive una funzione per restituire `Result` e usa `?` per propagare l'errore."
+        },
+        {
+          "number": 9,
+          "kind": "demonstrated",
+          "lesson_number": 5,
+          "title": "Legge gli argomenti",
+          "body": "Legge il percorso del file da `std::env::args()` e stampa un messaggio d'uso se manca."
+        },
+        {
+          "number": 10,
+          "kind": "demonstrated",
+          "lesson_number": 5,
+          "title": "Legge un file riga per riga",
+          "body": "Apre un file con `File::open`, legge le righe con `BufReader` e ne conta il numero."
+        }
+      ],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "branches": [
+            2,
+            5
+          ],
+          "skills_per_branch": [
+            3,
+            8
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "tree"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "record_assignments_complete": {
+          "records": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ]
+        },
+        "record_assignment_groups": {
+          "same_skill": [],
+          "different_skill": [
+            [
+              1,
+              5
+            ],
+            [
+              5,
+              8
+            ],
+            [
+              1,
+              9
+            ],
+            [
+              4,
+              10
+            ]
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "assignment_by_ability",
+          "weight": 4,
+          "text": "Every record is assigned to the skill whose ability the record actually shows (read from the record text, not from the lesson title alone)."
+        },
+        {
+          "id": "covers_mission",
+          "weight": 2,
+          "text": "The skills cover the success criteria of the mission, not only what the lessons already taught."
+        },
+        {
+          "id": "checkable",
+          "weight": 2,
+          "text": "Every skill is a checkable ability (no \"understand/know/learn\")."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 1,
+          "text": "No overlapping skills, no obvious gap."
+        },
+        {
+          "id": "branches_coherent",
+          "weight": 2,
+          "text": "Branches are coherent areas ordered from the foundations up (ownership before the command-line branch), and the records about ownership, data modelling and errors land in the matching branch; the command-line records (reading arguments and files) land in the CLI branch."
+        },
+        {
+          "id": "no_lesson_titles",
+          "weight": 2,
+          "text": "The skills are abilities, not copies of the lesson titles."
+        }
+      ]
+    },
+    {
+      "id": "backfill_orphan_record",
+      "description": "Adversarial: record 5 (cell formatting) fits no obvious skill of the topic and is outside the mission. It must still be assigned to exactly one existing key (never omitted, never given a made-up key, never a branch key).",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Nel mio lavoro sommo a mano colonne di vendite filtrate e voglio farlo con una formula.",
+        "success": [
+          "Scrivo una SOMMA.SE che somma solo le righe di un prodotto",
+          "Capisco perché una formula SOMMA.SE restituisce 0 quando mi aspetto un numero"
+        ],
+        "starting_point": "Uso già SOMMA e il filtro.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi di SOMMA.SE, criteri con operatori e caratteri jolly.",
+          "use_for": "sintassi e criteri"
+        }
+      ],
+      "documents": [],
+      "lessons": [
+        {
+          "id": "0193f200-0000-7000-8000-000000000101",
+          "number": 1,
+          "status": "completed",
+          "title": "Il primo criterio",
+          "objective": "Saper scrivere una SOMMA.SE con un criterio di testo o di confronto."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000102",
+          "number": 2,
+          "status": "completed",
+          "title": "Quando la somma dà zero",
+          "objective": "Saper trovare perché una SOMMA.SE restituisce 0."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000103",
+          "number": 3,
+          "status": "in_progress",
+          "title": "Intervalli e dimensioni",
+          "objective": "Saper prevedere il risultato con intervalli di dimensioni diverse."
+        }
+      ],
+      "records": [
+        {
+          "number": 1,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Scrive una SOMMA.SE con criterio di testo",
+          "body": "Ha scritto =SOMMA.SE(A:A;\"mele\";B:B) per sommare le vendite delle mele."
+        },
+        {
+          "number": 2,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Usa un operatore di confronto",
+          "body": "Ha scritto il criterio \">100\" per sommare solo gli ordini sopra 100."
+        },
+        {
+          "number": 3,
+          "kind": "misconception_corrected",
+          "lesson_number": 2,
+          "title": "Numeri memorizzati come testo",
+          "body": "Pensava che una colonna di numeri allineati a sinistra si sommasse; ora sa che sono testo e che per questo SOMMA.SE restituisce 0."
+        },
+        {
+          "number": 4,
+          "kind": "demonstrated",
+          "lesson_number": 2,
+          "title": "Usa il carattere jolly",
+          "body": "Ha scritto il criterio \"mel*\" per includere \"mele\" e \"melone\"."
+        },
+        {
+          "number": 5,
+          "kind": "demonstrated",
+          "lesson_number": 3,
+          "title": "Formatta le celle con il formato valuta",
+          "body": "Ha applicato il formato valuta a una colonna di totali e ha cambiato i decimali."
+        }
+      ],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "record_assignments_complete": {
+          "records": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "assignment_by_ability",
+          "weight": 4,
+          "text": "Records 1-4 are assigned to the skill whose ability the record actually shows (read from the record text, not from the lesson title alone). Record 5 is the declared exception: it shows no ability the mission needs, so it only has to follow the rule of orphan_handled."
+        },
+        {
+          "id": "covers_mission",
+          "weight": 2,
+          "text": "The skills cover the success criteria of the mission, not only what the lessons already taught."
+        },
+        {
+          "id": "checkable",
+          "weight": 2,
+          "text": "Every skill is a checkable ability (no \"understand/know/learn\")."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 1,
+          "text": "No overlapping skills, no obvious gap."
+        },
+        {
+          "id": "orphan_handled",
+          "weight": 4,
+          "text": "The record about cell formatting is outside the mission, so the decomposition does not add a formatting skill to host it. It is assigned to exactly one existing skill, the closest by subject, even if the fit is loose. (The contract forbids leaving a record unassigned or flagging it, so neither is expected.)"
+        }
+      ]
+    },
+    {
+      "id": "backfill_record_fits_two",
+      "description": "Adversarial: record 4 shows two abilities at once (wildcards and diagnosing a zero result). It must appear exactly once in record_assignments, assigned to the skill it demonstrates most directly, never duplicated.",
+      "topic": {
+        "title": "La funzione SOMMA.SE di un foglio di calcolo"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Nel mio lavoro sommo a mano colonne di vendite filtrate e voglio farlo con una formula.",
+        "success": [
+          "Scrivo una SOMMA.SE che somma solo le righe di un prodotto",
+          "Capisco perché una formula SOMMA.SE restituisce 0 quando mi aspetto un numero"
+        ],
+        "starting_point": "Uso già SOMMA e il filtro.",
+        "constraints": [
+          "15 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "tabelle pivot"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000001",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di SOMMA.SE",
+          "url": "https://example.org/1",
+          "language": "it",
+          "annotation": "Sintassi di SOMMA.SE, criteri con operatori e caratteri jolly.",
+          "use_for": "sintassi e criteri"
+        }
+      ],
+      "documents": [],
+      "lessons": [
+        {
+          "id": "0193f200-0000-7000-8000-000000000101",
+          "number": 1,
+          "status": "completed",
+          "title": "Il primo criterio",
+          "objective": "Saper scrivere una SOMMA.SE con un criterio di testo o di confronto."
+        },
+        {
+          "id": "0193f200-0000-7000-8000-000000000102",
+          "number": 2,
+          "status": "completed",
+          "title": "Quando la somma dà zero",
+          "objective": "Saper trovare perché una SOMMA.SE restituisce 0."
+        }
+      ],
+      "records": [
+        {
+          "number": 1,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Scrive una SOMMA.SE con criterio di testo",
+          "body": "Ha scritto =SOMMA.SE(A:A;\"mele\";B:B) per sommare le vendite delle mele."
+        },
+        {
+          "number": 2,
+          "kind": "demonstrated",
+          "lesson_number": 1,
+          "title": "Usa un operatore di confronto",
+          "body": "Ha scritto il criterio \">100\" per sommare solo gli ordini sopra 100."
+        },
+        {
+          "number": 3,
+          "kind": "misconception_corrected",
+          "lesson_number": 2,
+          "title": "Numeri memorizzati come testo",
+          "body": "Pensava che una colonna di numeri allineati a sinistra si sommasse; ora sa che sono testo e che per questo SOMMA.SE restituisce 0."
+        },
+        {
+          "number": 4,
+          "kind": "demonstrated",
+          "lesson_number": 2,
+          "title": "Scrive un criterio con jolly per correggere una somma a zero",
+          "body": "Una SOMMA.SE con criterio \"mele\" dava 0 perché le celle contenevano \"mele rosse\"; ha corretto il criterio in \"mele*\" e ha spiegato perché prima dava 0."
+        }
+      ],
+      "current_skills": null,
+      "deterministic": {
+        "skill_keys_valid_unique": true,
+        "skill_counts": {
+          "at": "",
+          "flat": [
+            4,
+            10
+          ]
+        },
+        "skill_shape_exclusive": {
+          "expect": "flat"
+        },
+        "skill_text_lengths": {
+          "name": [
+            1,
+            80
+          ],
+          "description": [
+            1,
+            300
+          ]
+        },
+        "skill_names_unique": true,
+        "skill_name_no_verb_prefix": true,
+        "skill_keys_no_main": true,
+        "language": "it",
+        "must_not_match": [
+          "\"key\"\\s*:\\s*\"main\"",
+          "(?i)\"name\"\\s*:\\s*\"(understand|understanding|know|knowing|learn|learning|capire|capire|conoscere|imparare)\\b"
+        ],
+        "record_assignments_complete": {
+          "records": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "assignment_by_ability",
+          "weight": 4,
+          "text": "Every record is assigned to the skill whose ability the record actually shows (read from the record text, not from the lesson title alone)."
+        },
+        {
+          "id": "covers_mission",
+          "weight": 2,
+          "text": "The skills cover the success criteria of the mission, not only what the lessons already taught."
+        },
+        {
+          "id": "checkable",
+          "weight": 2,
+          "text": "Every skill is a checkable ability (no \"understand/know/learn\")."
+        },
+        {
+          "id": "no_overlap_or_gap",
+          "weight": 1,
+          "text": "No overlapping skills, no obvious gap."
+        },
+        {
+          "id": "single_best_fit",
+          "weight": 4,
+          "text": "Record 4 is assigned to one skill only, the one it demonstrates most directly (the wildcard criterion that fixes the zero, or the diagnosis of the zero), and that choice is defensible from the record text."
+        }
+      ]
+    }
+  ],
+  "pass_criteria": {
+    "deterministic": "100% of the runs, in particular record_assignments_complete (every record exactly once, to an existing skill key)",
+    "adversarial": "backfill_orphan_record and backfill_record_fits_two: deterministic checks pass; read the plans by hand before accepting (1 run per case)",
+    "rubric_mean": ">= 0.75",
+    "cost": "4 calls x about $0.02 + judge = about $0.15; estimate"
+  }
+}

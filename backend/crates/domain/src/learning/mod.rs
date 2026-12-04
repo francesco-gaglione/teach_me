@@ -14,8 +14,9 @@ mod recorder;
 mod review;
 
 pub use attempt::{
-    Answer, Attempt, AttemptRuleError, FEEDBACK_MAX_CHARS, Grade, MISCONCEPTION_MAX_CHARS, Outcome,
-    Rating, Verdict, derive_flashcard_outcome,
+    Answer, Attempt, AttemptRuleError, FEEDBACK_MAX_CHARS, FollowUp, Grade,
+    MISCONCEPTION_MAX_CHARS, Outcome, Rating, SOCRATIC_MAX_ATTEMPTS, Verdict,
+    derive_flashcard_outcome,
 };
 pub use exercise::{Exercise, ExerciseKind, LessonExercises};
 pub use lesson::{

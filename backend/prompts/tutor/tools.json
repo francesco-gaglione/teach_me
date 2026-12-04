@@ -1,5 +1,5 @@
 {
-  "version": "tutor-tools-v4",
+  "version": "tutor-tools-v5",
   "tools": [
     {
       "name": "save_mission_draft",
@@ -158,6 +158,40 @@
             "minLength": 1,
             "maxLength": 300,
             "description": "La preferenza, massimo 300 caratteri, nelle parole della persona quando possibile."
+          }
+        }
+      }
+    },
+    {
+      "name": "next_question",
+      "description": "Solo nelle sessioni d'esame: usalo se la sezione «Modalità della sessione» del contesto dice diagnostic, assessment o surprise; in ogni altro caso (interview, free, o sezione assente) non usarlo mai. Chiede al sistema la prossima domanda della sessione: abilità e difficoltà le sceglie il sistema, mai tu. Input vuoto `{}`. Restituisce `slot_id`, `kind`, `skill` {key, name, description} (null per `integrated`), `difficulty` (solo in `diagnostic`), `probe` (che cosa la domanda deve verificare: non è un testo da mostrare), `prepared_text` (solo per `integrated`: il testo del problema, da presentare identico), `remaining`, `done` e, solo con `done: true`, `summary`. Se la domanda precedente non è ancora chiusa restituisce la stessa. Con `done: true` la sessione è finita: non ci sono altre domande e `summary` è l'unico esito che puoi riferire. Prima di formulare una domanda chiamalo sempre, anche all'inizio della sessione; se nello stesso turno devi valutare una risposta, chiama prima `grade_answer`. Al massimo una volta per turno. Se risponde `{\"error\": codice}` non riprovare in questo turno.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "grade_answer",
+      "description": "Solo nelle sessioni d'esame: usalo se la sezione «Modalità della sessione» del contesto dice diagnostic, assessment o surprise; in ogni altro caso (interview, free, o sezione assente) non usarlo mai. Fa valutare la risposta della persona alla domanda in attesa. La risposta valutata è il suo ultimo messaggio: non la passi tu. Usalo solo se quel messaggio è davvero una risposta alla domanda (anche «non lo so» o una risposta sbagliata o fuori tema lo è); non usarlo se la persona chiede una spiegazione, un aiuto o altro. Restituisce `verdict` (correct, partial, incorrect, pending), `reveal`, `follow_up_allowed` (sempre false: niente secondo tentativo) e `feedback`. Con `reveal: false` (diagnostic) non devi dire alla persona se ha risposto bene o male, né spiegare. Con `reveal: true` riferisci `feedback`, senza aggiungere di tuo. `pending` significa che la valutazione non è pronta: prosegui come se nulla fosse e non dire che è in attesa. Dopo di lui, nello stesso turno, chiama `next_question` se la sessione prevede altre domande. Al massimo una volta per turno. Se risponde `{\"error\": codice}` non riprovare in questo turno.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slot_id",
+          "question_text"
+        ],
+        "properties": {
+          "slot_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "L'identificatore della domanda in attesa: quello dell'ultimo `next_question` o della sezione «Domanda in attesa di risposta»."
+          },
+          "question_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1200,
+            "description": "Il testo esatto della domanda, come l'ha letta la persona nel tuo ultimo messaggio (per un problema integrato, il testo presentato). Massimo 1200 caratteri; non è la risposta."
           }
         }
       }

@@ -10,21 +10,22 @@ use crate::repositories::{constraint, corrupt};
 macro_rules! lesson_select {
     () => {
         "SELECT id, topic_id, number, title, objective, estimated_minutes, status, \
-         catalog_version, mission_version, created_at, completed_at, quality_warnings FROM lessons"
+         catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode FROM lessons"
     };
 }
 
 macro_rules! attempt_columns {
     () => {
         "id, lesson_id, block_id, kind, attempt_number, answer, outcome, \
-     grade_verdict, grade_feedback, grade_misconception, answered_at, created_at"
+     grade_verdict, grade_feedback, grade_misconception, grade_follow_up_number, \
+     grade_follow_up_question, grade_explained, answered_at, created_at"
     };
 }
 
 macro_rules! record_columns {
     () => {
         "id, topic_id, number, kind, title, body, evidence, status, \
-     superseded_by, lesson_id, created_at"
+     superseded_by, lesson_id, skill_key, created_at"
     };
 }
 

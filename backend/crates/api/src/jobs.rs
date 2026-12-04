@@ -58,9 +58,11 @@ enum ResultDto {
     },
 }
 
-impl From<&JobResult> for ResultDto {
-    fn from(result: &JobResult) -> Self {
-        match *result {
+impl ResultDto {
+    /// `None` for a job with nothing to report: the wire value is `null`.
+    fn of(result: &JobResult) -> Option<Self> {
+        Some(match *result {
+            JobResult::Empty => return None,
             JobResult::Research {
                 resource_count,
                 gap_count,
@@ -95,7 +97,7 @@ impl From<&JobResult> for ResultDto {
                 page_count,
                 section_count,
             },
-        }
+        })
     }
 }
 
@@ -136,7 +138,7 @@ impl From<&Job> for JobDto {
                 .error
                 .as_ref()
                 .map(|e| ErrorDto::new(e.code.as_str(), &e.message)),
-            result: j.result.as_ref().map(ResultDto::from),
+            result: j.result.as_ref().and_then(ResultDto::of),
             attempt: j.attempt,
             created_at: format_instant(j.created_at),
             started_at: j.started_at.map(format_instant),
@@ -182,4 +184,14 @@ async fn retry(
     let job_id = JobId::new(path_id(&job_id)?);
     let job = state.jobs.retry(user, topic_id, job_id).await?;
     Ok((StatusCode::ACCEPTED, Json(JobDto::from(&job))).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_with_nothing_to_report_has_a_null_result() {
+        assert!(ResultDto::of(&JobResult::Empty).is_none());
+    }
 }

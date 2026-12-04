@@ -2,9 +2,10 @@
 
 use async_trait::async_trait;
 use domain::{
-    ContentLanguage, Folder, FolderCursor, FolderId, FolderName, FolderRepository, FolderSummary,
-    NewFolder, RepositoryError, Topic, TopicCursor, TopicId, TopicRepository, TopicState,
-    TopicTitle, UserId,
+    CheckVia, ContentLanguage, Folder, FolderCursor, FolderId, FolderName, FolderRepository,
+    FolderSummary, NewFolder, RepositoryError, SkillsStamps, SkillsState, TargetLevel, Topic,
+    TopicCompletion, TopicCursor, TopicId, TopicMode, TopicRepository, TopicState, TopicTitle,
+    UserId,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -93,6 +94,15 @@ fn topic_from_row(row: &SqliteRow) -> Result<Topic, RepositoryError> {
     let title: String = row.try_get("title").map_err(storage)?;
     let language: String = row.try_get("language").map_err(storage)?;
     let state: String = row.try_get("state").map_err(storage)?;
+    let mode: String = row.try_get("tutoring_mode").map_err(storage)?;
+    let target: i64 = row.try_get("target_level").map_err(storage)?;
+    let completion: String = row.try_get("completion").map_err(storage)?;
+    let completed: Option<String> = row.try_get("completed_at").map_err(storage)?;
+    let skills_state: String = row.try_get("skills_state").map_err(storage)?;
+    let version: Option<i64> = row.try_get("skills_version").map_err(storage)?;
+    let proposed: Option<String> = row.try_get("skills_proposed_at").map_err(storage)?;
+    let confirmed: Option<String> = row.try_get("skills_confirmed_at").map_err(storage)?;
+    let check_via: Option<String> = row.try_get("last_check_via").map_err(storage)?;
     let created: String = row.try_get("created_at").map_err(storage)?;
     let updated: String = row.try_get("updated_at").map_err(storage)?;
     Ok(Topic {
@@ -106,6 +116,30 @@ fn topic_from_row(row: &SqliteRow) -> Result<Topic, RepositoryError> {
         state: state
             .parse::<TopicState>()
             .map_err(|_| corrupt("state", &id))?,
+        tutoring_mode: mode
+            .parse::<TopicMode>()
+            .map_err(|_| corrupt("tutoring mode", &id))?,
+        target_level: u8::try_from(target)
+            .ok()
+            .and_then(|t| TargetLevel::parse(t).ok())
+            .ok_or_else(|| corrupt("target level", &id))?,
+        completion: completion
+            .parse::<TopicCompletion>()
+            .map_err(|_| corrupt("completion", &id))?,
+        completed_at: completed.as_deref().map(parse_ts).transpose()?,
+        skills_state: skills_state
+            .parse::<SkillsState>()
+            .map_err(|_| corrupt("skills state", &id))?,
+        skills_version: version
+            .map(|v| u32::try_from(v).map_err(|_| corrupt("skills version", &id)))
+            .transpose()?,
+        skills_proposed_at: proposed.as_deref().map(parse_ts).transpose()?,
+        skills_confirmed_at: confirmed.as_deref().map(parse_ts).transpose()?,
+        last_check_via: check_via
+            .as_deref()
+            .map(str::parse::<CheckVia>)
+            .transpose()
+            .map_err(|_| corrupt("last check via", &id))?,
         created_at: parse_ts(&created)?,
         updated_at: parse_ts(&updated)?,
     })
@@ -245,7 +279,9 @@ impl SqliteTopicRepository {
 
 macro_rules! topic_select {
     () => {
-        "SELECT id, user_id, folder_id, title, language, state, created_at, updated_at FROM topics"
+        "SELECT id, user_id, folder_id, title, language, state, tutoring_mode, target_level, \
+         completion, completed_at, skills_state, skills_version, skills_proposed_at, \
+         skills_confirmed_at, last_check_via, created_at, updated_at FROM topics"
     };
 }
 
@@ -253,8 +289,9 @@ macro_rules! topic_select {
 impl TopicRepository for SqliteTopicRepository {
     async fn insert(&self, topic: &Topic) -> Result<(), RepositoryError> {
         sqlx::query(
-            "INSERT INTO topics (id, user_id, folder_id, title, title_key, language, state, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO topics (id, user_id, folder_id, title, title_key, language, state, \
+             tutoring_mode, target_level, completion, completed_at, skills_state, last_check_via, \
+             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(topic.id.to_string())
         .bind(topic.user_id.to_string())
@@ -263,6 +300,12 @@ impl TopicRepository for SqliteTopicRepository {
         .bind(topic.title.unique_key())
         .bind(topic.language.code())
         .bind(topic.state.as_str())
+        .bind(topic.tutoring_mode.as_str())
+        .bind(i64::from(topic.target_level.get()))
+        .bind(topic.completion.as_str())
+        .bind(topic.completed_at.map(format_ts))
+        .bind(topic.skills_state.as_str())
+        .bind(topic.last_check_via.map(CheckVia::as_str))
         .bind(format_ts(topic.created_at))
         .bind(format_ts(topic.updated_at))
         .execute(&self.pool)
@@ -328,22 +371,122 @@ impl TopicRepository for SqliteTopicRepository {
         rows.iter().map(topic_from_row).collect()
     }
 
-    /// Writes title, folder and `updated_at` only. `state` is deliberately
-    /// left out so a stale entity cannot overwrite a concurrent state change.
+    /// Writes title, folder, the two user-writable tutoring fields and
+    /// `updated_at` only. `state` and the system-written fields (completion,
+    /// skills state, last check channel) are deliberately left out so a stale
+    /// entity cannot overwrite a concurrent change.
     async fn update(&self, topic: &Topic) -> Result<(), RepositoryError> {
         let result = sqlx::query(
-            "UPDATE topics SET folder_id = ?, title = ?, title_key = ?, updated_at = ? \
-             WHERE id = ? AND user_id = ?",
+            "UPDATE topics SET folder_id = ?, title = ?, title_key = ?, tutoring_mode = ?, \
+             target_level = ?, updated_at = ? WHERE id = ? AND user_id = ?",
         )
         .bind(topic.folder_id.to_string())
         .bind(topic.title.as_str())
         .bind(topic.title.unique_key())
+        .bind(topic.tutoring_mode.as_str())
+        .bind(i64::from(topic.target_level.get()))
         .bind(format_ts(topic.updated_at))
         .bind(topic.id.to_string())
         .bind(topic.user_id.to_string())
         .execute(&self.pool)
         .await
         .map_err(constraint)?;
+        if result.rows_affected() == 0 {
+            return Err(RepositoryError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn update_completion(
+        &self,
+        user: UserId,
+        id: TopicId,
+        completion: TopicCompletion,
+        completed_at: Option<OffsetDateTime>,
+    ) -> Result<(), RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE topics SET completion = ?, completed_at = ? WHERE id = ? AND user_id = ?",
+        )
+        .bind(completion.as_str())
+        .bind(completed_at.map(format_ts))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        if result.rows_affected() == 0 {
+            return Err(RepositoryError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn transition_skills_state(
+        &self,
+        user: UserId,
+        id: TopicId,
+        from: SkillsState,
+        to: SkillsState,
+        stamps: SkillsStamps,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE topics SET skills_state = ?, updated_at = ?, \
+             skills_version = COALESCE(?, skills_version), \
+             skills_proposed_at = COALESCE(?, skills_proposed_at), \
+             skills_confirmed_at = COALESCE(?, skills_confirmed_at) \
+             WHERE id = ? AND user_id = ? AND skills_state = ?",
+        )
+        .bind(to.as_str())
+        .bind(format_ts(at))
+        .bind(stamps.version.map(i64::from))
+        .bind(stamps.proposed_at.map(format_ts))
+        .bind(stamps.confirmed_at.map(format_ts))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .bind(from.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn confirm_skills(
+        &self,
+        user: UserId,
+        id: TopicId,
+        version: u32,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let result = sqlx::query(
+            "UPDATE topics SET skills_state = 'confirmed', updated_at = ?, \
+             skills_confirmed_at = ? \
+             WHERE id = ? AND user_id = ? AND skills_state = 'proposed' AND skills_version = ?",
+        )
+        .bind(format_ts(at))
+        .bind(format_ts(at))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .bind(i64::from(version))
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn update_last_check_via(
+        &self,
+        user: UserId,
+        id: TopicId,
+        via: CheckVia,
+    ) -> Result<(), RepositoryError> {
+        let result =
+            sqlx::query("UPDATE topics SET last_check_via = ? WHERE id = ? AND user_id = ?")
+                .bind(via.as_str())
+                .bind(id.to_string())
+                .bind(user.to_string())
+                .execute(&self.pool)
+                .await
+                .map_err(storage)?;
         if result.rows_affected() == 0 {
             return Err(RepositoryError::NotFound);
         }
@@ -436,6 +579,203 @@ mod tests {
             TopicTitle::parse(title).unwrap(),
             datetime!(2026-11-08 10:00:00.5 UTC) + time::Duration::seconds(secs),
         )
+    }
+
+    #[tokio::test]
+    async fn tutoring_columns_default_for_rows_that_predate_them() {
+        let (folders, topics, pool) = repos().await;
+        folders.insert(new_folder(1, "A")).await.unwrap();
+        // A topic written by a binary that did not know the columns.
+        sqlx::query(
+            "INSERT INTO topics (id, user_id, folder_id, title, title_key, state, created_at, updated_at) \
+             VALUES (?, ?, ?, 'Old', 'old', 'ready', '2026-11-08T10:00:00.000Z', '2026-11-08T10:00:00.000Z')",
+        )
+        .bind(Uuid::from_u128(10).to_string())
+        .bind(domain::UserId::OWNER.to_string())
+        .bind(fid(1).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let t = topics
+            .get(domain::UserId::OWNER, TopicId::new(Uuid::from_u128(10)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.tutoring_mode, TopicMode::Socratic);
+        assert_eq!(t.target_level, TargetLevel::Four);
+        assert_eq!(t.completion, TopicCompletion::InProgress);
+        assert_eq!(t.completed_at, None);
+        assert_eq!(t.skills_state, SkillsState::None);
+        assert_eq!(t.last_check_via, None);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one fixture, several transitions
+    async fn skills_state_and_last_check_via_round_trip_and_update_leaves_them_alone() {
+        let (folders, topics, _) = repos().await;
+        folders.insert(new_folder(1, "A")).await.unwrap();
+        let mut t = topic(10, 1, "Rust", 0);
+        t.skills_state = SkillsState::Proposed;
+        t.last_check_via = Some(CheckVia::Lesson);
+        topics.insert(&t).await.unwrap();
+        let user = domain::UserId::OWNER;
+        assert_eq!(topics.get(user, t.id).await.unwrap().unwrap(), t);
+
+        let mut stale = t.clone();
+        stale.skills_state = SkillsState::None;
+        stale.last_check_via = None;
+        stale.title = TopicTitle::parse("Rust 2").unwrap();
+        topics.update(&stale).await.unwrap();
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(got.title.as_str(), "Rust 2");
+        assert_eq!(got.skills_state, SkillsState::Proposed);
+        assert_eq!(got.last_check_via, Some(CheckVia::Lesson));
+
+        let at = datetime!(2026-11-09 08:00:00 UTC);
+        // Conditional: a wrong expected state changes nothing.
+        let stamps = SkillsStamps {
+            confirmed_at: Some(at),
+            ..SkillsStamps::default()
+        };
+        assert!(
+            !topics
+                .transition_skills_state(
+                    user,
+                    t.id,
+                    SkillsState::Generating,
+                    SkillsState::Confirmed,
+                    stamps,
+                    at
+                )
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            topics.get(user, t.id).await.unwrap().unwrap().skills_state,
+            SkillsState::Proposed
+        );
+        assert!(
+            topics
+                .transition_skills_state(
+                    user,
+                    t.id,
+                    SkillsState::Proposed,
+                    SkillsState::Confirmed,
+                    SkillsStamps {
+                        version: Some(1),
+                        proposed_at: Some(at),
+                        confirmed_at: Some(at),
+                    },
+                    at
+                )
+                .await
+                .unwrap()
+        );
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                got.skills_version,
+                got.skills_proposed_at,
+                got.skills_confirmed_at,
+                got.updated_at
+            ),
+            (Some(1), Some(at), Some(at), at)
+        );
+        // A system-written field survives a stale `update`.
+        let mut stale = got.clone();
+        stale.skills_version = None;
+        stale.skills_confirmed_at = None;
+        topics.update(&stale).await.unwrap();
+        assert_eq!(
+            topics
+                .get(user, t.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .skills_version,
+            Some(1)
+        );
+        topics
+            .update_last_check_via(user, t.id, CheckVia::Chat)
+            .await
+            .unwrap();
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (got.skills_state, got.last_check_via),
+            (SkillsState::Confirmed, Some(CheckVia::Chat))
+        );
+
+        let other = domain::UserId::new(Uuid::from_u128(0xbad));
+        assert!(
+            !topics
+                .transition_skills_state(
+                    other,
+                    t.id,
+                    SkillsState::Confirmed,
+                    SkillsState::None,
+                    SkillsStamps::default(),
+                    at
+                )
+                .await
+                .unwrap()
+        );
+        assert!(matches!(
+            topics
+                .update_last_check_via(other, t.id, CheckVia::Lesson)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (got.skills_state, got.last_check_via),
+            (SkillsState::Confirmed, Some(CheckVia::Chat))
+        );
+    }
+
+    #[tokio::test]
+    async fn tutoring_fields_round_trip_and_completion_is_written_separately() {
+        let (folders, topics, _) = repos().await;
+        folders.insert(new_folder(1, "A")).await.unwrap();
+        let mut t = topic(10, 1, "Rust", 0);
+        t.tutoring_mode = TopicMode::Standard;
+        t.target_level = TargetLevel::Five;
+        topics.insert(&t).await.unwrap();
+        let user = domain::UserId::OWNER;
+        assert_eq!(topics.get(user, t.id).await.unwrap().unwrap(), t);
+
+        // update() writes mode and target but never the completion state.
+        let mut stale = t.clone();
+        stale.tutoring_mode = TopicMode::Socratic;
+        stale.target_level = TargetLevel::Four;
+        stale.completion = TopicCompletion::Completed;
+        topics.update(&stale).await.unwrap();
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(got.tutoring_mode, TopicMode::Socratic);
+        assert_eq!(got.target_level, TargetLevel::Four);
+        assert_eq!(got.completion, TopicCompletion::InProgress);
+
+        let at = datetime!(2026-11-09 12:00:00.250 UTC);
+        topics
+            .update_completion(user, t.id, TopicCompletion::Completed, Some(at))
+            .await
+            .unwrap();
+        let got = topics.get(user, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (got.completion, got.completed_at),
+            (TopicCompletion::Completed, Some(at))
+        );
+
+        let other = domain::UserId::new(Uuid::from_u128(0xbad));
+        assert!(matches!(
+            topics
+                .update_completion(other, t.id, TopicCompletion::NeedsRecheck, None)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+        assert_eq!(
+            topics.get(user, t.id).await.unwrap().unwrap().completion,
+            TopicCompletion::Completed
+        );
     }
 
     #[tokio::test]

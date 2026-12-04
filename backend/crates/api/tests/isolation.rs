@@ -179,7 +179,12 @@ fn body_of(method: &Method, template: &str) -> Option<Value> {
             json!({"title": "intruso"})
         }
         "POST /api/v1/topics/{id}/messages" => json!({"text": "intruso"}),
-        "POST /api/v1/topics/{id}/mission/confirm" => json!({"version": 1}),
+        "POST /api/v1/topics/{id}/next-step/start" => {
+            json!({"kind": "lesson", "branch_key": "main", "via": "lesson"})
+        }
+        "POST /api/v1/topics/{id}/mission/confirm" | "POST /api/v1/topics/{id}/skills/confirm" => {
+            json!({"version": 1})
+        }
         "POST /api/v1/lessons/{id}/attempts" => json!({"attempts": []}),
         "PUT /api/v1/lessons/{id}/highlights" => json!({"highlights": [
             {"block_id": "p1", "start": 0, "end": 1, "color": "yellow"}
@@ -223,6 +228,10 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
         "GET /api/v1/topics/{id}/mission",
         "GET /api/v1/topics/{id}/mission/versions",
         "POST /api/v1/topics/{id}/mission/confirm",
+        "GET /api/v1/topics/{id}/skills",
+        "GET /api/v1/topics/{id}/next-step",
+        "POST /api/v1/topics/{id}/next-step/start",
+        "POST /api/v1/topics/{id}/skills/confirm",
         "GET /api/v1/topics/{id}/jobs",
         "POST /api/v1/topics/{id}/jobs/{job_id}/retry",
         "GET /api/v1/topics/{id}/resources",

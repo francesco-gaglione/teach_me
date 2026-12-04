@@ -1,7 +1,9 @@
 use async_trait::async_trait;
 
 use crate::ContentLanguage;
+use crate::backfill::RecordReviewHistory;
 use crate::chat::{ChatCursor, ChatMessage, MessageError};
+use crate::completion::TopicCompletion;
 use crate::document::{Document, DocumentView, ImportedDocument};
 use crate::folder::{Folder, FolderCursor, FolderSummary, NewFolder};
 use crate::ids::{
@@ -21,7 +23,9 @@ use crate::lesson::{Highlight, Stroke};
 use crate::mission::{Mission, MissionContent, MissionCursor};
 use crate::preference::{Preference, PreferenceCursor, PreferenceScope};
 use crate::resource::{ResearchOutcome, TopicResources};
-use crate::topic::{StateChange, Topic, TopicCursor, TopicState};
+use crate::topic::{
+    CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicState,
+};
 use crate::user::{
     NewUser, SealedSecret, Session, StoredPasswordHash, TokenDigest, User, UserCredentials,
     Username,
@@ -103,6 +107,48 @@ pub trait TopicRepository: Send + Sync {
     /// [`RepositoryError::MissingParent`] when the destination folder is not
     /// the owner's.
     async fn update(&self, topic: &Topic) -> Result<(), RepositoryError>;
+    /// Writes the completion state (not part of `update`: the rules move it,
+    /// never a stale entity). [`RepositoryError::NotFound`] when the topic is
+    /// not the user's.
+    async fn update_completion(
+        &self,
+        user: UserId,
+        id: TopicId,
+        completion: TopicCompletion,
+        completed_at: Option<OffsetDateTime>,
+    ) -> Result<(), RepositoryError>;
+    /// Moves the decomposition state from `from` to `to` only if it is still
+    /// `from` (not part of `update`, like completion), writes the `stamps` that
+    /// are `Some` and sets `updated_at` to `at`, as `transition_state` does.
+    /// Returns whether it was applied; a topic that is not the user's is
+    /// never applied.
+    async fn transition_skills_state(
+        &self,
+        user: UserId,
+        id: TopicId,
+        from: SkillsState,
+        to: SkillsState,
+        stamps: SkillsStamps,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
+    /// Confirms the open decomposition: `proposed` -> `confirmed` with
+    /// `skills_confirmed_at = at`, only if the state is still `proposed` AND
+    /// `skills_version` is `version` (a confirmation aimed at an older version
+    /// does not apply). Returns whether it was applied.
+    async fn confirm_skills(
+        &self,
+        user: UserId,
+        id: TopicId,
+        version: u32,
+        at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
+    /// Writes the channel the learner last chose; same ownership rule.
+    async fn update_last_check_via(
+        &self,
+        user: UserId,
+        id: TopicId,
+        via: CheckVia,
+    ) -> Result<(), RepositoryError>;
     /// Moves the state from `from` to `to` only if it is still `from`, so a
     /// stale entity cannot overwrite a concurrent change. Returns whether the
     /// transition was applied.
@@ -440,6 +486,14 @@ pub trait LearningRepository: Send + Sync {
     ) -> Result<Vec<GlossaryTerm>, RepositoryError>;
     /// What the completion of the lesson stored.
     async fn lesson_outputs(&self, lesson_id: LessonId) -> Result<LessonOutputs, RepositoryError>;
+    /// The votes of the topic's cards that were not undone, summed per record
+    /// (the cards of terms have no record and are not counted). A record with
+    /// no card or no vote is absent: it has no history. Used by the estimate
+    /// for existing topics (`skills.md` §7.5).
+    async fn record_review_histories(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Vec<RecordReviewHistory>, RepositoryError>;
     /// Every review card of the topic, oldest first.
     async fn review_cards(&self, topic_id: TopicId) -> Result<Vec<ReviewCard>, RepositoryError>;
     /// Stores records, terms and cards of a completion, supersedes the

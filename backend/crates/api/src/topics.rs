@@ -1,12 +1,12 @@
 //! `/folders/{id}/topics` and `/topics` endpoints (contract: folders-topics §2).
 
-use application::UpdateTopic;
+use application::{RawLevel, UpdateTopic};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use domain::{FolderId, PageRequest, Topic, TopicId};
+use domain::{CheckVia, FolderId, PageRequest, Topic, TopicId};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -29,6 +29,12 @@ pub struct TopicDto {
     title: String,
     language: &'static str,
     state: &'static str,
+    tutoring_mode: &'static str,
+    target_level: u8,
+    completion: &'static str,
+    completed_at: Option<String>,
+    skills_state: &'static str,
+    last_check_via: Option<&'static str>,
     created_at: String,
     updated_at: String,
 }
@@ -41,6 +47,12 @@ impl From<&Topic> for TopicDto {
             title: t.title.as_str().to_owned(),
             language: t.language.code(),
             state: t.state.as_str(),
+            tutoring_mode: t.tutoring_mode.as_str(),
+            target_level: t.target_level.get(),
+            completion: t.completion.as_str(),
+            completed_at: t.completed_at.map(format_instant),
+            skills_state: t.skills_state.as_str(),
+            last_check_via: t.last_check_via.map(CheckVia::as_str),
             created_at: format_instant(t.created_at),
             updated_at: format_instant(t.updated_at),
         }
@@ -58,7 +70,6 @@ struct ListDto {
 #[serde(try_from = "serde_json::Map<String, serde_json::Value>")]
 struct TopicBody {
     title: TextField,
-    folder_id: TextField,
     language: LanguageField,
 }
 
@@ -68,8 +79,41 @@ impl TryFrom<serde_json::Map<String, serde_json::Value>> for TopicBody {
     fn try_from(map: serde_json::Map<String, serde_json::Value>) -> Result<Self, String> {
         Ok(Self {
             title: text_field(&map, "title")?,
-            folder_id: text_field(&map, "folder_id")?,
             language: language_field(&map)?,
+        })
+    }
+}
+
+/// `PATCH /topics/{id}` body. `language` and the system-written fields are
+/// not read, so they are ignored whatever their type.
+#[derive(Deserialize)]
+#[serde(try_from = "serde_json::Map<String, serde_json::Value>")]
+struct PatchBody {
+    title: TextField,
+    folder_id: TextField,
+    tutoring_mode: TextField,
+    target_level: Option<RawLevel>,
+}
+
+impl TryFrom<serde_json::Map<String, serde_json::Value>> for PatchBody {
+    type Error = String;
+
+    fn try_from(map: serde_json::Map<String, serde_json::Value>) -> Result<Self, String> {
+        // A number that is not an integer, or out of range, is still "a value
+        // other than 4 and 5": `RawLevel::Invalid` makes the use case say `invalid`.
+        let target_level = match map.get("target_level") {
+            None => None,
+            Some(serde_json::Value::Null) => Some(RawLevel::Invalid),
+            Some(serde_json::Value::Number(n)) => {
+                Some(n.as_i64().map_or(RawLevel::Invalid, RawLevel::Value))
+            }
+            Some(_) => return Err("`target_level` must be a number or null".to_owned()),
+        };
+        Ok(Self {
+            title: text_field(&map, "title")?,
+            folder_id: text_field(&map, "folder_id")?,
+            tutoring_mode: text_field(&map, "tutoring_mode")?,
+            target_level,
         })
     }
 }
@@ -146,7 +190,7 @@ async fn update(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-    body: Result<ApiJson<TopicBody>, ApiError>,
+    body: Result<ApiJson<PatchBody>, ApiError>,
 ) -> Result<Json<TopicDto>, ApiError> {
     let id = TopicId::new(path_id(&id)?);
     state.topics.get(user, id).await?;
@@ -155,6 +199,9 @@ async fn update(
         title: null_as_empty(body.title),
         // `null` becomes "" which the use case reports as `invalid`.
         folder_id: null_as_empty(body.folder_id),
+        // `null` becomes "" which the use case reports as `invalid`.
+        tutoring_mode: null_as_empty(body.tutoring_mode),
+        target_level: body.target_level,
     };
     Ok(Json(TopicDto::from(
         &state.topics.update(user, id, patch).await?,

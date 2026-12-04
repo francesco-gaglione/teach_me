@@ -13,6 +13,8 @@ pub enum Role {
     Generator,
     Grader,
     Recorder,
+    /// The skill decomposition: folder `skills`.
+    Skills,
 }
 
 impl Role {
@@ -24,6 +26,7 @@ impl Role {
             "generator" => Some(Self::Generator),
             "grader" => Some(Self::Grader),
             "recorder" => Some(Self::Recorder),
+            "skills" => Some(Self::Skills),
             _ => None,
         }
     }
@@ -181,6 +184,22 @@ impl Suite {
         };
         suite.reject_unknown_checks()?;
         suite.reject_bad_fetch_fields()?;
+        if suite.role == Role::Tutor
+            && let Some((id, problem)) = suite
+                .cases
+                .iter()
+                .find_map(|c| crate::roles::tutor_modes::case_problem(&c.raw).map(|p| (&c.id, p)))
+        {
+            bail!("case `{id}`: {problem}");
+        }
+        if suite.role == Role::Grader
+            && let Some((id, problem)) = suite
+                .cases
+                .iter()
+                .find_map(|c| crate::roles::grader::case_problem(&c.raw).map(|p| (&c.id, p)))
+        {
+            bail!("case `{id}`: {problem}");
+        }
         Ok(suite)
     }
 
@@ -192,6 +211,7 @@ impl Suite {
         let known = |key: &str| match self.role {
             Role::Planner => crate::roles::planner::KNOWN_KEYS.contains(&key),
             Role::Generator => crate::roles::generator::knows_check(key),
+            Role::Skills => crate::roles::skills::knows_check(key),
             _ => true,
         };
         let keys = |v: Option<&Value>| -> Vec<String> {
@@ -223,6 +243,9 @@ impl Suite {
                 let problem = match self.role {
                     Role::Planner => crate::roles::planner::value_problem(key, v),
                     Role::Generator => crate::roles::generator::value_problem(key, v),
+                    Role::Grader => crate::roles::grader::value_problem(key, v),
+                    Role::Tutor => crate::tutor_checks::value_problem(key, v),
+                    Role::Skills => crate::structure::value_problem(key, v),
                     _ => None,
                 };
                 if let Some(problem) = problem {

@@ -1,5 +1,5 @@
 {
-  "version": "grader-v5",
+  "version": "grader-v10",
   "name": "grade",
   "schema": {
     "type": "object",
@@ -7,7 +7,10 @@
     "required": [
       "verdict",
       "feedback",
-      "misconception"
+      "misconception",
+      "follow_up",
+      "explained",
+      "points_met"
     ],
     "properties": {
       "verdict": {
@@ -26,6 +29,42 @@
           "string",
           "null"
         ]
+      },
+      "follow_up": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "question"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "question": {
+            "type": "string"
+          }
+        }
+      },
+      "explained": {
+        "type": "boolean"
+      },
+      "points_met": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "integer"
+        }
       }
     }
   }

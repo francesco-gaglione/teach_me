@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
@@ -28,8 +29,9 @@ private val SWITCH_MAX_WIDTH = 360.dp
 /**
  * Two-way (or more) switch of views (progress.md section 2): equal segments of 48 dp, the selected one with `accentSoft`
  * fill, a 2 dp `accent` border and a check icon (never color alone). Segments are radio buttons of one selectable group.
- * [descriptions] gives each segment a spoken name when the visible label is not enough ("Velocità 1,25 volte"). With
- * [stacked] the segments become one column of rows (lesson-audio.md section 4: four labels do not fit at large fonts).
+ * [maxWidth] caps the width (360 dp for two labels, 480 dp for three). [descriptions] gives each segment a spoken
+ * name when the visible label is not enough ("Velocità 1,25 volte"). With [stacked] the segments become one column of
+ * rows (lesson-audio.md section 4: four labels do not fit at large fonts).
  */
 @Composable
 fun TeachSegmentedSwitch(
@@ -39,11 +41,12 @@ fun TeachSegmentedSwitch(
     modifier: Modifier = Modifier,
     descriptions: List<String>? = null,
     stacked: Boolean = false,
+    maxWidth: Dp = SWITCH_MAX_WIDTH,
 ) {
     val shape = TeachTheme.shapes.md
     val frame =
         modifier
-            .widthIn(max = SWITCH_MAX_WIDTH)
+            .widthIn(max = maxWidth)
             .fillMaxWidth()
             .border(TeachTheme.stroke.control, TeachTheme.colors.border, shape)
             .selectableGroup()

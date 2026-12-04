@@ -8,6 +8,8 @@ use time::OffsetDateTime;
 use super::UnknownLearningValue;
 use super::exercise::ExerciseKind;
 use crate::ids::{AttemptId, LessonId};
+use crate::lesson::OpenAnswerPurpose;
+use crate::topic::TopicMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -95,6 +97,14 @@ impl FromStr for Verdict {
 pub const FEEDBACK_MAX_CHARS: usize = 800;
 pub const MISCONCEPTION_MAX_CHARS: usize = 300;
 
+/// The narrower question the Grader asks after a failed socratic practice
+/// attempt; `number` is the attempt it follows (1 to 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUp {
+    pub number: u8,
+    pub question: String,
+}
+
 /// The Grader's judgement of an `open_answer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grade {
@@ -103,6 +113,10 @@ pub struct Grade {
     pub feedback: String,
     /// The wrong belief the answer reveals, in the third person.
     pub misconception: Option<String>,
+    /// Socratic practice only, after a failed attempt before the last one.
+    pub follow_up: Option<FollowUp>,
+    /// The fourth failed socratic attempt: the feedback is the explanation.
+    pub explained: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,13 +223,19 @@ impl Answer {
 /// Why an attempt number is not acceptable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AttemptRuleError {
-    #[error("this exercise has no second attempt")]
-    NoSecondAttempt,
-    #[error("a second attempt needs a first one that was not correct")]
-    FirstMissingOrCorrect,
-    #[error("attempt numbers are 1 or 2")]
+    #[error("attempt numbers start at 1")]
     OutOfRange,
+    #[error("over the attempts this exercise allows")]
+    Limit,
+    #[error("the previous attempt is missing or already correct")]
+    OutOfOrder,
+    /// Not a validation failure: the previous answer is still being graded.
+    #[error("the previous attempt is still pending")]
+    PreviousPending,
 }
+
+/// Attempts of a socratic practice question: three follow-ups, then the explanation.
+pub const SOCRATIC_MAX_ATTEMPTS: u8 = 4;
 
 /// The answer to one exercise of a lesson.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,7 +244,7 @@ pub struct Attempt {
     pub lesson_id: LessonId,
     pub block_id: String,
     pub kind: ExerciseKind,
-    /// 1, or 2 for the optional retry.
+    /// 1, 2 for the optional retry, up to 4 for a socratic practice question.
     pub attempt_number: u8,
     pub answer: Answer,
     pub outcome: Outcome,
@@ -242,21 +262,49 @@ impl Attempt {
         self.outcome == Outcome::Correct
     }
 
-    /// Checks `number` against the rules of `kind`, given the outcome of the
-    /// first attempt at the same block if there is one.
-    pub fn check_number(
+    /// How many attempts a block takes (`lessons.md` §2, §5). `mode` is the
+    /// lesson's own snapshot, never the topic's current one.
+    #[must_use]
+    pub const fn max_attempts(
         kind: ExerciseKind,
+        purpose: OpenAnswerPurpose,
+        mode: TopicMode,
+    ) -> u8 {
+        match kind {
+            ExerciseKind::OpenAnswer => {
+                if matches!(mode, TopicMode::Socratic)
+                    && matches!(purpose, OpenAnswerPurpose::Practice)
+                {
+                    SOCRATIC_MAX_ATTEMPTS
+                } else {
+                    1
+                }
+            }
+            k if k.allows_second_attempt() => 2,
+            _ => 1,
+        }
+    }
+
+    /// Checks `number` against `max` ([`Attempt::max_attempts`]), given the
+    /// outcome of attempt `number - 1` if it exists.
+    pub fn check_number(
+        max: u8,
         number: u8,
-        first: Option<Outcome>,
+        previous: Option<Outcome>,
     ) -> Result<(), AttemptRuleError> {
-        match number {
-            1 => Ok(()),
-            2 if !kind.allows_second_attempt() => Err(AttemptRuleError::NoSecondAttempt),
-            2 => match first {
-                Some(o) if o != Outcome::Correct => Ok(()),
-                _ => Err(AttemptRuleError::FirstMissingOrCorrect),
-            },
-            _ => Err(AttemptRuleError::OutOfRange),
+        if number == 0 {
+            return Err(AttemptRuleError::OutOfRange);
+        }
+        if number > max {
+            return Err(AttemptRuleError::Limit);
+        }
+        if number == 1 {
+            return Ok(());
+        }
+        match previous {
+            Some(Outcome::Incorrect | Outcome::Partial) => Ok(()),
+            Some(Outcome::Pending) => Err(AttemptRuleError::PreviousPending),
+            Some(Outcome::Correct) | None => Err(AttemptRuleError::OutOfOrder),
         }
     }
 }
@@ -269,25 +317,7 @@ impl fmt::Display for Outcome {
 
 #[cfg(test)]
 mod tests {
-    use time::macros::datetime;
-    use uuid::Uuid;
-
     use super::*;
-
-    fn attempt(kind: ExerciseKind, n: u8, outcome: Outcome) -> Attempt {
-        Attempt {
-            id: AttemptId::new(Uuid::from_u128(1)),
-            lesson_id: LessonId::new(Uuid::from_u128(2)),
-            block_id: "b".into(),
-            kind,
-            attempt_number: n,
-            answer: Answer::Option("a".into()),
-            outcome,
-            grade: None,
-            answered_at: datetime!(2026-11-09 10:00 UTC),
-            created_at: datetime!(2026-11-09 10:00 UTC),
-        }
-    }
 
     #[test]
     fn flashcard_ratings_map_to_outcomes() {
@@ -298,34 +328,96 @@ mod tests {
     }
 
     #[test]
-    fn a_second_attempt_needs_a_retryable_kind_and_a_failed_first() {
-        let first_wrong = attempt(ExerciseKind::QuizMulti, 1, Outcome::Incorrect);
-        let first_ok = attempt(ExerciseKind::QuizMulti, 1, Outcome::Correct);
+    fn the_maximum_follows_kind_purpose_and_the_lessons_mode() {
+        use OpenAnswerPurpose::{Assessment, Diagnostic, Integrated, Practice, SurpriseCheck};
+        let max = Attempt::max_attempts;
+        assert_eq!(
+            max(ExerciseKind::OpenAnswer, Practice, TopicMode::Socratic),
+            4
+        );
+        for p in [Diagnostic, Assessment, SurpriseCheck, Integrated] {
+            assert_eq!(max(ExerciseKind::OpenAnswer, p, TopicMode::Socratic), 1);
+        }
+        assert_eq!(
+            max(ExerciseKind::OpenAnswer, Practice, TopicMode::Standard),
+            1
+        );
+        for k in [
+            ExerciseKind::QuizMulti,
+            ExerciseKind::FillBlank,
+            ExerciseKind::OrderSteps,
+        ] {
+            assert_eq!(max(k, Practice, TopicMode::Socratic), 2);
+            assert_eq!(max(k, Practice, TopicMode::Standard), 2);
+        }
+        for k in [ExerciseKind::QuizSingle, ExerciseKind::Flashcard] {
+            assert_eq!(max(k, Practice, TopicMode::Socratic), 1);
+        }
+    }
+
+    #[test]
+    fn socratic_practice_takes_four_attempts_and_refuses_a_fifth() {
         let check = Attempt::check_number;
-        assert_eq!(check(ExerciseKind::QuizMulti, 1, None), Ok(()));
+        assert_eq!(check(4, 1, None), Ok(()));
+        for n in 2..=4 {
+            assert_eq!(check(4, n, Some(Outcome::Incorrect)), Ok(()));
+            assert_eq!(check(4, n, Some(Outcome::Partial)), Ok(()));
+        }
         assert_eq!(
-            check(ExerciseKind::QuizMulti, 2, Some(first_wrong.outcome)),
-            Ok(())
+            check(4, 5, Some(Outcome::Incorrect)),
+            Err(AttemptRuleError::Limit)
+        );
+    }
+
+    #[test]
+    fn the_next_attempt_needs_a_previous_one_that_failed() {
+        let check = Attempt::check_number;
+        assert_eq!(check(4, 3, None), Err(AttemptRuleError::OutOfOrder));
+        assert_eq!(
+            check(4, 2, Some(Outcome::Correct)),
+            Err(AttemptRuleError::OutOfOrder)
         );
         assert_eq!(
-            check(ExerciseKind::QuizMulti, 2, Some(first_ok.outcome)),
-            Err(AttemptRuleError::FirstMissingOrCorrect)
+            check(4, 2, Some(Outcome::Pending)),
+            Err(AttemptRuleError::PreviousPending)
+        );
+        assert_eq!(check(4, 0, None), Err(AttemptRuleError::OutOfRange));
+    }
+
+    #[test]
+    fn standard_rules_are_unchanged() {
+        let check = Attempt::check_number;
+        let quiz = Attempt::max_attempts(
+            ExerciseKind::QuizMulti,
+            OpenAnswerPurpose::Practice,
+            TopicMode::Standard,
+        );
+        assert_eq!(check(quiz, 2, Some(Outcome::Incorrect)), Ok(()));
+        assert_eq!(
+            check(quiz, 2, Some(Outcome::Correct)),
+            Err(AttemptRuleError::OutOfOrder)
         );
         assert_eq!(
-            check(ExerciseKind::QuizMulti, 2, None),
-            Err(AttemptRuleError::FirstMissingOrCorrect)
+            check(quiz, 3, Some(Outcome::Incorrect)),
+            Err(AttemptRuleError::Limit)
+        );
+        let single = Attempt::max_attempts(
+            ExerciseKind::QuizSingle,
+            OpenAnswerPurpose::Practice,
+            TopicMode::Standard,
         );
         assert_eq!(
-            check(ExerciseKind::QuizSingle, 2, Some(first_wrong.outcome)),
-            Err(AttemptRuleError::NoSecondAttempt)
+            check(single, 2, Some(Outcome::Incorrect)),
+            Err(AttemptRuleError::Limit)
+        );
+        let open = Attempt::max_attempts(
+            ExerciseKind::OpenAnswer,
+            OpenAnswerPurpose::Practice,
+            TopicMode::Standard,
         );
         assert_eq!(
-            check(ExerciseKind::OpenAnswer, 2, Some(first_wrong.outcome)),
-            Err(AttemptRuleError::NoSecondAttempt)
-        );
-        assert_eq!(
-            check(ExerciseKind::QuizMulti, 3, None),
-            Err(AttemptRuleError::OutOfRange)
+            check(open, 2, Some(Outcome::Incorrect)),
+            Err(AttemptRuleError::Limit)
         );
     }
 

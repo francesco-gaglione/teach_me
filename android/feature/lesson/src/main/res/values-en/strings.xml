@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Top bar -->
     <string name="lesson_close">Close lesson</string>
     <string name="lesson_index_button">Contents, terms and sources</string>
@@ -446,4 +446,193 @@
     <string name="lessonreq_announce_ready_plain">Lesson ready. Open lesson available.</string>
     <string name="lessonreq_announce_failed_retry">Preparation interrupted. Retry available.</string>
     <string name="lessonreq_announce_failed">Preparation failed.</string>
+    <!-- Skill map (docs/design/screens/skill-map.md) -->
+    <string name="progress_switch_map">Map</string>
+    <string name="skillmap_unavailable_title">The map appears after the research</string>
+    <string name="skillmap_unavailable_body">Once I have found the sources I break the topic into skills: you will see them here, and you can confirm them before you start.</string>
+    <string name="skillmap_loading_a11y">Skill map</string>
+    <string name="skillmap_loading_slow">Still loading…</string>
+    <string name="skillmap_error_title">I can\'t load the map.</string>
+    <string name="skillmap_error_prepare">I can\'t prepare the map.</string>
+    <string name="skillmap_retry">Try again</string>
+    <string name="skillmap_retrying">Trying again…</string>
+    <string name="skillmap_refresh_failed">I can\'t update the map.</string>
+    <string name="skillmap_generating_title">Breaking the topic into skills…</string>
+    <string name="skillmap_generating_body">It usually takes a few minutes. You can leave the app.</string>
+    <string name="skillmap_regenerating_title">Updating the skills after the mission change.</string>
+    <string name="skillmap_job_failed_title">I couldn\'t break the topic into skills</string>
+    <string name="skillmap_job_failed_body">You can try again: the research stays as it is.</string>
+    <string name="skillmap_job_failed_details">Details</string>
+
+    <!-- Proposal (the confirmation screen comes with its own stage) -->
+    <string name="skillmap_proposal_title">Skill proposal</string>
+    <plurals name="skillmap_proposal_branches">
+        <item quantity="one">%1$d branch</item>
+        <item quantity="other">%1$d branches</item>
+    </plurals>
+    <plurals name="skillmap_proposal_skills">
+        <item quantity="one">%1$d skill</item>
+        <item quantity="other">%1$d skills</item>
+    </plurals>
+    <string name="skillmap_proposal_body_tree">I broke the topic into %1$s and %2$s. The diagnosis and the lessons follow this list, branch by branch, in the proposed order.</string>
+    <string name="skillmap_proposal_body_flat">I broke the topic into %1$s. The diagnosis and the lessons follow this list.</string>
+    <string name="skillmap_unconfirmed_title">List not confirmed</string>
+    <string name="skillmap_unconfirmed_body">Here it only keeps track of what you demonstrate. You confirm it if you turn on Socratic mode.</string>
+    <string name="skillmap_unconfirmed_settings">Topic settings</string>
+    <string name="skillmap_proposal_confirm">Confirm the skills</string>
+    <string name="skillmap_proposal_confirming">Confirming…</string>
+    <string name="skillmap_proposal_after">After you confirm, the diagnosis of the first branch starts.</string>
+    <string name="skillmap_proposal_after_flat">After you confirm, the diagnosis starts.</string>
+    <string name="skillmap_proposal_change">I want to change something</string>
+    <string name="skillmap_proposal_failed_title">I could not confirm the skills</string>
+    <string name="skillmap_proposal_branch_a11y">Branch %1$d: %2$s. %3$s.</string>
+    <string name="skillmap_toast_confirmed">Skills confirmed.</string>
+    <string name="skillmap_toast_next_step">Go to the next step</string>
+    <string name="skillmap_toast_changed">The proposal changed: here is the updated list.</string>
+    <string name="skillmap_toast_already">The skills are already confirmed.</string>
+
+    <!-- Header, summary -->
+    <string name="skillmap_mode_socratic">Socratic mode · Target: level %1$d</string>
+    <string name="skillmap_mode_standard">Standard mode · Target: level %1$d</string>
+    <string name="skillmap_change">Change</string>
+    <string name="skillmap_how_it_works">How the method works</string>
+    <string name="skillmap_pane_mode_socratic">Socratic</string>
+    <string name="skillmap_pane_mode_standard">Standard</string>
+    <string name="skillmap_pane_target">Target: level %1$d</string>
+    <string name="skillmap_pane_modes_title">Mode and target</string>
+    <string name="skillmap_summary_label">Your skills</string>
+    <string name="skillmap_percent">%1$d%%</string>
+    <string name="skillmap_percent_a11y" tools:ignore="PluralsCandidate">%1$d percent of the target</string>
+    <string name="skillmap_summary_caption">Percentage of your target (level %1$d).</string>
+    <string name="skillmap_all_at_target">All skills are at level %1$d.</string>
+    <string name="skillmap_estimates_note">Levels marked «about» are an estimate from your past lessons. A short diagnosis confirms them.</string>
+    <string name="skillmap_order_socratic">Order of the path.</string>
+    <string name="skillmap_order_standard">Proposed order, you can follow it or not.</string>
+
+    <!-- Completion (skill-map.md section 3.6) -->
+    <string name="skillmap_completed_title">Topic completed</string>
+    <string name="skillmap_completed_body">You have shown every skill. Reviews will keep them in shape.</string>
+    <string name="skillmap_completed_passed">You passed the final assessment.</string>
+    <string name="skillmap_recheck_title">To verify again</string>
+    <string name="skillmap_recheck_body">Some skills have dropped below the target. Once you have brought them back up, a new final assessment confirms the topic.</string>
+    <string name="skillmap_recheck_body_standard">Some skills have dropped below the target. Once you have brought them back up, a new final assessment confirms the topic, or you bring every skill back to the target.</string>
+
+    <!-- Levels -->
+    <string name="skill_level_0">You don\'t know it</string>
+    <string name="skill_level_1">You have heard of it</string>
+    <string name="skill_level_2">You can follow it</string>
+    <string name="skill_level_3">You can do it with help</string>
+    <string name="skill_level_4">You can do it alone</string>
+    <string name="skill_level_5">You can teach it</string>
+    <string name="skillmap_level_line">Level %1$d · %2$s</string>
+    <string name="skillmap_level_line_estimated">About level %1$d · %2$s</string>
+    <string name="skillmap_level_line_at_target">%1$s · at target</string>
+    <string name="skillmap_not_placed">To be assessed in the diagnosis</string>
+    <string name="skillmap_estimated_note">Estimated level: the diagnosis will confirm it.</string>
+    <string name="skillmap_peak_note">You were once at level %1$d.</string>
+    <string name="skillmap_row_a11y">%1$s. Level %2$d of %3$d: %4$s.</string>
+    <string name="skillmap_row_a11y_above">%1$s. Level %2$d: %3$s.</string>
+    <string name="skillmap_row_a11y_not_placed">%1$s. To be assessed in the diagnosis.</string>
+    <string name="skillmap_row_a11y_at_target">At target.</string>
+    <string name="skillmap_row_a11y_estimated">Estimated level.</string>
+    <string name="skillmap_row_details">Details</string>
+
+    <!-- Branches -->
+    <string name="skillmap_branch_not_started">Not started</string>
+    <string name="skillmap_branch_diagnosing">Diagnosis in progress</string>
+    <string name="skillmap_branch_learning">Studying</string>
+    <string name="skillmap_branch_assessment_ready">Assessment ready</string>
+    <string name="skillmap_branch_passed">Passed</string>
+    <string name="skillmap_branch_reinforce">To reinforce: %1$s</string>
+    <string name="skillmap_branch_open">Open the branch</string>
+    <string name="skillmap_branch_close">Close the branch</string>
+    <string name="skillmap_branch_state_open">Open</string>
+    <string name="skillmap_branch_state_closed">Closed</string>
+    <string name="skillmap_branch_a11y" tools:ignore="PluralsCandidate">Branch %1$d: %2$s. %3$s. %4$d percent of the target.</string>
+    <string name="skillmap_branch_a11y_reinforce">To reinforce: %1$s.</string>
+    <string name="skillmap_retired_title">Skills no longer on the path (%1$d)</string>
+    <string name="skillmap_retired_note">Removed with a mission change. The level stays recorded.</string>
+
+    <!-- Skill sheet and legend -->
+    <string name="skillmap_sheet_percent">%1$d%% of the target</string>
+    <string name="skillmap_sheet_close">Close</string>
+    <string name="skillmap_legend_title">Levels</string>
+    <string name="skillmap_legend_target">%1$d %2$s · target</string>
+    <string name="skillmap_legend_line">%1$d %2$s</string>
+    <string name="skillmap_legend_rule">The level drops by one after a wrong closed-book check, at most once a day; two checks on different days bring it back up.</string>
+    <string name="skillmap_legend_button">What the levels mean</string>
+
+    <!-- Final assessment (skill-map.md section 6) -->
+    <string name="skillmap_final_title">Final assessment</string>
+    <string name="skillmap_final_locked">It unlocks when every skill is at level %1$d.</string>
+    <string name="skillmap_final_locked_branches">First you pass the assessment of every branch.</string>
+    <string name="skillmap_final_optional">Optional: the topic also completes without it, once every skill is at the target.</string>
+    <string name="skillmap_final_available_tree">Every skill is at the target. One question per branch on its weakest skill, plus a problem that puts them together.</string>
+    <string name="skillmap_final_available_flat">Every skill is at the target. One question per skill, plus a problem that puts them together.</string>
+    <string name="skillmap_final_available_standard">Optional.</string>
+    <string name="skillmap_final_next_step">Go to the next step</string>
+    <string name="skillmap_final_cooldown">You can repeat it %1$s.</string>
+    <string name="skillmap_final_cooldown_note">It repeats once the skills are back at the target. Meanwhile the lessons focus on the ones to reinforce.</string>
+    <string name="skillmap_final_passed">Passed.</string>
+    <string name="skillmap_final_passed_note">If two or more skills dropped below the target, the topic would go back to «to verify again».</string>
+    <string name="skillmap_when_today">today at %1$s</string>
+    <string name="skillmap_when_tomorrow">tomorrow at %1$s</string>
+    <string name="skillmap_when_date">on %1$s at %2$s</string>
+
+    <!-- Next step (next-step.md) -->
+    <string name="nextstep_eyebrow">Next step</string>
+    <string name="nextstep_error_title">I can\'t read the next step.</string>
+    <string name="nextstep_map_link">See the skill map</string>
+    <string name="nextstep_unknown_reason">Update the app to see the next step.</string>
+    <string name="nextstep_none_title">No skills to learn</string>
+    <string name="nextstep_none_body">This topic has no active skills. Look at the map to see what changed.</string>
+    <string name="nextstep_skills_generating_title">I\'m breaking the topic down into skills</string>
+    <string name="nextstep_skills_generating_reason">Before starting I prepare the list of what you have to learn. You can leave the app.</string>
+    <string name="nextstep_confirm_title">Confirm the skills to learn</string>
+    <string name="nextstep_confirm_reason">I broke the topic down into skills. Look at them and confirm them: then the diagnosis starts.</string>
+    <string name="nextstep_confirm_action">See the skills</string>
+    <string name="nextstep_reviews_title">Review first</string>
+    <plurals name="nextstep_reviews_reason">
+        <item quantity="one">You have %1$d card to review on this topic: recalling it now makes it stick. The next lesson unlocks afterwards.</item>
+        <item quantity="other">You have %1$d cards to review on this topic: recalling them now makes them stick. The next lesson unlocks afterwards.</item>
+    </plurals>
+    <string name="nextstep_reviews_action">Review now</string>
+    <string name="nextstep_recheck_title">Continue with the Tutor</string>
+    <string name="nextstep_recheck_reason">The Tutor has a question for you, in the chat.</string>
+    <string name="nextstep_go_to_chat">Go to the chat</string>
+    <string name="nextstep_lesson_generating_title">I\'m preparing the next lesson</string>
+    <string name="nextstep_completed_title">Topic completed</string>
+    <string name="nextstep_completed_reason">You showed every skill and passed the final assessment. Reviews will keep them trained.</string>
+    <string name="nextstep_completed_map">See the map</string>
+    <string name="nextstep_completed_tutor">Talk to the Tutor</string>
+    <string name="nextstep_settings">Topic settings</string>
+    <string name="nextstep_diagnostic_title">Diagnosis</string>
+    <string name="nextstep_diagnostic_title_branch">Diagnosis: %1$s</string>
+    <string name="nextstep_diagnostic_reason">Before explaining anything, let\'s see what you already know: a few questions, from the easiest to the hardest. It is not to judge you, it is to start from the right point.</string>
+    <string name="nextstep_lesson_title">Next lesson</string>
+    <string name="nextstep_lesson_reason_branch">I choose it: it focuses on the skills of the branch «%1$s» that are not at the target yet.</string>
+    <string name="nextstep_lesson_reason">I choose it: it focuses on the skills that are not at the target yet.</string>
+    <string name="nextstep_branch_assessment_title">Branch assessment</string>
+    <string name="nextstep_branch_assessment_title_branch">Assessment of the branch «%1$s»</string>
+    <string name="nextstep_branch_assessment_reason">Every skill of the branch is at the target. One open question per skill, no follow-ups. Every right answer counts as evidence, even if the assessment is not passed.</string>
+    <string name="nextstep_cooldown_title">Assessment to repeat</string>
+    <string name="nextstep_cooldown_reason">You can repeat it %1$s. The time between two attempts helps it stick.</string>
+    <string name="nextstep_cooldown_reason_unknown">You can repeat it later. The time between two attempts helps it stick.</string>
+    <string name="nextstep_final_title">Final assessment</string>
+    <string name="nextstep_final_reason">Every skill is at the target. Last step: one question per branch on its weakest skill, and a problem that puts them together.</string>
+    <string name="nextstep_final_reason_flat">Every skill is at the target. Last step: one question per skill and a problem that puts them together.</string>
+    <string name="nextstep_final_recheck_reason">Some skills had dropped and are now back at the target. To confirm the topic again a new final assessment is needed.</string>
+    <string name="nextstep_via_heading">How do you want to do it?</string>
+    <string name="nextstep_via_chat">In the chat</string>
+    <string name="nextstep_via_chat_hint">Questions that adapt</string>
+    <string name="nextstep_via_lesson">As a lesson</string>
+    <string name="nextstep_via_lesson_resume">Resume as a lesson</string>
+    <string name="nextstep_via_lesson_hint">Fixed questions</string>
+    <string name="nextstep_via_last">Last choice</string>
+    <string name="nextstep_via_change_lesson">Change: as a lesson</string>
+    <string name="nextstep_via_change_lesson_resume">Change: resume the lesson</string>
+    <string name="nextstep_via_change_chat">Change: in the chat</string>
+    <string name="nextstep_via_a11y">%1$s: %2$s.</string>
+    <string name="nextstep_via_a11y_last">%1$s: %2$s. Last choice.</string>
+    <string name="nextstep_escape_line">Prefer to choose yourself?</string>
 </resources>

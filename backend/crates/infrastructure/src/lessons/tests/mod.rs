@@ -100,6 +100,7 @@ pub(super) fn generated(env: &Env, n: u128) -> GeneratedLesson {
         job_id: JobId::new(uid(0x200 + n)),
         meta: LessonMeta::from_document(&document()).unwrap(),
         mission_version: 2,
+        tutoring_mode: domain::TopicMode::Standard,
         document: document(),
         plan: json!({"objective": "Saper compensare."}),
         component_requests: vec![ComponentRequest {

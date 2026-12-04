@@ -937,6 +937,7 @@ mod tests {
         assert_eq!(roles[&LlmRole::Tutor].model, "claude-sonnet-5-5");
         assert_eq!(roles[&LlmRole::Planner].model, "claude-opus-5-5");
         assert_eq!(roles[&LlmRole::Grader].model, "claude-haiku-5-5");
+        assert_eq!(roles[&LlmRole::Skills].model, "claude-sonnet-5-5");
         assert!(c.llm.anthropic.api_key.is_none());
         assert_eq!(c.llm.anthropic.base_url, "https://api.anthropic.com");
         assert_eq!(c.llm.tutor_history_token_budget, 8000);
@@ -1076,6 +1077,11 @@ mod tests {
         let generator = &c.llm.anthropic.roles[&LlmRole::Generator];
         assert_eq!(generator.effort.as_deref(), Some("low"));
         assert_eq!(generator.max_output_tokens, 32_000);
+        // The decomposition has its own entry, so it can change model alone.
+        assert_eq!(
+            c.llm.anthropic.roles[&LlmRole::Skills].model,
+            "claude-sonnet-5-5"
+        );
         let example = include_str!("../../../config/teach_me.example.toml");
         assert!(example.contains("max_output_tokens = 32000"));
         assert!(example.contains("effort = \"low\""));

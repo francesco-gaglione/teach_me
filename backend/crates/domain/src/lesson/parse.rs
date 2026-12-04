@@ -10,9 +10,11 @@ use uuid::Uuid;
 use super::inline::{InlineScan, MarkdownProblem, count_words, scan_inline};
 use super::model::{
     Block, BlockKind, DiagramEdge, DiagramLayout, GlossaryEntry, LessonDocument, LessonErrorCode,
-    LessonIssue, MdField, QuizOption, SourceEntry, pointer_escape, show,
+    LessonIssue, MdField, OpenAnswerDifficulty, OpenAnswerProbe, OpenAnswerPurpose, QuizOption,
+    SourceEntry, pointer_escape, show,
 };
 use crate::ids::parse_uuid;
+use crate::skill::SkillKey;
 
 type Obj = Map<String, Value>;
 
@@ -65,6 +67,35 @@ pub const BLOCK_TYPES: &[&str] = &[
     "ask_agent",
     "missing_component",
     "diagram",
+    "prediction",
+];
+
+/// Blocks that accept `skill` (contract §11.1).
+const EXERCISES: &[&str] = &[
+    "quiz_single",
+    "quiz_multi",
+    "fill_blank",
+    "order_steps",
+    "flashcard",
+    "open_answer",
+];
+
+/// Kept out of `block_fields`: the catalog test counts the quoted names
+/// left of each `=>` there.
+const QUIZ_FIELDS: &[&str] = &[
+    "code", "question", "options", "correct", "required", "skill",
+];
+const OPEN_ANSWER_FIELDS: &[&str] = &[
+    "code",
+    "question",
+    "max_chars",
+    "rubric",
+    "rubric_points",
+    "required",
+    "skill",
+    "purpose",
+    "difficulty",
+    "probe",
 ];
 
 /// Type-specific fields of each catalog block; `None` for unknown types.
@@ -75,17 +106,18 @@ fn block_fields(ty: &str) -> Option<&'static [&'static str]> {
         "callout" => &["variant", "title", "text"],
         "code" => &["language", "code", "caption", "highlight_lines"],
         "glossary_term" => &["key"],
-        "quiz_single" | "quiz_multi" => &["code", "question", "options", "correct", "required"],
-        "fill_blank" => &["text", "blanks", "feedback", "required"],
-        "order_steps" => &["prompt", "steps", "feedback", "required"],
-        "flashcard" => &["code", "front", "back", "required"],
-        "open_answer" => &["code", "question", "max_chars", "rubric", "required"],
+        "quiz_single" | "quiz_multi" => QUIZ_FIELDS,
+        "fill_blank" => &["text", "blanks", "feedback", "required", "skill"],
+        "order_steps" => &["prompt", "steps", "feedback", "required", "skill"],
+        "flashcard" => &["code", "front", "back", "required", "skill"],
+        "open_answer" => OPEN_ANSWER_FIELDS,
         "checklist" => &["title", "items"],
         "primary_source" => &["source", "why"],
         "lesson_link" => &["lesson_id", "label"],
         "ask_agent" => &["label", "prompt_hint"],
         "missing_component" => &["wanted", "purpose", "fallback"],
         "diagram" => &["layout", "title", "nodes", "edges", "caption", "alt"],
+        "prediction" => &["prompt"],
         _ => return None,
     })
 }
@@ -124,6 +156,45 @@ impl Parser {
                 format!("Il campo '{}' non è previsto.", show(key)),
             );
         }
+    }
+
+    /// Optional string field restricted to `choices`; `None` when absent or
+    /// invalid (the latter is a `schema` issue).
+    fn choice<T: Copy>(
+        &mut self,
+        o: &Obj,
+        path: &str,
+        key: &str,
+        choices: &[(&str, T)],
+    ) -> Option<T> {
+        let v = o.get(key)?;
+        if let Some(found) = v
+            .as_str()
+            .and_then(|s| choices.iter().find(|(name, _)| *name == s))
+        {
+            return Some(found.1);
+        }
+        let names: Vec<String> = choices.iter().map(|(n, _)| format!("'{n}'")).collect();
+        self.schema(
+            &format!("{path}/{key}"),
+            format!("Il campo '{key}' deve essere uno tra {}.", names.join(", ")),
+        );
+        None
+    }
+
+    /// Optional `skill` (contract §11.1): a key `[a-z0-9_]{1,40}`. Whether it
+    /// is a skill of the Topic is a Validator rule (§11.4), not checked here.
+    fn skill(&mut self, o: &Obj, path: &str) -> Option<SkillKey> {
+        let v = o.get("skill")?;
+        let key = v.as_str().and_then(|s| SkillKey::parse(s).ok());
+        if key.is_none() {
+            self.schema(
+                &format!("{path}/skill"),
+                "Il campo 'skill' deve essere una chiave di abilità: da 1 a 40 caratteri tra a-z, 0-9 e _."
+                    .into(),
+            );
+        }
+        key
     }
 
     fn issue(&mut self, path: &str, code: LessonErrorCode, message: String) {
@@ -542,6 +613,7 @@ impl Parser {
             path,
             id,
             kind: BlockKind::Malformed,
+            skill: None,
         };
         let Some(o) = self.object(v, &path, "Il blocco") else {
             return malformed(path, String::new());
@@ -563,6 +635,7 @@ impl Parser {
                     path,
                     id: String::new(),
                     kind: BlockKind::Unknown,
+                    skill: None,
                 };
             }
             if ty == "missing_component" && nested {
@@ -577,6 +650,7 @@ impl Parser {
                     kind: BlockKind::MissingComponent {
                         fallback: Vec::new(),
                     },
+                    skill: None,
                 };
             }
         }
@@ -609,7 +683,17 @@ impl Parser {
             Some(k) => k,
             None => BlockKind::Unknown, // unreachable: unknown types return early
         };
-        Block { path, id, kind }
+        let skill = if EXERCISES.contains(&ty) {
+            self.skill(o, &path)
+        } else {
+            None
+        };
+        Block {
+            path,
+            id,
+            kind,
+            skill,
+        }
     }
 
     /// `None` when `ty` is not in the catalog.
@@ -735,10 +819,62 @@ impl Parser {
                 self.exercise_code(o, p);
                 self.md(o, p, "question", (1, 400), true, false);
                 self.int(o, p, "max_chars", (50, 2000), false);
-                self.string(o, p, "rubric", (1, 1500), true);
+                // Which of the two is required depends on `purpose` (§11.4,
+                // Validator rule): here only their shape is checked.
+                self.string(o, p, "rubric", (1, 1500), false);
+                self.strings(o, p, "rubric_points", (2, 6), (1, 200), false);
+                // The enum values are the ones of the JSON schema. The rule
+                // "difficulty only with purpose = diagnostic" is §11.4 (stage 2).
+                let purpose = self
+                    .choice(
+                        o,
+                        p,
+                        "purpose",
+                        &[
+                            ("practice", OpenAnswerPurpose::Practice),
+                            ("diagnostic", OpenAnswerPurpose::Diagnostic),
+                            ("assessment", OpenAnswerPurpose::Assessment),
+                            ("surprise_check", OpenAnswerPurpose::SurpriseCheck),
+                            ("integrated", OpenAnswerPurpose::Integrated),
+                        ],
+                    )
+                    .unwrap_or_default();
+                let difficulty = self.choice(
+                    o,
+                    p,
+                    "difficulty",
+                    &[
+                        ("easy", OpenAnswerDifficulty::Easy),
+                        ("medium", OpenAnswerDifficulty::Medium),
+                        ("hard", OpenAnswerDifficulty::Hard),
+                    ],
+                );
+                let probe = self
+                    .choice(
+                        o,
+                        p,
+                        "probe",
+                        &[
+                            ("standard", OpenAnswerProbe::Standard),
+                            ("edge_case", OpenAnswerProbe::EdgeCase),
+                            ("teach_back", OpenAnswerProbe::TeachBack),
+                        ],
+                    )
+                    .unwrap_or_default();
                 BlockKind::OpenAnswer {
                     required: self.required_flag(o, p),
+                    purpose,
+                    difficulty,
+                    probe,
+                    has_rubric: o.contains_key("rubric"),
+                    has_rubric_points: o.contains_key("rubric_points"),
                 }
+            }
+            "prediction" => {
+                // Not prose (like `checklist` items): the schema gives no
+                // reading-time weight to a prompt the learner answers alone.
+                self.md(o, p, "prompt", (1, 400), true, false);
+                BlockKind::Prediction
             }
             "checklist" => {
                 self.string(o, p, "title", (1, 80), false);

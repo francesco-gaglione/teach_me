@@ -142,7 +142,15 @@ impl App {
             )
             .await;
         assert_eq!(t.status, StatusCode::CREATED, "{}", t.body);
-        t.body["id"].as_str().unwrap().to_owned()
+        let topic = t.body["id"].as_str().unwrap().to_owned();
+        // Lessons are requested freely in standard mode; the socratic path
+        // (a lesson only when it is the next step) has its own tests.
+        sqlx::query("UPDATE topics SET tutoring_mode = 'standard' WHERE id = ?")
+            .bind(&topic)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        topic
     }
 
     /// The state a topic has after the mission and the research: `ready`,
@@ -213,7 +221,7 @@ fn plan() -> String {
     json!({
         "title": "Gli stop", "objective": "Saper compensare uno stop.", "why_now": "La mission lo chiede.",
         "estimated_minutes": 8, "prerequisites": [],
-        "concepts": [{"name": "Stop", "key_point": "Uno stop raddoppia la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Compensazione", "key_point": "Uno stop si ridà.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Tempo", "key_point": "Il tempo dimezza la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Diaframma", "key_point": "Il diaframma regola la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
+        "concepts": [{"name": "Stop", "skill_key": null, "key_point": "Uno stop raddoppia la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Compensazione", "skill_key": null, "key_point": "Uno stop si ridà.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Tempo", "skill_key": null, "key_point": "Il tempo dimezza la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}, {"name": "Diaframma", "skill_key": null, "key_point": "Il diaframma regola la luce.", "example": "Un caso con valori.", "steps": ["primo passaggio", "secondo passaggio"], "pitfall": ""}],
         "terms": {"introduce": [], "reuse": []},
         "primary_source_id": Uuid::from_u128(RESOURCE).to_string(),
         "other_source_ids": [],
@@ -237,7 +245,7 @@ fn attempt(block: &str, answer: Value, outcome: Option<&str>) -> Value {
 
 #[tokio::test]
 async fn a_lesson_from_generation_to_the_learning_record() {
-    let grade = json!({"verdict": "partial", "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": null}).to_string();
+    let grade = json!({"verdict": "partial", "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": null, "follow_up": {"number": 1, "question": "E se cambiasse il tempo?"}, "explained": false, "points_met": null}).to_string();
     let recorder = json!({
         "records": [{"kind": "demonstrated", "title": "Compensare uno stop", "body": "Hai scelto la compensazione senza rumore.",
             "evidence": "Hai risposto bene.", "evidence_blocks": ["q1"], "supersedes": []}],
@@ -287,6 +295,13 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
     assert_eq!(job["result"]["lesson_number"], 1);
     let lesson_id = job["result"]["lesson_id"].as_str().unwrap().to_owned();
+    // This test grades with follow-ups, a socratic lesson's behaviour; the
+    // helper made the topic standard so the lesson could be requested.
+    sqlx::query("UPDATE lessons SET tutoring_mode = 'socratic' WHERE id = ?")
+        .bind(&lesson_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
 
     let list = app.get(&format!("/api/v1/topics/{topic}/lessons")).await;
     assert_eq!(list.body["items"].as_array().unwrap().len(), 1);
@@ -348,6 +363,11 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     assert_eq!(r.body["attempts"][0]["outcome"], "correct");
     assert_eq!(r.body["attempts"][1]["outcome"], "partial");
     assert_eq!(r.body["attempts"][1]["grade"]["verdict"], "partial");
+    assert_eq!(
+        r.body["attempts"][1]["grade"]["follow_up"],
+        json!({"number": 1, "question": "E se cambiasse il tempo?"})
+    );
+    assert_eq!(r.body["attempts"][1]["grade"]["explained"], false);
 
     // Validation errors name the field.
     let bad = app
@@ -1100,4 +1120,321 @@ async fn the_lesson_view_carries_the_language_of_its_topic() {
     let view = app.get(&format!("/api/v1/lessons/{lesson}")).await;
     assert_eq!(view.status, StatusCode::OK);
     assert_eq!(view.body["language"], "en");
+}
+
+fn socratic_grade(verdict: &str, follow_up: Option<(u8, &str)>, explained: bool) -> Vec<Step> {
+    say(&json!({"verdict": verdict, "feedback": "Manca ancora il perché.", "misconception": null,
+        "follow_up": follow_up.map(|(number, question)| json!({"number": number, "question": question})),
+        "explained": explained, "points_met": null})
+    .to_string())
+}
+
+fn open_attempt(number: u8, text: &str) -> Value {
+    json!({"attempts": [{"block_id": "oa1", "attempt_number": number, "answer": {"text": text},
+        "answered_at": "2026-11-09T15:08:40.000Z"}]})
+}
+
+/// A generated lesson of a topic in `mode`; the scripts after the plan and the
+/// document are the Grader's answers, in order.
+async fn lesson_in_mode(mode: &str, grades: Vec<Vec<Step>>) -> (App, String) {
+    let mut scripts = vec![say(&plan()), say(&document())];
+    scripts.extend(grades);
+    let app = App::new(scripts).await;
+    let topic = app.topic("F").await;
+    app.make_ready(&topic).await;
+    let r = app
+        .post(&format!("/api/v1/topics/{topic}/lessons"), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
+    let lesson = job["result"]["lesson_id"].as_str().unwrap().to_owned();
+    // A socratic lesson is only generated on the lesson step, which needs a
+    // whole skill map: the lesson is generated in standard mode and the mode
+    // is set afterwards, on the lesson (it snapshots it) and on the topic.
+    sqlx::query("UPDATE lessons SET tutoring_mode = ? WHERE id = ?")
+        .bind(mode)
+        .bind(&lesson)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let r = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/topics/{topic}"),
+            Some(json!({"tutoring_mode": mode})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    (app, lesson)
+}
+
+#[tokio::test]
+async fn a_socratic_open_answer_takes_four_attempts_with_follow_ups() {
+    let (app, lesson) = lesson_in_mode(
+        "socratic",
+        vec![
+            socratic_grade("incorrect", Some((1, "Cosa succede al tempo?")), false),
+            socratic_grade("incorrect", Some((1, "Cosa succede al tempo?")), false),
+            socratic_grade("partial", Some((2, "E al diaframma?")), false),
+            socratic_grade("incorrect", Some((3, "Quanti stop sono?")), false),
+            socratic_grade("incorrect", None, true),
+        ],
+    )
+    .await;
+    let path = format!("/api/v1/lessons/{lesson}/attempts");
+    let error_of = |r: &Res| {
+        (
+            r.status,
+            r.body["error"]["code"].as_str().map(str::to_owned),
+            r.body["error"]["details"].clone(),
+        )
+    };
+
+    let r = app.post(&path, open_attempt(1, "boh")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["attempts"][0]["grade"]["follow_up"]["number"], 1);
+
+    // Attempt 3 without attempt 2.
+    let r = app.post(&path, open_attempt(3, "x")).await;
+    assert_eq!(
+        error_of(&r),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("validation_failed".into()),
+            json!([{"field": "attempts[0].attempt_number", "issue": "out_of_order"}])
+        )
+    );
+
+    // Attempt 1 still pending: attempt 2 is a 409, re-sending attempt 1 grades it.
+    sqlx::query(
+        "UPDATE attempts SET outcome = 'pending', grade_verdict = NULL, grade_feedback = NULL, \
+         grade_follow_up_number = NULL, grade_follow_up_question = NULL WHERE attempt_number = 1",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let r = app.post(&path, open_attempt(2, "x")).await;
+    assert_eq!(
+        (r.status, r.body["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("attempt_pending"))
+    );
+    let r = app.post(&path, open_attempt(1, "boh")).await;
+    assert_eq!(r.body["attempts"][0]["outcome"], "incorrect", "{}", r.body);
+
+    let r = app.post(&path, open_attempt(2, "il tempo")).await;
+    assert_eq!(r.body["attempts"][0]["outcome"], "partial", "{}", r.body);
+    assert_eq!(r.body["attempts"][0]["grade"]["follow_up"]["number"], 2);
+    let r = app.post(&path, open_attempt(3, "e il diaframma")).await;
+    assert_eq!(r.body["attempts"][0]["grade"]["follow_up"]["number"], 3);
+    let r = app.post(&path, open_attempt(4, "non so")).await;
+    assert_eq!(r.body["attempts"][0]["grade"]["explained"], true);
+    assert_eq!(r.body["attempts"][0]["grade"]["follow_up"], Value::Null);
+
+    let r = app.post(&path, open_attempt(5, "ancora")).await;
+    assert_eq!(
+        error_of(&r),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("validation_failed".into()),
+            json!([{"field": "attempts[0].attempt_number", "issue": "attempt_limit"}])
+        )
+    );
+
+    // The Grader saw the mode and the earlier attempts: the last call's
+    // context lists the three before it, with the follow-ups.
+    {
+        let calls = app.llm.requests.lock().unwrap();
+        let last = &calls.last().unwrap().system[1].text;
+        assert!(last.contains("socratic_practice"), "{last}");
+        assert!(
+            last.contains("il tempo") && last.contains("E al diaframma?"),
+            "{last}"
+        );
+    }
+
+    // Restored with the lesson.
+    let view = app.get(&format!("/api/v1/lessons/{lesson}")).await;
+    let attempts = view.body["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 4);
+    assert_eq!(
+        attempts[1]["grade"]["follow_up"]["question"],
+        "E al diaframma?"
+    );
+    assert_eq!(attempts[3]["grade"]["explained"], true);
+}
+
+#[tokio::test]
+async fn a_standard_open_answer_keeps_one_attempt() {
+    let (app, lesson) = lesson_in_mode(
+        "standard",
+        vec![socratic_grade("incorrect", Some((1, "ignorato")), false)],
+    )
+    .await;
+    let path = format!("/api/v1/lessons/{lesson}/attempts");
+    let r = app.post(&path, open_attempt(1, "boh")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["attempts"][0]["outcome"], "incorrect");
+    assert_eq!(
+        r.body["attempts"][0]["grade"]["follow_up"],
+        Value::Null,
+        "no follow-up outside socratic practice"
+    );
+    let r = app.post(&path, open_attempt(2, "boh")).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.body["error"]["details"],
+        json!([{"field": "attempts[0].attempt_number", "issue": "attempt_limit"}])
+    );
+}
+
+/// Confirms a four-skill decomposition of the lesson's topic through the API
+/// and ties the lesson's `q1` and `oa1` blocks to the skill `stops`.
+async fn skill_the_lesson(app: &App, lesson: &str) -> String {
+    use domain::{
+        SkillDraft, SkillRepository, SkillTree, SkillsStamps, SkillsState, TopicId,
+        TopicRepository, TopicTitle, UserId,
+    };
+    use infrastructure::{SqliteSkillRepository, SqliteTopicRepository};
+
+    let (topic, document): (String, String) =
+        sqlx::query_as("SELECT topic_id, document FROM lessons WHERE id = ?")
+            .bind(lesson)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let mut doc: Value = serde_json::from_str(&document).unwrap();
+    for block in doc["blocks"].as_array_mut().unwrap() {
+        if block["id"] == "q1" || block["id"] == "oa1" {
+            block["skill"] = json!("stops");
+        }
+    }
+    sqlx::query("UPDATE lessons SET document = ? WHERE id = ?")
+        .bind(doc.to_string())
+        .bind(lesson)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let id = TopicId::new(topic.parse().unwrap());
+    let draft = |key: &str| SkillDraft {
+        key: key.into(),
+        name: format!("Skill {key}"),
+        description: "What it is".into(),
+    };
+    let tree = SkillTree::flat(
+        &TopicTitle::parse("Fotografia").unwrap(),
+        ["stops", "iso", "aperture", "shutter"].map(draft).to_vec(),
+    )
+    .unwrap();
+    SqliteSkillRepository::new(app.pool.clone())
+        .replace_tree(UserId::OWNER, id, tree.branches())
+        .await
+        .unwrap();
+    let at = datetime!(2026-11-08 10:00:00 UTC);
+    assert!(
+        SqliteTopicRepository::new(app.pool.clone())
+            .transition_skills_state(
+                UserId::OWNER,
+                id,
+                SkillsState::None,
+                SkillsState::Proposed,
+                SkillsStamps {
+                    version: Some(1),
+                    proposed_at: Some(at),
+                    confirmed_at: None,
+                },
+                at,
+            )
+            .await
+            .unwrap()
+    );
+    let r = app
+        .post(
+            &format!("/api/v1/topics/{topic}/skills/confirm"),
+            json!({"version": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    topic
+}
+
+/// (skill, source, recall, result, attempt id) of every evidence row.
+async fn evidence_rows(app: &App) -> Vec<(String, String, String, String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT skill_key, source, recall, result, attempt_id FROM skill_evidence ORDER BY created_at, id",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap()
+}
+
+// These two fail if `.with_evidence(...)` is dropped from the wiring in
+// `state.rs`: the unit tests build the services by hand and would not notice.
+#[tokio::test]
+async fn a_correct_answer_on_a_skilled_block_writes_one_evidence_row_through_the_app() {
+    let (app, lesson) =
+        lesson_in_mode("socratic", vec![socratic_grade("correct", None, false)]).await;
+    skill_the_lesson(&app, &lesson).await;
+    let path = format!("/api/v1/lessons/{lesson}/attempts");
+
+    let r = app.post(&path, open_attempt(1, "il tempo")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["attempts"][0]["outcome"], "correct");
+    let attempt_id = r.body["attempts"][0]["id"].as_str().map(str::to_owned);
+    let rows = evidence_rows(&app).await;
+    assert_eq!(
+        rows,
+        vec![(
+            "stops".to_owned(),
+            "exercise".to_owned(),
+            "unprompted".to_owned(),
+            "pass".to_owned(),
+            attempt_id
+        )]
+    );
+
+    // The app resends its queue: the attempt is graded, no second row.
+    let r = app.post(&path, open_attempt(1, "il tempo")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(evidence_rows(&app).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_attempt_graded_at_completion_writes_its_evidence_through_the_app() {
+    let recorder = json!({"records": [], "terms": [], "cards": []}).to_string();
+    let (app, lesson) = lesson_in_mode(
+        "socratic",
+        vec![
+            say("not a grade"),
+            socratic_grade("correct", None, false),
+            say(&recorder),
+        ],
+    )
+    .await;
+    let topic = skill_the_lesson(&app, &lesson).await;
+    let path = format!("/api/v1/lessons/{lesson}/attempts");
+
+    let r = app.post(&path, open_attempt(1, "il tempo")).await;
+    assert_eq!(r.body["attempts"][0]["outcome"], "pending", "{}", r.body);
+    assert!(
+        evidence_rows(&app).await.is_empty(),
+        "pending writes nothing"
+    );
+
+    let done = app
+        .post(&format!("/api/v1/lessons/{lesson}/complete"), json!({}))
+        .await;
+    assert_eq!(done.status, StatusCode::ACCEPTED, "{}", done.body);
+    app.wait_job(&topic, "lesson_completion", "succeeded").await;
+    let rows = evidence_rows(&app).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (
+            rows[0].0.as_str(),
+            rows[0].1.as_str(),
+            rows[0].2.as_str(),
+            rows[0].3.as_str()
+        ),
+        ("stops", "exercise", "unprompted", "pass")
+    );
 }

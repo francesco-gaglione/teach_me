@@ -1,0 +1,27 @@
+{
+  "suite": "tutor/english",
+  "prompt_version": "tutor-v5",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-11-30",
+  "runs_per_case": 3,
+  "cost_usd": 0.06435300000000002,
+  "cases": {
+    "content_question_en": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 1.0,
+      "rubric_min": 1.0,
+      "cost_per_run_usd": 0.010860333333333333,
+      "failed_checks": []
+    },
+    "vague_start_en": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.75,
+      "rubric_min": 0.75,
+      "cost_per_run_usd": 0.010590666666666665,
+      "failed_checks": []
+    }
+  }
+}

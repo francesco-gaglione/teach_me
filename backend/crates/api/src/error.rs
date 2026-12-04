@@ -77,6 +77,9 @@ pub enum ApiError {
     UpstreamFailed,
     #[error("unavailable")]
     Unavailable,
+    /// 501 `not_implemented`: temporary, `skills.md` §10.
+    #[error("not implemented")]
+    NotImplemented,
 }
 
 /// A fixed user-facing sentence in both supported languages; the one sent is
@@ -167,6 +170,11 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         ConflictReason::NothingToUndo => "nothing_to_undo",
         ConflictReason::UndoExpired => "undo_expired",
         ConflictReason::CardSuperseded => "card_superseded",
+        ConflictReason::AttemptPending => "attempt_pending",
+        ConflictReason::NoActiveSkills => "no_active_skills",
+        ConflictReason::NotNextStep => "not_next_step",
+        ConflictReason::SkillsNotConfirmed => "skills_not_confirmed",
+        ConflictReason::AssessmentLocked => "assessment_locked",
         ConflictReason::TurnInProgress
         | ConflictReason::NotRetryable
         | ConflictReason::MissionNotOpen
@@ -178,7 +186,9 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         | ConflictReason::LessonCompleted
         | ConflictReason::DocumentLimit
         | ConflictReason::ImportInProgress
-        | ConflictReason::ReadAloudOff => "conflict",
+        | ConflictReason::ReadAloudOff
+        | ConflictReason::StepInProgress
+        | ConflictReason::SkillsNotOpen => "conflict",
     }
 }
 
@@ -217,6 +227,10 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
             "La lezione è già completata.",
             "The lesson is already completed.",
         ),
+        ConflictReason::AttemptPending => (
+            "La risposta precedente è ancora in valutazione: riprova tra poco.",
+            "The previous answer is still being graded: try again shortly.",
+        ),
         ConflictReason::CardSuspended => ("La scheda è sospesa.", "The card is suspended."),
         ConflictReason::CardSuperseded => (
             "La scheda è stata sostituita da un record nuovo: non si riattiva.",
@@ -245,6 +259,30 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::ReadAloudOff => (
             "La lettura ad alta voce non è attiva su questo server.",
             "Read-aloud is not enabled on this server.",
+        ),
+        ConflictReason::NoActiveSkills => (
+            "L'argomento non ha abilità attive: non c'è un prossimo passo.",
+            "The topic has no active skill, so it has no next step.",
+        ),
+        ConflictReason::SkillsNotConfirmed => (
+            "La scomposizione in abilità non è ancora confermata: confermala prima.",
+            "The skill decomposition is not confirmed yet: confirm it first.",
+        ),
+        ConflictReason::NotNextStep => (
+            "Questa azione non è il prossimo passo dell'argomento.",
+            "This action is not the next step of the topic.",
+        ),
+        ConflictReason::AssessmentLocked => (
+            "La verifica finale non è disponibile: servono tutte le abilità al livello obiettivo.",
+            "The final assessment is not available: every skill must be at the target level.",
+        ),
+        ConflictReason::StepInProgress => (
+            "Il passo è già avviato: aprilo dalla lezione o dall'operazione in corso.",
+            "The step is already started: open its lesson or follow its job.",
+        ),
+        ConflictReason::SkillsNotOpen => (
+            "La scomposizione in abilità non è aperta alla conferma: ricarica la mappa.",
+            "The skill decomposition is not open for confirmation: reload the map.",
         ),
         ConflictReason::MissionStateMismatch => (
             "L'argomento non è in uno stato che consente di confermare la mission.",
@@ -276,6 +314,7 @@ impl ApiError {
                 StatusCode::BAD_GATEWAY
             }
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::NotImplemented => StatusCode::NOT_IMPLEMENTED,
             Self::RangeNotSatisfiable(_) => StatusCode::RANGE_NOT_SATISFIABLE,
         }
     }
@@ -302,6 +341,7 @@ impl ApiError {
             Self::Internal => "internal",
             Self::UpstreamFailed => "upstream_failed",
             Self::Unavailable => "unavailable",
+            Self::NotImplemented => "not_implemented",
             Self::RangeNotSatisfiable(_) => "range_not_satisfiable",
         }
     }
@@ -376,6 +416,10 @@ impl ApiError {
             Self::Unavailable => (
                 "Servizio temporaneamente non disponibile.",
                 "Service temporarily unavailable.",
+            ),
+            Self::NotImplemented => (
+                "Questa azione non è ancora disponibile.",
+                "This action is not available yet.",
             ),
             Self::RangeNotSatisfiable(_) => (
                 "L'intervallo richiesto è fuori dal file.",
@@ -549,6 +593,7 @@ impl From<AppError> for ApiError {
                     },
                 )
             }
+            AppError::NotImplemented => Self::NotImplemented,
             AppError::Storage(source) => {
                 // Details stay in the log; the client only sees `internal`.
                 tracing::error!(error = %source, "storage failure");

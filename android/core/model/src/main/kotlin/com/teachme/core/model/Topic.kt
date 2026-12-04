@@ -12,7 +12,33 @@ data class Topic(
     val updatedAt: Instant,
     /** Language of everything generated for the Topic; chosen at creation, never changes (ADR 0019). */
     val language: TopicLanguage = TopicLanguage.It,
+    /** How strictly the person is guided (ADR 0022); a missing value (an old server) is the default, socratic. */
+    val tutoringMode: TutoringMode = TutoringMode.Socratic,
+    /** 4 or 5 (`folders-topics.md` section 1); default 4. */
+    val targetLevel: Int = DEFAULT_TARGET_LEVEL,
+    val completion: SkillCompletion = SkillCompletion.InProgress,
+    val skillsState: SkillsState = SkillsState.None,
 )
+
+const val DEFAULT_TARGET_LEVEL = 4
+
+/** `Topic.skills_state` (`folders-topics.md` section 1): `none` and `generating` both mean "skills in preparation". */
+enum class SkillsState(
+    val wire: String?,
+) {
+    None("none"),
+    Generating("generating"),
+    Proposed("proposed"),
+    Confirmed("confirmed"),
+    Unknown(null),
+    ;
+
+    companion object {
+        /** A missing value reads as [None], a value this app does not know as [Unknown]. */
+        fun fromWire(value: String?): SkillsState =
+            if (value == null) None else entries.firstOrNull { it.wire == value } ?: Unknown
+    }
+}
 
 /** Content language of a Topic (`folders-topics.md` section 1). */
 enum class TopicLanguage(

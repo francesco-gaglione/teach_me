@@ -6,12 +6,21 @@ use async_trait::async_trait;
 use domain::{
     CardOrigin, CardSchedule, CardStatus, CardTarget, CompletionSave, CompletionSummary,
     GlossaryTerm, GlossaryTermId, LearningRecord, LearningRecordId, LearningRepository, LessonId,
-    LessonOutputs, Rating, RecordCursor, RecordKind, RecordStatus, RepositoryError, ReviewCard,
-    ReviewCardId, Suspension, SuspensionReason, TermCursor, TopicId, is_to_consolidate,
-    term_sort_key,
+    LessonOutputs, Rating, RecordCursor, RecordHistory, RecordKind, RecordReviewHistory,
+    RecordStatus, RepositoryError, ReviewCard, ReviewCardId, SkillKey, Suspension,
+    SuspensionReason, TermCursor, TopicId, is_to_consolidate, term_sort_key,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
+
+/// A nullable `skill_key` column: rows from before the decomposition have none.
+fn skill_key_of(row: &SqliteRow, id: &str) -> Result<Option<SkillKey>, RepositoryError> {
+    let raw: Option<String> = row.try_get("skill_key").map_err(storage)?;
+    raw.as_deref()
+        .map(SkillKey::parse)
+        .transpose()
+        .map_err(|_| corrupt("skill key", id))
+}
 
 fn record_from_row(row: &SqliteRow) -> Result<LearningRecord, RepositoryError> {
     let id: String = row.try_get("id").map_err(storage)?;
@@ -38,6 +47,7 @@ fn record_from_row(row: &SqliteRow) -> Result<LearningRecord, RepositoryError> {
             .map(|b| parse_id(b).map(LearningRecordId::new))
             .transpose()?,
         lesson_id: LessonId::new(parse_id(&lesson)?),
+        skill_key: skill_key_of(row, &id)?,
         created_at: parse_ts(&created)?,
         topic_id: TopicId::new(parse_id(&topic)?),
         id: LearningRecordId::new(parse_id(&id)?),
@@ -46,8 +56,8 @@ fn record_from_row(row: &SqliteRow) -> Result<LearningRecord, RepositoryError> {
 
 macro_rules! term_columns {
     () => {
-        "id, topic_id, key, term, definition, avoid, lesson_id, first_lesson_id, created_at, \
-        updated_at"
+        "id, topic_id, key, term, definition, avoid, lesson_id, first_lesson_id, skill_key, \
+        created_at, updated_at"
     };
 }
 
@@ -68,6 +78,7 @@ fn term_from_row(row: &SqliteRow) -> Result<GlossaryTerm, RepositoryError> {
         avoid,
         lesson_id: LessonId::new(parse_id(&lesson)?),
         first_lesson_id: first.map(|f| parse_id(&f).map(LessonId::new)).transpose()?,
+        skill_key: skill_key_of(row, &id)?,
         created_at: parse_ts(&created)?,
         updated_at: parse_ts(&updated)?,
         topic_id: TopicId::new(parse_id(&topic)?),
@@ -100,7 +111,7 @@ macro_rules! card_columns {
         concat!(
         "id, topic_id, lesson_id, record_id, term_id, front, back, status, suspension, \
          suspended_at, created_at, state, stability, difficulty, stability_fast, learning_step, due, last_reviewed_at, \
-         review_count, lapses, unpassed_block, ",
+         review_count, lapses, unpassed_block, skill_key, ",
         consolidation_ratings!("review_cards")
         )
     };
@@ -167,6 +178,7 @@ pub(crate) fn card_from_row(row: &SqliteRow) -> Result<ReviewCard, RepositoryErr
         origin,
         front: row.try_get("front").map_err(storage)?,
         back: row.try_get("back").map_err(storage)?,
+        skill_key: skill_key_of(row, &id)?,
         status,
         suspension: suspension_from_row(row, &id, status)?,
         schedule: crate::reviews::schedule_from_row(row, &id)?,
@@ -277,6 +289,49 @@ impl LearningRepository for SqliteLearningRepository {
         })
     }
 
+    async fn record_review_histories(
+        &self,
+        topic_id: TopicId,
+    ) -> Result<Vec<RecordReviewHistory>, RepositoryError> {
+        // Aggregated here, not in SQL: the timestamps are text and the
+        // "latest again" must compare as instants.
+        let rows = sqlx::query(
+            "SELECT c.record_id AS record_id, l.rating AS rating, l.reviewed_at AS reviewed_at \
+             FROM review_cards c JOIN review_logs l ON l.card_id = c.id \
+             WHERE c.topic_id = ? AND c.record_id IS NOT NULL AND l.undone_at IS NULL",
+        )
+        .bind(topic_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let mut by_record: std::collections::BTreeMap<String, RecordHistory> =
+            std::collections::BTreeMap::new();
+        for row in &rows {
+            let record: String = row.try_get("record_id").map_err(storage)?;
+            let rating: String = row.try_get("rating").map_err(storage)?;
+            let at: String = row.try_get("reviewed_at").map_err(storage)?;
+            let entry = by_record.entry(record).or_insert(RecordHistory {
+                successful_reviews: 0,
+                last_again_at: None,
+            });
+            if rating == "again" {
+                let at = parse_ts(&at)?;
+                entry.last_again_at = Some(entry.last_again_at.map_or(at, |old| old.max(at)));
+            } else {
+                entry.successful_reviews += 1;
+            }
+        }
+        by_record
+            .into_iter()
+            .map(|(id, history)| {
+                Ok(RecordReviewHistory {
+                    record_id: LearningRecordId::new(parse_id(&id)?),
+                    history,
+                })
+            })
+            .collect()
+    }
+
     async fn review_cards(&self, topic_id: TopicId) -> Result<Vec<ReviewCard>, RepositoryError> {
         let rows = sqlx::query(concat!(
             "SELECT ",
@@ -322,9 +377,9 @@ impl LearningRepository for SqliteLearningRepository {
         for new in &save.records {
             sqlx::query(
                 "INSERT INTO learning_records (id, topic_id, number, kind, title, body, evidence, \
-                 lesson_id, created_at) VALUES (?, ?, \
+                 lesson_id, skill_key, created_at) VALUES (?, ?, \
                  (SELECT COALESCE(MAX(number), 0) + 1 FROM learning_records WHERE topic_id = ?), \
-                 ?, ?, ?, ?, ?, ?)",
+                 ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(new.id.to_string())
             .bind(&topic)
@@ -334,6 +389,7 @@ impl LearningRepository for SqliteLearningRepository {
             .bind(&new.body)
             .bind(&new.evidence)
             .bind(&lesson)
+            .bind(new.skill_key.as_ref().map(SkillKey::as_str))
             .bind(&at)
             .execute(&mut *tx)
             .await
@@ -390,13 +446,14 @@ impl LearningRepository for SqliteLearningRepository {
                 // Revised in place: same row, same id, so its cards stay linked.
                 sqlx::query(
                     "UPDATE glossary_terms SET term = ?, term_key = ?, definition = ?, avoid = ?, \
-                     lesson_id = ?, updated_at = ? WHERE id = ?",
+                     lesson_id = ?, skill_key = COALESCE(?, skill_key), updated_at = ? WHERE id = ?",
                 )
                 .bind(&up.term)
                 .bind(term_sort_key(&up.term))
                 .bind(&up.definition)
                 .bind(&avoid)
                 .bind(&lesson)
+                .bind(up.skill_key.as_ref().map(SkillKey::as_str))
                 .bind(&at)
                 .bind(&id)
                 .execute(&mut *tx)
@@ -406,8 +463,8 @@ impl LearningRepository for SqliteLearningRepository {
             } else {
                 sqlx::query(
                     "INSERT INTO glossary_terms (id, topic_id, key, term, term_key, definition, \
-                     avoid, lesson_id, first_lesson_id, created_at, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     avoid, lesson_id, first_lesson_id, skill_key, created_at, updated_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind(up.id.to_string())
                 .bind(&topic)
@@ -418,6 +475,7 @@ impl LearningRepository for SqliteLearningRepository {
                 .bind(&avoid)
                 .bind(&lesson)
                 .bind(&lesson)
+                .bind(up.skill_key.as_ref().map(SkillKey::as_str))
                 .bind(&at)
                 .bind(&at)
                 .execute(&mut *tx)
@@ -434,8 +492,8 @@ impl LearningRepository for SqliteLearningRepository {
             };
             sqlx::query(
                 "INSERT INTO review_cards (id, topic_id, lesson_id, record_id, term_id, front, \
-                 back, created_at, due, model, unpassed_block) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fsrs7', ?)",
+                 back, created_at, due, model, unpassed_block, skill_key) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fsrs7', ?, ?)",
             )
             .bind(card.id.to_string())
             .bind(&topic)
@@ -447,6 +505,11 @@ impl LearningRepository for SqliteLearningRepository {
             .bind(&at)
             .bind(format_ts(CardSchedule::initial(save.at).due))
             .bind(card.unpassed_block.as_deref())
+            // A term card has no skill (reviews.md §2), whatever the caller says.
+            .bind(match card.target {
+                CardTarget::Record(_) => card.skill_key.as_ref().map(SkillKey::as_str),
+                CardTarget::Term(_) => None,
+            })
             .execute(&mut *tx)
             .await
             .map_err(constraint)?;

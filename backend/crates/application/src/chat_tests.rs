@@ -53,6 +53,7 @@ pub(crate) async fn fixture_with(
     let topics = TopicService::new(
         repo.clone(),
         repo.clone(),
+        repo.clone(),
         clock.clone(),
         ids.clone(),
         events.clone(),
@@ -177,6 +178,8 @@ impl Fixture {
                     format!("preference_saved:{}", p.text.as_str())
                 }
                 TopicEventPayload::PreferenceDeleted { .. } => "preference_deleted".into(),
+                TopicEventPayload::SkillsProposed => "skills_proposed".into(),
+                TopicEventPayload::SkillsUpdated => "skills_updated".into(),
                 TopicEventPayload::JobUpdated(j) => format!("job:{}:{}", j.kind, j.status.as_str()),
             })
             .collect()
@@ -777,6 +780,7 @@ async fn patching_a_topic_publishes_topic_updated_only_on_change() {
             UpdateTopic {
                 title: Some("Rust avanzato".into()),
                 folder_id: None,
+                ..UpdateTopic::default()
             },
         )
         .await
@@ -788,6 +792,7 @@ async fn patching_a_topic_publishes_topic_updated_only_on_change() {
             UpdateTopic {
                 title: Some("Rust avanzato".into()),
                 folder_id: None,
+                ..UpdateTopic::default()
             },
         )
         .await

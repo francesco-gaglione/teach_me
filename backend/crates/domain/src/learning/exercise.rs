@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use super::UnknownLearningValue;
 use super::attempt::{Answer, Rating};
-use crate::lesson::scan_inline;
+use crate::lesson::{OpenAnswerProbe, OpenAnswerPurpose, scan_inline};
+use crate::skill::SkillKey;
 use crate::validation::IssueKind;
 
 /// Default `max_chars` of an `open_answer` (`sdui.md` §4).
@@ -100,6 +101,13 @@ pub struct Exercise {
     pub max_chars: usize,
     /// `open_answer` only; never leaves the backend.
     pub rubric: Option<String>,
+    /// `open_answer` only; `practice` when the block does not say.
+    pub purpose: OpenAnswerPurpose,
+    /// `open_answer` only; `standard` when the block does not say.
+    pub probe: OpenAnswerProbe,
+    /// The skill this exercise evidences (`sdui.md` §11.1): `None` when the
+    /// block names none or the key is malformed.
+    pub skill: Option<SkillKey>,
     pub required: bool,
     /// Visible text (markup removed) of each option and each step, by id.
     pub option_texts: Vec<(String, String)>,
@@ -372,6 +380,22 @@ fn exercise_from(block: &Value) -> Option<Exercise> {
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(DEFAULT_MAX_CHARS),
         rubric: text("rubric"),
+        purpose: match block.get("purpose").and_then(Value::as_str) {
+            Some("diagnostic") => OpenAnswerPurpose::Diagnostic,
+            Some("assessment") => OpenAnswerPurpose::Assessment,
+            Some("surprise_check") => OpenAnswerPurpose::SurpriseCheck,
+            Some("integrated") => OpenAnswerPurpose::Integrated,
+            _ => OpenAnswerPurpose::Practice,
+        },
+        probe: match block.get("probe").and_then(Value::as_str) {
+            Some("edge_case") => OpenAnswerProbe::EdgeCase,
+            Some("teach_back") => OpenAnswerProbe::TeachBack,
+            _ => OpenAnswerProbe::Standard,
+        },
+        skill: block
+            .get("skill")
+            .and_then(Value::as_str)
+            .and_then(|s| SkillKey::parse(s).ok()),
     })
 }
 

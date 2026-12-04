@@ -208,6 +208,8 @@ async fn every_endpoint_requires_the_token() {
         (Method::GET, format!("/api/v1/topics/{id}")),
         (Method::PATCH, format!("/api/v1/topics/{id}")),
         (Method::DELETE, format!("/api/v1/topics/{id}")),
+        (Method::GET, format!("/api/v1/topics/{id}/skills")),
+        (Method::POST, format!("/api/v1/topics/{id}/skills/confirm")),
     ] {
         let req = Request::builder()
             .method(method)
@@ -514,6 +516,8 @@ async fn missing_resources_are_404() {
         (Method::GET, format!("/api/v1/topics/{id}")),
         (Method::PATCH, format!("/api/v1/topics/{id}")),
         (Method::DELETE, format!("/api/v1/topics/{id}")),
+        (Method::GET, format!("/api/v1/topics/{id}/skills")),
+        (Method::POST, format!("/api/v1/topics/{id}/skills/confirm")),
     ] {
         // Bodies are deliberately invalid: existence is reported first.
         let body = matches!(method, Method::PATCH | Method::POST)
@@ -555,6 +559,12 @@ async fn topic_crud_matches_the_contract_shape() {
             "title": "Rust",
             "language": "it",
             "state": "new",
+            "tutoring_mode": "socratic",
+            "target_level": 4,
+            "completion": "in_progress",
+            "completed_at": null,
+            "skills_state": "none",
+            "last_check_via": null,
             "created_at": "2026-11-08T14:36:01.129Z",
             "updated_at": "2026-11-08T14:36:01.129Z",
         })

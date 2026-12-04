@@ -276,6 +276,7 @@ async fn a_superseding_record_suspends_the_cards_of_the_one_it_replaces() {
         let mut s = env.f.repo.0.lock().unwrap();
         let old = LearningRecordId::new(Uuid::from_u128(0x91));
         s.records.push(LearningRecord {
+            skill_key: None,
             id: old,
             topic_id: topic,
             number: 1,
@@ -290,6 +291,7 @@ async fn a_superseding_record_suspends_the_cards_of_the_one_it_replaces() {
         });
         let term = GlossaryTermId::new(Uuid::from_u128(0x92));
         s.terms.push(GlossaryTerm {
+            skill_key: None,
             id: term,
             topic_id: topic,
             key: "stop".into(),
@@ -306,6 +308,7 @@ async fn a_superseding_record_suspends_the_cards_of_the_one_it_replaces() {
             (0x94, CardOrigin::Term(term)),
         ] {
             s.cards.push(ReviewCard {
+                skill_key: None,
                 id: ReviewCardId::new(Uuid::from_u128(n)),
                 topic_id: topic,
                 lesson_id: earlier.id,
@@ -383,6 +386,7 @@ async fn two_records_replacing_the_same_one_are_repaired_not_an_internal_error()
     let earlier = env.store_lesson(lesson_doc()).await;
     let lesson = env.store_lesson(lesson_doc()).await;
     env.f.repo.0.lock().unwrap().records.push(LearningRecord {
+        skill_key: None,
         id: LearningRecordId::new(Uuid::from_u128(0x91)),
         topic_id: env.f.topic,
         number: 1,
@@ -527,6 +531,7 @@ async fn lessons_list_newest_first_and_the_glossary_is_alphabetical() {
             .enumerate()
         {
             s.terms.push(GlossaryTerm {
+                skill_key: None,
                 id: GlossaryTermId::new(Uuid::from_u128(i as u128 + 1)),
                 topic_id: env.f.topic,
                 key: key.into(),

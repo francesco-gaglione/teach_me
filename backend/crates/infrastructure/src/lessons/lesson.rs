@@ -27,7 +27,11 @@ fn lesson_from_row(row: &SqliteRow) -> Result<Lesson, RepositoryError> {
         count(v, "lesson number", &id)
     };
     let warnings: String = row.try_get("quality_warnings").map_err(storage)?;
+    let mode: String = row.try_get("tutoring_mode").map_err(storage)?;
     Ok(Lesson {
+        tutoring_mode: mode
+            .parse()
+            .map_err(|_| corrupt("lesson tutoring mode", &id))?,
         quality_warnings: warnings_parse(&warnings, &id)?,
         id: LessonId::new(parse_id(&id)?),
         topic_id: TopicId::new(parse_id(&topic)?),
@@ -78,9 +82,9 @@ impl LessonRepository for SqliteLessonRepository {
         sqlx::query(
             "INSERT INTO lessons (id, topic_id, number, title, objective, estimated_minutes, \
              catalog_version, mission_version, document, plan, generation_job_id, created_at, \
-             quality_warnings) \
+             quality_warnings, tutoring_mode) \
              VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM lessons WHERE topic_id = ?), \
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(new.id.to_string())
         .bind(new.topic_id.to_string())
@@ -95,6 +99,7 @@ impl LessonRepository for SqliteLessonRepository {
         .bind(new.job_id.to_string())
         .bind(format_ts(new.created_at))
         .bind(warnings_json(&new.quality_warnings))
+        .bind(new.tutoring_mode.as_str())
         .execute(&mut *tx)
         .await
         .map_err(as_conflict)?;
@@ -151,7 +156,7 @@ impl LessonRepository for SqliteLessonRepository {
     ) -> Result<Option<StoredLesson>, RepositoryError> {
         let row = sqlx::query(
             "SELECT id, topic_id, number, title, objective, estimated_minutes, status, \
-             catalog_version, mission_version, created_at, completed_at, quality_warnings, document, plan \
+             catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode, document, plan \
              FROM lessons WHERE id = ? \
              AND topic_id IN (SELECT id FROM topics WHERE user_id = ?)",
         )
@@ -206,7 +211,7 @@ impl LessonRepository for SqliteLessonRepository {
             "SELECT * FROM (\
                SELECT l.id, l.topic_id, l.number, l.title, l.objective, l.estimated_minutes, \
                       l.status, l.catalog_version, l.mission_version, l.created_at, \
-                      l.completed_at, l.quality_warnings, l.plan, t.title AS topic_title, \
+                      l.completed_at, l.quality_warnings, l.tutoring_mode, l.plan, t.title AS topic_title, \
                       COALESCE((SELECT MAX(a.created_at) FROM attempts a WHERE a.lesson_id = l.id), \
                                l.created_at) AS last_activity_at \
                FROM lessons l JOIN topics t ON t.id = l.topic_id \

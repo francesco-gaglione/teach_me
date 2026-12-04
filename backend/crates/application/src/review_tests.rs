@@ -127,7 +127,19 @@ struct Mem {
 }
 
 #[derive(Default)]
-struct FakeReviews(Mutex<Mem>);
+pub(crate) struct FakeReviews(Mutex<Mem>);
+
+impl FakeReviews {
+    /// An active card of `topic`, due at `due` (used by the next-step tests).
+    pub(crate) fn add_card(&self, topic: TopicId, due: OffsetDateTime) {
+        let mut m = self.0.lock().unwrap();
+        let n = u128::try_from(m.items.len()).unwrap() + 100;
+        let mut it = item(n, due);
+        it.card.topic_id = topic;
+        it.card.schedule.due = due;
+        m.items.push(it);
+    }
+}
 
 #[async_trait]
 impl ReviewRepository for FakeReviews {
@@ -408,6 +420,7 @@ fn card_id(n: u128) -> ReviewCardId {
 fn item(n: u128, created: OffsetDateTime) -> ReviewItem {
     ReviewItem {
         card: ReviewCard {
+            skill_key: None,
             id: card_id(n),
             topic_id: TopicId::new(Uuid::from_u128(1)),
             lesson_id: LessonId::new(Uuid::from_u128(2)),
@@ -1186,4 +1199,355 @@ async fn due_can_be_limited_to_a_topic_and_lists_every_topic_either_way() {
         e.service.due(user, Some(missing), req()).await,
         Err(crate::error::AppError::NotFound)
     ));
+}
+
+// Skill evidence of a vote `again` (`reviews.md` §4-§5).
+mod skill_evidence {
+    use super::*;
+    use crate::fakes::MemRepo;
+    use crate::{EvidenceOrigin, NewEvidence, SkillEvidence};
+    use domain::{
+        EvidenceRepository, EvidenceSource, EvidenceVerdict, ExerciseClass, FolderId, Probe,
+        Recall, SkillDraft, SkillKey, SkillLevel, SkillRepository, SkillTree, Topic, TopicTitle,
+        UserId,
+    };
+
+    const OWNER: UserId = UserId::OWNER;
+
+    struct Skilled {
+        e: Env,
+        mem: Arc<MemRepo>,
+        evidence: Arc<SkillEvidence>,
+    }
+
+    fn level(n: u8) -> SkillLevel {
+        SkillLevel::new(n).unwrap()
+    }
+
+    fn topic() -> TopicId {
+        TopicId::new(Uuid::from_u128(1))
+    }
+
+    /// A record card (skill `s0`) or a term card (no skill) per `items`, over a
+    /// topic whose skills `s0` and `s1` sit at level 2.
+    async fn skilled(items: Vec<ReviewItem>) -> Skilled {
+        let mem = Arc::new(MemRepo::default());
+        let title = TopicTitle::parse("Rust").unwrap();
+        mem.0.lock().unwrap().topics.push(Topic::new(
+            topic(),
+            OWNER,
+            FolderId::new(Uuid::from_u128(5)),
+            title.clone(),
+            T0,
+        ));
+        let draft = |k: &str| SkillDraft {
+            key: k.into(),
+            name: k.into(),
+            description: "d".into(),
+        };
+        let tree = SkillTree::flat(
+            &title,
+            vec![draft("s0"), draft("s1"), draft("s2"), draft("s3")],
+        )
+        .unwrap();
+        mem.replace_tree(OWNER, topic(), tree.branches())
+            .await
+            .unwrap();
+        for branch in &mut mem.0.lock().unwrap().skill_trees[0].1 {
+            for s in &mut branch.skills {
+                s.level = level(2);
+                s.peak_level = level(2);
+            }
+        }
+        let mut e = env(items);
+        let evidence = Arc::new(SkillEvidence::new(
+            mem.clone(),
+            mem.clone(),
+            e.clock.clone(),
+            Arc::new(SeqIds::default()),
+        ));
+        e.service = e.service.with_evidence(evidence.clone());
+        Skilled { e, mem, evidence }
+    }
+
+    fn with_skill(mut i: ReviewItem, key: Option<&str>) -> ReviewItem {
+        i.card.skill_key = key.map(|k| SkillKey::parse(k).unwrap());
+        i
+    }
+
+    impl Skilled {
+        fn skill(&self, key: &str) -> domain::Skill {
+            self.mem.0.lock().unwrap().skill_trees[0]
+                .1
+                .iter()
+                .flat_map(|b| b.skills.iter())
+                .find(|s| s.key.as_str() == key)
+                .cloned()
+                .unwrap()
+        }
+
+        fn rows(&self) -> usize {
+            self.mem.0.lock().unwrap().evidence.len()
+        }
+
+        async fn rate(&self, rating: Rating, count: u32) {
+            self.e
+                .service
+                .rate(OWNER, card_id(1), vote(rating, count))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn again_on_a_record_card_demotes_and_writes_a_review_fail() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        s.rate(Rating::Again, 0).await;
+        let skill = s.skill("s0");
+        assert_eq!(skill.level, level(1));
+        assert_eq!(skill.level_changed_at, Some(T0));
+        assert_eq!(skill.last_demoted_at, Some(T0));
+        assert_eq!(s.skill("s1").level, level(2));
+        let rows = s
+            .mem
+            .list_for_skill(OWNER, topic(), &skill.key)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.evidence.source, EvidenceSource::Review);
+        assert_eq!(row.evidence.verdict, EvidenceVerdict::Again);
+        assert_eq!(row.evidence.session, None);
+        assert_eq!(row.card_id, Some(card_id(1)));
+        assert_eq!((row.level_before, row.level_after), (level(2), level(1)));
+        assert_eq!(
+            (row.previous_level_changed_at, row.previous_last_demoted_at),
+            (None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn again_within_a_day_of_a_demotion_writes_evidence_and_keeps_the_level() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        let earlier = T0 - Duration::hours(3);
+        for b in &mut s.mem.0.lock().unwrap().skill_trees[0].1 {
+            for k in &mut b.skills {
+                k.last_demoted_at = Some(earlier);
+                k.level_changed_at = Some(earlier);
+            }
+        }
+        s.rate(Rating::Again, 0).await;
+        let skill = s.skill("s0");
+        assert_eq!(skill.level, level(2));
+        assert_eq!(skill.last_demoted_at, Some(earlier));
+        assert_eq!(skill.level_changed_at, Some(earlier));
+        assert_eq!(s.rows(), 1);
+        // The undo of a vote that lowered nothing deletes the row and leaves the skill.
+        s.e.service.undo(OWNER, card_id(1)).await.unwrap();
+        assert_eq!(s.rows(), 0);
+        assert_eq!(s.skill("s0").level, level(2));
+        assert_eq!(s.skill("s0").last_demoted_at, Some(earlier));
+    }
+
+    #[tokio::test]
+    async fn the_other_ratings_term_cards_and_unknown_keys_write_nothing() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        s.rate(Rating::Hard, 0).await;
+        s.rate(Rating::Good, 1).await;
+        s.rate(Rating::Easy, 2).await;
+        assert_eq!((s.rows(), s.skill("s0").level), (0, level(2)));
+
+        let term = skilled(vec![with_skill(item(1, T0), None)]).await;
+        term.rate(Rating::Again, 0).await;
+        assert_eq!((term.rows(), term.skill("s0").level), (0, level(2)));
+
+        let ghost = skilled(vec![with_skill(item(1, T0), Some("ghost"))]).await;
+        ghost.rate(Rating::Again, 0).await;
+        assert_eq!((ghost.rows(), ghost.skill("s0").level), (0, level(2)));
+    }
+
+    #[tokio::test]
+    async fn undo_restores_the_level_and_both_timestamps() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        let (changed, demoted) = (T0 - Duration::days(9), T0 - Duration::days(4));
+        for b in &mut s.mem.0.lock().unwrap().skill_trees[0].1 {
+            for k in &mut b.skills {
+                k.level_changed_at = Some(changed);
+                k.last_demoted_at = Some(demoted);
+            }
+        }
+        s.rate(Rating::Again, 0).await;
+        assert_eq!(s.skill("s0").level, level(1));
+        s.e.service.undo(OWNER, card_id(1)).await.unwrap();
+        let skill = s.skill("s0");
+        assert_eq!(skill.level, level(2));
+        assert_eq!(skill.level_changed_at, Some(changed));
+        assert_eq!(skill.last_demoted_at, Some(demoted));
+        assert_eq!(s.rows(), 0);
+    }
+
+    #[tokio::test]
+    async fn undo_after_a_later_level_change_only_deletes_the_evidence() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        s.rate(Rating::Again, 0).await;
+        // Another writer moved the level meanwhile (a promotion back to 2).
+        let later = T0 + Duration::minutes(5);
+        for b in &mut s.mem.0.lock().unwrap().skill_trees[0].1 {
+            for k in b.skills.iter_mut().filter(|k| k.key.as_str() == "s0") {
+                k.level = level(2);
+                k.level_changed_at = Some(later);
+            }
+        }
+        s.e.service.undo(OWNER, card_id(1)).await.unwrap();
+        let skill = s.skill("s0");
+        assert_eq!(skill.level, level(2));
+        assert_eq!(skill.level_changed_at, Some(later));
+        assert_eq!(skill.last_demoted_at, Some(T0));
+        assert_eq!(s.rows(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_same_vote_counts_once() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        let new = || NewEvidence {
+            skill_key: SkillKey::parse("s0").unwrap(),
+            source: EvidenceSource::Review,
+            verdict: EvidenceVerdict::Again,
+            recall: Recall::Unprompted,
+            exercise_class: ExerciseClass::Open,
+            probe: Probe::Standard,
+            session: None,
+            lesson_id: None,
+            block_id: None,
+            origin: EvidenceOrigin::Review {
+                card: card_id(1),
+                log: ReviewLogId::new(Uuid::from_u128(77)),
+            },
+            answered_at: T0,
+            explained: false,
+        };
+        assert!(
+            s.evidence
+                .record_without_target(OWNER, topic(), new())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !s.evidence
+                .record_without_target(OWNER, topic(), new())
+                .await
+                .unwrap()
+        );
+        assert_eq!((s.rows(), s.skill("s0").level), (1, level(1)));
+    }
+
+    #[tokio::test]
+    async fn a_failing_evidence_step_does_not_fail_the_vote_or_the_undo() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        s.mem.0.lock().unwrap().stale_evidence_writes = 3;
+        let view =
+            s.e.service
+                .rate(OWNER, card_id(1), vote(Rating::Again, 0))
+                .await
+                .unwrap();
+        assert_eq!(view.item.card.schedule.review_count, 1);
+        assert_eq!((s.rows(), s.skill("s0").level), (0, level(2)));
+        s.e.service.undo(OWNER, card_id(1)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failing_evidence_undo_does_not_fail_the_undo() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        s.rate(Rating::Again, 0).await;
+        s.mem.0.lock().unwrap().fail_evidence_undos = 1;
+        let view = s.e.service.undo(OWNER, card_id(1)).await.unwrap();
+        assert_eq!(view.item.card.schedule.review_count, 0);
+        // The vote is undone; the evidence is left behind (accepted for the MVP).
+        assert_eq!(s.rows(), 1);
+    }
+
+    #[tokio::test]
+    async fn again_on_a_retired_skill_writes_nothing() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        for b in &mut s.mem.0.lock().unwrap().skill_trees[0].1 {
+            for k in &mut b.skills {
+                k.status = domain::SkillStatus::Retired;
+            }
+        }
+        s.rate(Rating::Again, 0).await;
+        assert_eq!((s.rows(), s.skill("s0").level), (0, level(2)));
+    }
+
+    #[tokio::test]
+    async fn again_at_level_zero_writes_a_row_without_demoting() {
+        let s = skilled(vec![with_skill(item(1, T0), Some("s0"))]).await;
+        for b in &mut s.mem.0.lock().unwrap().skill_trees[0].1 {
+            for k in &mut b.skills {
+                k.level = level(0);
+                k.peak_level = level(0);
+            }
+        }
+        s.rate(Rating::Again, 0).await;
+        let skill = s.skill("s0");
+        assert_eq!((s.rows(), skill.level), (1, level(0)));
+        assert_eq!(
+            (skill.level_changed_at, skill.last_demoted_at),
+            (None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_evidence_time_is_when_the_backend_applied_the_vote() {
+        let s = skilled(vec![with_skill(
+            item(1, T0 - Duration::days(2)),
+            Some("s0"),
+        )])
+        .await;
+        let backdated = Vote {
+            rating: Rating::Again,
+            reviewed_at: Some(T0 - Duration::days(1)),
+            review_count: 0,
+        };
+        s.e.service
+            .rate(OWNER, card_id(1), backdated)
+            .await
+            .unwrap();
+        let rows = s
+            .mem
+            .list_for_skill(OWNER, topic(), &SkillKey::parse("s0").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(rows[0].evidence.created_at, T0);
+        assert_eq!(s.skill("s0").last_demoted_at, Some(T0));
+    }
+
+    #[tokio::test]
+    async fn any_fail_source_demotes_through_the_shared_path() {
+        // A surprise-check fail (the surprise-check source) lowers the level like a review again.
+        let s = skilled(vec![]).await;
+        let new = NewEvidence {
+            skill_key: SkillKey::parse("s0").unwrap(),
+            source: EvidenceSource::SurpriseCheck,
+            verdict: EvidenceVerdict::Incorrect,
+            recall: Recall::Unprompted,
+            exercise_class: ExerciseClass::Open,
+            probe: Probe::Standard,
+            session: Some(domain::SessionRef {
+                kind: domain::SessionKind::Lesson,
+                id: Uuid::from_u128(9),
+            }),
+            lesson_id: None,
+            block_id: None,
+            origin: EvidenceOrigin::Attempt(domain::AttemptId::new(Uuid::from_u128(8))),
+            answered_at: T0,
+            explained: false,
+        };
+        assert!(
+            s.evidence
+                .record_without_target(OWNER, topic(), new)
+                .await
+                .unwrap()
+        );
+        assert_eq!(s.skill("s0").level, level(1));
+    }
 }

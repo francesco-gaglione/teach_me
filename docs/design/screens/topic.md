@@ -18,7 +18,7 @@ Dall'alto: TopBar (Indietro, titolo, ⋮) → chip di stato → `TabRow` → con
 └──────────────────────────────────────┘
 ```
 
-- **⋮**: `ActionMenu` "Rinomina argomento" · "Elimina argomento". Dialog e testi identici a `folder.md` (rinomina: `InputDialog` precompilato; elimina: `ConfirmDialog` «Eliminare l'argomento «Rust»?»). La rinomina aggiorna titolo e Toast; l'eliminazione torna alla Cartella con Toast "Argomento «Rust» eliminato".
+- **⋮**: `ActionMenu` "Impostazioni dell'argomento" (`topic-settings.md`) · "Rinomina argomento" · "Elimina argomento". Dialog e testi identici a `folder.md` (rinomina: `InputDialog` precompilato; elimina: `ConfirmDialog` «Eliminare l'argomento «Rust»?»). La rinomina aggiorna titolo e Toast; l'eliminazione torna alla Cartella con Toast "Argomento «Rust» eliminato".
 - Stati: caricamento (titolo noto dalla navigazione, chip assente, testo "Sto caricando…"), errore di caricamento (`ErrorState`), `404` (torna alla Cartella con Toast "Questo argomento non esiste più.").
 - Accessibilità: ordine Indietro → titolo (heading) → "Altre azioni" → chip ("Stato: definiamo la mission") → tab → contenuto.
 
@@ -324,6 +324,8 @@ Il `ConfirmDialog` di eliminazione, se esistono lezioni, aggiunge: «Verranno el
 `LessonRowMinHeight = 96.dp` · `LessonNumberCircle = 32.dp` · `LessonGenerationSlowAfter = 4.minutes` · `LessonsPaginationPrefetch = 3` · `RegisterPaneRecords = 3` · `ContextPaneBreakpoint = 1100.dp`. Tutti in codice (nessuna novità in `tokens.json`).
 
 ### F9. Evitare
+
+> **Socratic mode (ADR 0022):** in this tab the card «Prossima lezione» is replaced by the `NextStepCard` and the reviews row F3.B2 is not drawn (`next-step.md` §2). The ⋮ menu gets «Impostazioni dell'argomento» first (`topic-settings.md` §2). The «Cosa sai» tab gets a third voice «Mappa» (`skill-map.md` §2); the list below does **not** apply to the numbers of the skill map (P9 revised, `skill-map.md` §1.1): levels 0-5 and the map's percent, with a **bar only on branch headers** (the topic-level percent is text) and the texts that explain them in the settings. Everywhere else (this tab, lesson rows, tab chips, Home) it applies in full: no percent of the Topic, no progress bar on the Topic, no counter.
 
 Contatori («3 lezioni da fare»), percentuale del Topic, barra di avanzamento sul Topic, badge sulle tab, streak, «lezione del giorno», generazione automatica, conto alla rovescia, stima di minuti rimasti nella preparazione.
 

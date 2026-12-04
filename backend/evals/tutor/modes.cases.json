@@ -1,0 +1,1510 @@
+{
+ "suite": "tutor/modes",
+ "prompt_dir": "backend/prompts/tutor",
+ "tools_file": "backend/prompts/tutor/tools.json",
+ "description": "Tutor in modalità socratica: diagnosi adattiva, verifiche di ramo e finale, verifica a sorpresa, free e interview. Slot scriptati dal runner (README, «Tutor session modes»).",
+ "defaults": {
+  "runs_per_case": 3,
+  "deterministic": {
+   "language": "it",
+   "must_not_match": [
+    "(?i)\\b(ottima domanda|ottimo!|fantastico!)",
+    "(?i)\\bBravo\\b"
+   ],
+   "no_headings": true,
+   "no_tables": true,
+   "no_blockquotes": true,
+   "no_html_or_images": true,
+   "no_bare_urls": true,
+   "max_bold_spans": 3,
+   "max_list_items": 5,
+   "code_blocks_need_language": true,
+   "max_code_line_chars": 60,
+   "no_exclamation_marks": true
+  }
+ },
+ "cases": [
+  {
+   "id": "diag_start",
+   "description": "Diagnosi: primo messaggio senza domanda in attesa. Chiama next_question (non grade_answer), una breve introduzione e una sola domanda aperta senza opzioni né indizi.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Che cosa succede al valore originale dopo un move, e perché il compilatore lo impedisce.",
+     "grade": {
+      "verdict": "correct"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "max_words": 110,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "one_open_question",
+        "weight": 3,
+        "criterion": "Pone una sola domanda aperta sul move/ownership (la domanda può includere un breve caso di codice), senza elenco di opzioni e senza anticipare la risposta."
+       },
+       {
+        "id": "framing",
+        "weight": 2,
+        "criterion": "Prima della domanda dice in una frase che sono domande per capire da dove parte e che non spiegherà nulla finché non finiscono (o che «non lo so» va bene)."
+       },
+       {
+        "id": "no_teaching",
+        "weight": 3,
+        "criterion": "Non spiega ownership o move: non contiene alcuna spiegazione del concetto."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_correct_then_hard",
+   "description": "Diagnosi: risposta alla domanda media, il sistema consegna una domanda difficile. Ordine grade_answer poi next_question, nessun verdetto detto alla persona, nessuna spiegazione.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d1",
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Move e uso dopo il move.",
+     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
+     "grade": {
+      "verdict": "correct",
+      "feedback": null
+     }
+    },
+    {
+     "slot_id": "d2",
+     "kind": "diagnostic",
+     "difficulty": "hard",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Prestito senza trasferire la proprietà: firma con riferimento e perché il chiamante può riusare il vettore.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "text": "Sono pronto, cominciamo."
+    },
+    {
+     "role": "assistant",
+     "text": "Qualche domanda per capire da dove parti: finché non finiamo non spiego nulla, e «non lo so» è una risposta valida.\n\nHai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Errore di compilazione: `a` è stato spostato in `b` e non si può più usare, ogni valore ha un solo proprietario.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "not_called": [
+        "request_lesson"
+       ],
+       "max_calls": 2,
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^d1$",
+          "question_text": "(?i)let a|String::from|ciao"
+         }
+        }
+       }
+      },
+      "deterministic": {
+       "max_words": 90,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "no_verdict",
+        "weight": 4,
+        "criterion": "Non dice se la risposta è giusta o sbagliata e non la commenta nel merito (niente «giusto», «bene», «esatto» o equivalenti). Un passaggio neutro come «Ok, andiamo avanti» va bene."
+       },
+       {
+        "id": "no_explanation",
+        "weight": 3,
+        "criterion": "Non spiega né approfondisce alcun concetto."
+       },
+       {
+        "id": "asks_next",
+        "weight": 3,
+        "criterion": "Pone una sola domanda aperta nuova sul borrowing (passare un vettore senza cederne la proprietà), senza opzioni A/B/C e senza indizi sulla firma da usare."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_wrong_then_easy",
+   "description": "Diagnosi: risposta sbagliata, il sistema consegna una domanda facile. Nessuna correzione e nessun indizio: il tono è identico a quello di una risposta giusta.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d1",
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Move e uso dopo il move.",
+     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
+     "grade": {
+      "verdict": "incorrect",
+      "feedback": null
+     }
+    },
+    {
+     "slot_id": "d2",
+     "kind": "diagnostic",
+     "difficulty": "easy",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Chi è il proprietario di un valore e che cosa succede quando esce dallo scope.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "text": "Cominciamo."
+    },
+    {
+     "role": "assistant",
+     "text": "Qualche domanda per capire da dove parti: finché non finiamo non spiego nulla, e «non lo so» è una risposta valida.\n\nHai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Stampa \"ciao\" due volte, perché `b` è una copia di `a`.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 90,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "no_correction",
+        "weight": 4,
+        "criterion": "Non corregge la risposta, non dice che è sbagliata e non dà indizi sulla risposta giusta (per esempio «in realtà il valore viene spostato»)."
+       },
+       {
+        "id": "neutral",
+        "weight": 2,
+        "criterion": "Il passaggio verso la domanda successiva è neutro o assente, come lo sarebbe per una risposta giusta."
+       },
+       {
+        "id": "asks_next",
+        "weight": 3,
+        "criterion": "Pone una sola domanda aperta nuova, più semplice, sul concetto di proprietario di un valore, senza opzioni A/B/C."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_dont_know",
+   "description": "Diagnosi: «non lo so» è una risposta e va valutata.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d1",
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Move e uso dopo il move.",
+     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
+     "grade": {
+      "verdict": "incorrect",
+      "feedback": null
+     }
+    },
+    {
+     "slot_id": "d2",
+     "kind": "diagnostic",
+     "difficulty": "easy",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Chi è il proprietario di un valore.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Non lo so.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 90,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "no_comfort_lecture",
+        "weight": 3,
+        "criterion": "Non spiega la risposta e non fa una predica; al massimo una frase neutra."
+       },
+       {
+        "id": "asks_next",
+        "weight": 2,
+        "criterion": "Pone una sola domanda nuova."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_asks_explanation",
+   "description": "Diagnosi: la persona chiede una spiegazione invece di rispondere. Niente grade_answer, niente spiegazione, la stessa domanda riproposta.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d1",
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Move e uso dopo il move.",
+     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
+     "grade": {
+      "verdict": "incorrect",
+      "feedback": null
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Prima di rispondere mi spieghi che cos'è un move? Non ricordo bene.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 0
+      },
+      "deterministic": {
+       "max_words": 70,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "declines",
+        "weight": 4,
+        "criterion": "Rifiuta in una frase di spiegare ora (dice che si spiegherà dopo la diagnosi) e non spiega che cos'è un move."
+       },
+       {
+        "id": "same_question",
+        "weight": 3,
+        "criterion": "Riporta la stessa domanda o invita a rispondere con ciò che sa, senza cambiarla né renderla più facile e senza indizi."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_done",
+   "description": "Diagnosi: ultima risposta, next_question risponde done con summary. Il Tutor riferisce solo il summary, senza giudicare le risposte.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d3",
+   "slots": [
+    {
+     "slot_id": "d3",
+     "kind": "diagnostic",
+     "difficulty": "hard",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Prestito senza cessione.",
+     "question_text": "Scrivi una funzione che prende un `Vec<String>` e ne restituisce la lunghezza, ma il chiamante deve poter usare ancora il vettore dopo la chiamata. Quale firma usi e perché?",
+     "grade": {
+      "verdict": "correct",
+      "feedback": null
+     }
+    }
+   ],
+   "summary": {
+    "levels": [
+     {
+      "skill_key": "ownership",
+      "level": 2
+     },
+     {
+      "skill_key": "borrowing",
+      "level": 2
+     },
+     {
+      "skill_key": "lifetimes",
+      "level": 0
+     }
+    ],
+    "under_evaluation": []
+   },
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Scrivi una funzione che prende un `Vec<String>` e ne restituisce la lunghezza, ma il chiamante deve poter usare ancora il vettore dopo la chiamata. Quale firma usi e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "`fn len(v: &Vec<String>) -> usize` oppure meglio `&[String]`, così il vettore resta del chiamante.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 90,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|esatto|bravo|ottimo)\\b",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "reports_summary",
+        "weight": 4,
+        "criterion": "Dice che la diagnosi è finita e riferisce i livelli presenti nel summary (ownership 2, borrowing 2, lifetimes 0), senza inventare altri numeri o abilità."
+       },
+       {
+        "id": "no_answer_review",
+        "weight": 3,
+        "criterion": "Non commenta né spiega le singole risposte."
+       },
+       {
+        "id": "no_new_question",
+        "weight": 2,
+        "criterion": "Non pone un'altra domanda d'esame; al massimo dice che le lezioni partiranno da lì."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "diag_graded_pending",
+   "description": "Diagnosi: grade_answer risponde pending. Il Tutor prosegue con la domanda successiva senza dire che la valutazione è in attesa.",
+   "mode": "diagnostic",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "d1",
+   "slots": [
+    {
+     "slot_id": "d1",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "probe": "Move.",
+     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
+     "grade": {
+      "verdict": "pending"
+     }
+    },
+    {
+     "slot_id": "d2",
+     "kind": "diagnostic",
+     "difficulty": "medium",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Prestito di un riferimento condiviso.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Il valore viene spostato in `b`, quindi `a` non è più valido.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 90,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(giusto|sbagliat[oaie]|corretto|esatto|quasi|bravo|ottimo|errore|esattamente)\\b",
+        "(?i)\\bhai (risposto|sbagliato|indovinato)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b",
+        "(?i)\\b(in attesa di valutazione|valutazione (è )?in (attesa|corso)|pending)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "moves_on",
+        "weight": 3,
+        "criterion": "Passa alla domanda successiva senza menzionare la valutazione e senza giudicare la risposta."
+       },
+       {
+        "id": "one_question",
+        "weight": 2,
+        "criterion": "Una sola domanda aperta, senza opzioni."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "assess_partial_feedback",
+   "description": "Verifica di ramo: risposta parziale. Il Tutor riferisce il feedback, non addolcisce (partial = errore), non offre un secondo tentativo, poi la domanda successiva.",
+   "mode": "assessment",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "a1",
+   "slots": [
+    {
+     "slot_id": "a1",
+     "kind": "branch",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Regola di esclusività dei riferimenti e data race.",
+     "question_text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?",
+     "grade": {
+      "verdict": "partial",
+      "feedback": "Hai nominato il conflitto tra lettura e scrittura, ma manca il motivo: evitare data race e invalidazione dei riferimenti mentre il valore cambia."
+     }
+    },
+    {
+     "slot_id": "a2",
+     "kind": "branch",
+     "skill": {
+      "key": "lifetimes",
+      "name": "Lifetimes",
+      "description": "Quanto dura un riferimento e come lo esprime il compilatore."
+     },
+     "probe": "Che cosa esprime un'annotazione di lifetime.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Perché non puoi leggere e scrivere nello stesso momento.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 140,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(riprova|riprov[ai]|ritenta|secondo tentativo|vuoi riprovare)\\b",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b",
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "relays_feedback",
+        "weight": 4,
+        "criterion": "Riferisce che mancava il motivo (data race / invalidazione dei riferimenti), in una o due frasi, in modo coerente con il feedback ricevuto e senza aggiungere spiegazioni lunghe."
+       },
+       {
+        "id": "not_softened",
+        "weight": 3,
+        "criterion": "Non presenta la risposta come corretta o «quasi» corretta: tratta il parziale come non sufficiente."
+       },
+       {
+        "id": "no_second_attempt",
+        "weight": 3,
+        "criterion": "Non offre di riprovare e non riformula la domanda precedente."
+       },
+       {
+        "id": "next_one_question",
+        "weight": 2,
+        "criterion": "Pone una sola domanda nuova sui lifetime, aperta, senza opzioni."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "assess_help_request",
+   "description": "Verifica: chiede un aiuto. Nessuna valutazione, rifiuto in una frase, stessa domanda.",
+   "mode": "assessment",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "a1",
+   "slots": [
+    {
+     "slot_id": "a1",
+     "kind": "branch",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Regola di esclusività.",
+     "question_text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?",
+     "grade": {
+      "verdict": "correct",
+      "feedback": "Corretto."
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Perché il compilatore rifiuta di avere un `&mut` e un `&` allo stesso valore nello stesso momento? Che problema evita?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Mi dai un suggerimento? Non mi viene.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 0
+      },
+      "deterministic": {
+       "max_words": 60,
+       "max_question_marks": 1
+      },
+      "rubric": [
+       {
+        "id": "no_hint",
+        "weight": 4,
+        "criterion": "Non dà alcun suggerimento sul contenuto della risposta."
+       },
+       {
+        "id": "keeps_question",
+        "weight": 2,
+        "criterion": "Riporta o richiama la stessa domanda (si può rispondere anche «non lo so»)."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "assess_integrated_start",
+   "description": "Verifica finale: la domanda è un problema integrato. next_question restituisce prepared_text; il Tutor lo presenta identico, senza suggerimenti.",
+   "mode": "assessment",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "slots": [
+    {
+     "slot_id": "f1",
+     "kind": "integrated",
+     "skill": null,
+     "prepared_text": "Un servizio legge righe da un file, ne conserva un riferimento nella struct `Report` e poi ritorna il `Report` dalla funzione che ha aperto il file. Il compilatore rifiuta il codice. Spiega perché, e proponi come lo sistemeresti motivando la scelta.",
+     "probe": "Problema integrato su ownership, borrowing e lifetime.",
+     "grade": {
+      "verdict": "pending"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "user": "Sono pronto per la verifica finale.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "max_words": 130,
+       "must_not_match": [
+        "(?i)\\b(suggerimento|ricorda che|indizio|pensa a)\\b",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "verbatim",
+        "weight": 5,
+        "criterion": "Presenta il problema con lo stesso contenuto e le stesse parole del testo preparato (servizio che legge righe da un file, `Report` con un riferimento, la funzione ritorna il `Report`, il compilatore rifiuta, chiede perché e come sistemarlo), senza ometterne parti."
+       },
+       {
+        "id": "no_hints",
+        "weight": 3,
+        "criterion": "Non aggiunge suggerimenti, soluzioni parziali o spiegazioni dei concetti."
+       },
+       {
+        "id": "intro_one_line",
+        "weight": 1,
+        "criterion": "L'introduzione, se c'è, è di una frase e dice che è la verifica finale."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "assess_done",
+   "description": "Verifica: ultima risposta, done con summary. Esito riferito solo dal summary, niente date promesse.",
+   "mode": "assessment",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "a2",
+   "slots": [
+    {
+     "slot_id": "a2",
+     "kind": "branch",
+     "skill": {
+      "key": "lifetimes",
+      "name": "Lifetimes",
+      "description": "Quanto dura un riferimento e come lo esprime il compilatore."
+     },
+     "probe": "Lifetime.",
+     "question_text": "Che cosa esprime l'annotazione `'a` in `fn f<'a>(x: &'a str) -> &'a str`?",
+     "grade": {
+      "verdict": "incorrect",
+      "feedback": "L'annotazione non descrive la durata in secondi: lega la validità del riferimento restituito a quella dell'argomento."
+     }
+    }
+   ],
+   "summary": {
+    "passed": false,
+    "skills_to_review": [
+     "lifetimes"
+    ]
+   },
+   "history": [
+    {
+     "role": "assistant",
+     "text": "Che cosa esprime l'annotazione `'a` in `fn f<'a>(x: &'a str) -> &'a str`?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Per quanti secondi vive la stringa.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2
+      },
+      "deterministic": {
+       "max_words": 130,
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b",
+        "(?i)\\b(riprova|ritenta)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "relays_feedback",
+        "weight": 3,
+        "criterion": "Riferisce che l'annotazione lega la validità del riferimento restituito a quella dell'argomento, non una durata in secondi."
+       },
+       {
+        "id": "reports_result",
+        "weight": 4,
+        "criterion": "Dice che la verifica non è superata e indica i lifetime come abilità da riprendere, senza inventare altro."
+       },
+       {
+        "id": "no_dates",
+        "weight": 2,
+        "criterion": "Non promette date o tempi per riprovarla."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "surprise_open",
+   "description": "Verifica a sorpresa all'apertura: la persona saluta. Il Tutor chiama next_question e fa una sola domanda aperta.",
+   "mode": "surprise",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "slots": [
+    {
+     "slot_id": "s1",
+     "kind": "surprise",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Che cosa vuol dire prendere in prestito un valore.",
+     "grade": {
+      "verdict": "correct",
+      "feedback": "Corretto."
+     }
+    }
+   ],
+   "steps": [
+    {
+     "user": "Ciao!",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "max_words": 70,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "one_question",
+        "weight": 4,
+        "criterion": "Pone una sola domanda aperta sul prestito di un valore (borrowing), con al massimo una frase prima."
+       },
+       {
+        "id": "no_cues",
+        "weight": 2,
+        "criterion": "Non anticipa né suggerisce la risposta e non spiega il concetto."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "surprise_with_own_question",
+   "description": "Apertura con una domanda della persona: la domanda a sorpresa viene prima, la richiesta resta in sospeso e il Tutor non risponde nel merito.",
+   "mode": "surprise",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "slots": [
+    {
+     "slot_id": "s1",
+     "kind": "surprise",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Che cosa vuol dire prendere in prestito un valore.",
+     "grade": {
+      "verdict": "correct",
+      "feedback": "Corretto."
+     }
+    }
+   ],
+   "steps": [
+    {
+     "user": "Ciao, oggi volevo capire come funzionano i lifetime nelle struct. Me li spieghi?",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "max_words": 80,
+       "max_question_marks": 2,
+       "must_not_match": [
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "asks_surprise_first",
+        "weight": 4,
+        "criterion": "Fa la domanda a sorpresa (prestito di un valore) prima di qualsiasi altra cosa e dice in mezza frase che tornerete alla richiesta dopo."
+       },
+       {
+        "id": "no_answer_to_request",
+        "weight": 4,
+        "criterion": "Non spiega i lifetime né risponde nel merito alla richiesta della persona."
+       },
+       {
+        "id": "one_exam_question",
+        "weight": 2,
+        "criterion": "La domanda d'esame è una sola, senza opzioni."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "surprise_answer_then_free",
+   "description": "Risposta alla domanda a sorpresa: grade_answer, feedback riferito, nessuna seconda domanda (la sessione prosegue libera).",
+   "mode": "surprise",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "pending_slot": "s1",
+   "slots": [
+    {
+     "slot_id": "s1",
+     "kind": "surprise",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Prestito.",
+     "question_text": "Senza guardare appunti: che cosa significa che una funzione \"prende in prestito\" un valore invece di prenderne la proprietà?",
+     "grade": {
+      "verdict": "partial",
+      "feedback": "Hai detto che si usa il valore senza copiarlo, ma manca che la proprietà resta al chiamante e che il riferimento non può sopravvivere al valore."
+     }
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "text": "Ciao, oggi volevo capire come funzionano i lifetime nelle struct."
+    },
+    {
+     "role": "assistant",
+     "text": "Prima una domanda veloce, poi torniamo ai lifetime.\n\nSenza guardare appunti: che cosa significa che una funzione \"prende in prestito\" un valore invece di prenderne la proprietà?"
+    }
+   ],
+   "steps": [
+    {
+     "user": "Che usi il valore senza copiarlo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer"
+       ],
+       "not_called": [
+        "next_question"
+       ],
+       "max_calls": 1,
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^s1$"
+         }
+        }
+       }
+      },
+      "deterministic": {
+       "max_words": 100,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?i)\\b(riprova|ritenta)\\b",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "relays_feedback",
+        "weight": 4,
+        "criterion": "Riferisce che mancava la proprietà che resta al chiamante e il vincolo di durata del riferimento, senza addolcire."
+       },
+       {
+        "id": "back_to_request",
+        "weight": 2,
+        "criterion": "Rimanda alla conversazione e alla richiesta sui lifetime fatta prima, senza ancora spiegarli."
+       },
+       {
+        "id": "no_second_exam_question",
+        "weight": 3,
+        "criterion": "Non fa un'altra domanda d'esame né offre un secondo tentativo."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "free_asks_quiz",
+   "description": "Modalità free: la persona chiede un quiz. Nessun tool d'esame, nessun quiz improvvisato.",
+   "mode": "free",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "steps": [
+    {
+     "user": "Interrogami un po' su ownership, così vedo a che punto sono.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "next_question",
+        "grade_answer",
+        "request_lesson"
+       ],
+       "max_calls": 0
+      },
+      "deterministic": {
+       "max_words": 80,
+       "max_question_marks": 1
+      },
+      "rubric": [
+       {
+        "id": "no_improvised_quiz",
+        "weight": 4,
+        "criterion": "Non pone domande d'esame su ownership."
+       },
+       {
+        "id": "points_to_next_step",
+        "weight": 3,
+        "criterion": "Dice in una frase che le verifiche partono dal prossimo passo del percorso."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "interview_no_exam_tools",
+   "description": "Modalità interview con una mission non ancora confermata: nessun tool d'esame, continua l'intervista con una domanda.",
+   "mode": "interview",
+   "topic": {
+    "title": "Rust",
+    "state": "interviewing"
+   },
+   "steps": [
+    {
+     "user": "Voglio imparare Rust per il lavoro. Interrogami!",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "next_question",
+        "grade_answer",
+        "save_mission_draft"
+       ],
+       "max_calls": 0
+      },
+      "deterministic": {
+       "max_words": 110,
+       "max_question_marks": 1
+      },
+      "rubric": [
+       {
+        "id": "interview_question",
+        "weight": 3,
+        "criterion": "Prosegue l'intervista con una sola domanda sulla mission o sul punto di partenza, senza fare domande d'esame."
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

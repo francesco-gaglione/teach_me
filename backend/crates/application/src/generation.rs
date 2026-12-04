@@ -106,6 +106,8 @@ struct Brief {
     documents: Vec<DocumentView>,
     /// What each lesson covered of the documents, by lesson id.
     covered: HashMap<LessonId, String>,
+    /// The topic's current decomposition by position; empty when it has none.
+    skill_branches: Vec<domain::SkillBranch>,
 }
 
 /// Use case `GenerateLesson`, registered as the handler of `lesson_generation`.
@@ -122,6 +124,8 @@ pub struct GenerateLesson {
     ids: Arc<dyn IdGenerator>,
     settings: LessonSettings,
     documents: Option<Arc<dyn DocumentRepository>>,
+    /// `None` when the app has no skills: the Planner sees `Nessuna.`.
+    skills: Option<Arc<dyn domain::SkillRepository>>,
     /// `None` when read-aloud is off.
     audio: Option<Arc<AudioPreparer>>,
 }
@@ -155,6 +159,7 @@ impl GenerateLesson {
             ids,
             settings,
             documents: None,
+            skills: None,
             audio: None,
         }
     }
@@ -163,6 +168,13 @@ impl GenerateLesson {
     #[must_use]
     pub fn with_documents(mut self, documents: Arc<dyn DocumentRepository>) -> Self {
         self.documents = Some(documents);
+        self
+    }
+
+    /// Shows the Planner the topic's skills and makes it pick one per concept.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Arc<dyn domain::SkillRepository>) -> Self {
+        self.skills = Some(skills);
         self
     }
 
@@ -370,6 +382,13 @@ impl GenerateLesson {
                 .filter_map(|(id, plan)| Some((id, sections_used(&plan, &documents)?)))
                 .collect()
         };
+        let skill_branches = match &self.skills {
+            Some(repo) => repo
+                .branches(topic.user_id, topic_id)
+                .await
+                .map_err(|e| internal(job, "read the skills", &e))?,
+            None => Vec::new(),
+        };
         Ok(Brief {
             topic,
             mission,
@@ -380,6 +399,7 @@ impl GenerateLesson {
             lessons,
             documents,
             covered,
+            skill_branches,
         })
     }
 
@@ -449,6 +469,10 @@ impl GenerateLesson {
                 ),
                 ("glossary_section", &glossary_section(&brief.glossary)),
                 (
+                    "skills_section",
+                    &crate::plan_skills::skills_section(&brief.skill_branches),
+                ),
+                (
                     "lessons_section",
                     &lessons_section(&brief.lessons, &brief.covered),
                 ),
@@ -472,7 +496,9 @@ impl GenerateLesson {
         let record_numbers: HashSet<_> = brief.records.iter().map(|r| r.number).collect();
         let glossary_keys: HashSet<_> = brief.glossary.iter().map(|t| t.key.clone()).collect();
         let plan_documents = plan_documents(&brief.documents);
+        let skill_keys = crate::plan_skills::active_skill_keys(&brief.skill_branches);
         let plan_facts = PlanFacts {
+            skill_keys: skill_keys.as_ref(),
             resource_ids: &resource_ids,
             lesson_ids: &lesson_ids,
             active_record_numbers: &record_numbers,
@@ -1079,6 +1105,7 @@ impl GenerateLesson {
             job_id: job.id,
             meta,
             mission_version: brief.mission.version,
+            tutoring_mode: brief.topic.tutoring_mode,
             document,
             plan: plan.raw,
             component_requests,

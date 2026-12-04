@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::inline::InlineScan;
+use crate::skill::SkillKey;
 
 /// Stable error codes of the Validator (contract §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,6 +32,11 @@ pub enum LessonErrorCode {
     InlineCodeTooLong,
     FillBlankAnswerInText,
     QuizOptionMarkupUneven,
+    /// Socratic rules (contract §11.4).
+    SkillMissing,
+    UnknownSkill,
+    OpenAnswerPurposeFields,
+    SocraticStructure,
 }
 
 impl LessonErrorCode {
@@ -62,6 +68,10 @@ impl LessonErrorCode {
             Self::InlineCodeTooLong => "inline_code_too_long",
             Self::FillBlankAnswerInText => "fill_blank_answer_in_text",
             Self::QuizOptionMarkupUneven => "quiz_option_markup_uneven",
+            Self::SkillMissing => "skill_missing",
+            Self::UnknownSkill => "unknown_skill",
+            Self::OpenAnswerPurposeFields => "open_answer_purpose_fields",
+            Self::SocraticStructure => "socratic_structure",
         }
     }
 }
@@ -152,6 +162,37 @@ pub struct Block {
     pub path: String,
     pub id: String,
     pub kind: BlockKind,
+    /// `skill` of an exercise (contract §11.1): the key it evidences. Parsed
+    /// on the six exercise types only; `None` when absent or malformed.
+    pub skill: Option<SkillKey>,
+}
+
+/// `open_answer.purpose` (contract §11.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenAnswerPurpose {
+    #[default]
+    Practice,
+    Diagnostic,
+    Assessment,
+    SurpriseCheck,
+    Integrated,
+}
+
+/// `open_answer.difficulty` (contract §11.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpenAnswerDifficulty {
+    Easy,
+    Medium,
+    Hard,
+}
+
+/// `open_answer.probe` (contract §11.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenAnswerProbe {
+    #[default]
+    Standard,
+    EdgeCase,
+    TeachBack,
 }
 
 #[derive(Debug, Clone)]
@@ -188,8 +229,21 @@ pub enum BlockKind {
     },
     OpenAnswer {
         required: bool,
+        /// Absent in the document means `practice`.
+        purpose: OpenAnswerPurpose,
+        /// The cross-field rule with `purpose` is a Validator rule (§11.4).
+        difficulty: Option<OpenAnswerDifficulty>,
+        /// Absent in the document means `standard`.
+        probe: OpenAnswerProbe,
+        /// `rubric` is in the document. Its presence depends on `purpose`
+        /// (§11.4), a Validator rule: shape errors stay `schema`.
+        has_rubric: bool,
+        /// `rubric_points` is in the document (only with `integrated`).
+        has_rubric_points: bool,
     },
     Checklist,
+    /// Prediction before the explanation (§11.3): not an exercise.
+    Prediction,
     PrimarySource {
         source: String,
     },
@@ -238,7 +292,7 @@ impl Block {
                 | BlockKind::FillBlank { required: true, .. }
                 | BlockKind::OrderSteps { required: true }
                 | BlockKind::Flashcard { required: true }
-                | BlockKind::OpenAnswer { required: true }
+                | BlockKind::OpenAnswer { required: true, .. }
         )
     }
 

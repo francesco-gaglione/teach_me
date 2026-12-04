@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::ContentLanguage;
+
+use crate::grader::GraderMode;
 use domain::llm::{LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, SystemBlock};
 use domain::{
     Answer, Attempt, AttemptRepository, CardDraft, CardTarget, Clock, CompletionSave,
@@ -26,6 +28,7 @@ use crate::lesson_context::{
     records_section,
 };
 use crate::prompts::{RolePrompts, render_template_in};
+use crate::skill_evidence::SkillEvidence;
 use crate::structured::{
     self, OutputSchema, RepairSpec, Spent, bullet_problems, check_schema, final_text, parse_object,
 };
@@ -49,6 +52,8 @@ pub struct RunLessonCompletion {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     settings: LessonSettings,
+    /// Skill evidence from the graded attempts; `None` is the feature off.
+    evidence: Option<Arc<SkillEvidence>>,
 }
 
 impl RunLessonCompletion {
@@ -79,7 +84,16 @@ impl RunLessonCompletion {
             clock,
             ids,
             settings,
+            evidence: None,
         }
+    }
+
+    /// Writes skill evidence for the attempts graded here, and for any whose
+    /// row was missed when they were graded.
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Arc<SkillEvidence>) -> Self {
+        self.evidence = Some(evidence);
+        self
     }
 }
 
@@ -151,6 +165,13 @@ impl RunLessonCompletion {
             .list(lesson_id)
             .await
             .map_err(|e| internal(job, "read the attempts", &e))?;
+        // The sweep covers the answers graded just above and any row missed
+        // when an attempt was graded; one that has its row writes nothing.
+        if let Some(evidence) = &self.evidence {
+            evidence
+                .record_lesson_attempts(owner, &topic, &lesson, &exercises, &attempts, None)
+                .await;
+        }
 
         let mut spent = Spent::default();
         let draft = if has_passed_attempt(&attempts) {
@@ -226,8 +247,13 @@ impl RunLessonCompletion {
                 continue;
             };
             for try_number in 1..=2 {
-                match self.grader.grade(lesson, exercise, text, language).await {
-                    Ok(grade) => {
+                match self
+                    .grader
+                    .grade(lesson, exercise, text, language, &GraderMode::Standard)
+                    .await
+                {
+                    Ok(graded) => {
+                        let grade = graded.grade;
                         self.attempts
                             .set_grade(a.id, &grade)
                             .await
@@ -394,6 +420,7 @@ impl RunLessonCompletion {
                 .records
                 .iter()
                 .map(|r| NewRecord {
+                    skill_key: None,
                     id: LearningRecordId::new(self.ids.new_id()),
                     kind: r.kind,
                     title: r.title.trim().to_owned(),
@@ -406,6 +433,7 @@ impl RunLessonCompletion {
                 .terms
                 .iter()
                 .map(|t| TermUpsert {
+                    skill_key: None,
                     id: GlossaryTermId::new(self.ids.new_id()),
                     key: t.key.clone(),
                     term: t.term.trim().to_owned(),
@@ -417,6 +445,7 @@ impl RunLessonCompletion {
                 .cards
                 .iter()
                 .map(|c| NewCard {
+                    skill_key: None,
                     id: ReviewCardId::new(self.ids.new_id()),
                     target: c.target,
                     front: c.front.trim().to_owned(),

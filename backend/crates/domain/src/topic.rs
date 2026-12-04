@@ -3,8 +3,10 @@ use std::str::FromStr;
 
 use time::OffsetDateTime;
 
+use crate::completion::TopicCompletion;
 use crate::ids::{FolderId, TopicId, UserId};
 use crate::language::ContentLanguage;
+use crate::skill::TargetLevel;
 use crate::validation::{ValidationIssue, normalize_text};
 
 pub const TOPIC_TITLE_MAX_CHARS: usize = 120;
@@ -79,6 +81,115 @@ impl FromStr for TopicState {
     }
 }
 
+/// How the topic is taught (`folders-topics.md` §1, ADR 0022). Socratic is the
+/// default for new and existing topics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TopicMode {
+    Standard,
+    #[default]
+    Socratic,
+}
+
+impl TopicMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Socratic => "socratic",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown tutoring mode `{0}`")]
+pub struct UnknownTopicMode(pub String);
+
+impl FromStr for TopicMode {
+    type Err = UnknownTopicMode;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "standard" => Self::Standard,
+            "socratic" => Self::Socratic,
+            other => return Err(UnknownTopicMode(other.to_owned())),
+        })
+    }
+}
+
+/// Where the skill decomposition of a topic stands (`folders-topics.md` §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkillsState {
+    /// No decomposition yet (new topic, or a ready one awaiting the backfill).
+    #[default]
+    None,
+    Generating,
+    Proposed,
+    Confirmed,
+}
+
+impl SkillsState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Generating => "generating",
+            Self::Proposed => "proposed",
+            Self::Confirmed => "confirmed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown skills state `{0}`")]
+pub struct UnknownSkillsState(pub String);
+
+impl FromStr for SkillsState {
+    type Err = UnknownSkillsState;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "none" => Self::None,
+            "generating" => Self::Generating,
+            "proposed" => Self::Proposed,
+            "confirmed" => Self::Confirmed,
+            other => return Err(UnknownSkillsState(other.to_owned())),
+        })
+    }
+}
+
+/// How the learner last chose to be checked (`folders-topics.md` §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckVia {
+    Chat,
+    Lesson,
+}
+
+impl CheckVia {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Lesson => "lesson",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown check channel `{0}`")]
+pub struct UnknownCheckVia(pub String);
+
+impl FromStr for CheckVia {
+    type Err = UnknownCheckVia;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "chat" => Self::Chat,
+            "lesson" => Self::Lesson,
+            other => return Err(UnknownCheckVia(other.to_owned())),
+        })
+    }
+}
+
 /// A transition that happened, so the caller can persist it conditionally
 /// (`TopicRepository::transition_state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +205,15 @@ pub enum TopicRuleError {
     NotAllowed(TopicState),
 }
 
+/// What a skills-state transition writes besides the state: each field is
+/// written only when `Some`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkillsStamps {
+    pub version: Option<u32>,
+    pub proposed_at: Option<OffsetDateTime>,
+    pub confirmed_at: Option<OffsetDateTime>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Topic {
     pub id: TopicId,
@@ -105,6 +225,23 @@ pub struct Topic {
     /// Chosen at creation and never changed (ADR 0019).
     pub language: ContentLanguage,
     pub state: TopicState,
+    pub tutoring_mode: TopicMode,
+    pub target_level: TargetLevel,
+    /// Not writable through the API: moved by the level rules
+    /// (`TopicRepository::update_completion`).
+    pub completion: TopicCompletion,
+    pub completed_at: Option<OffsetDateTime>,
+    /// Not writable through the API: moved by the decomposition flow
+    /// (`TopicRepository::update_skills_state`).
+    pub skills_state: SkillsState,
+    /// Version of the skill map (`None` until a decomposition is saved) and
+    /// when it was proposed and confirmed. Written with `skills_state`.
+    pub skills_version: Option<u32>,
+    pub skills_proposed_at: Option<OffsetDateTime>,
+    pub skills_confirmed_at: Option<OffsetDateTime>,
+    /// Not writable through the API: set when a next step starts
+    /// (`TopicRepository::update_last_check_via`).
+    pub last_check_via: Option<CheckVia>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -125,6 +262,15 @@ impl Topic {
             title,
             language: ContentLanguage::default(),
             state: TopicState::New,
+            tutoring_mode: TopicMode::default(),
+            target_level: TargetLevel::default(),
+            completion: TopicCompletion::InProgress,
+            completed_at: None,
+            skills_state: SkillsState::default(),
+            skills_version: None,
+            skills_proposed_at: None,
+            skills_confirmed_at: None,
+            last_check_via: None,
             created_at,
             updated_at: created_at,
         }
@@ -200,6 +346,31 @@ impl Topic {
         }
         if let Some(folder_id) = folder_id.filter(|f| *f != self.folder_id) {
             self.folder_id = folder_id;
+            changed = true;
+        }
+        if changed {
+            self.updated_at = now;
+        }
+        changed
+    }
+
+    /// Applies a change of tutoring mode and/or target level. Returns whether
+    /// anything changed, so a no-op leaves `updated_at` untouched. It only
+    /// writes those two fields: levels, evidence and `completion` stay as they
+    /// are (the mode takes effect from the next lesson, `skills.md` §8).
+    pub fn apply_tutoring(
+        &mut self,
+        mode: Option<TopicMode>,
+        target: Option<TargetLevel>,
+        now: OffsetDateTime,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(mode) = mode.filter(|m| *m != self.tutoring_mode) {
+            self.tutoring_mode = mode;
+            changed = true;
+        }
+        if let Some(target) = target.filter(|t| *t != self.target_level) {
+            self.target_level = target;
             changed = true;
         }
         if changed {

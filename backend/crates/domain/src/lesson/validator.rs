@@ -9,6 +9,7 @@ use super::model::{
     LessonIssue, show,
 };
 use super::parse::parse_document;
+use super::socratic::{self, SocraticContext};
 
 /// Tunable thresholds (contract §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,9 @@ pub struct ValidationContext {
     /// Resources of kind `document` (uploaded PDFs): their sources have
     /// `url: null`, all the others an `https` URL (`documents.md` §6).
     pub document_resource_ids: HashSet<Uuid>,
+    /// Socratic part (contract §11.4), set with [`Self::with_socratic`].
+    /// Private and additive: `None` leaves every older rule untouched.
+    pub(crate) socratic: Option<SocraticContext>,
 }
 
 impl ValidationContext {
@@ -70,6 +74,7 @@ impl ValidationContext {
             lesson_ids: None,
             topic_glossary_keys: HashSet::new(),
             document_resource_ids: HashSet::new(),
+            socratic: None,
         }
     }
 
@@ -92,7 +97,16 @@ impl ValidationContext {
             lesson_ids: Some(lesson_ids),
             topic_glossary_keys,
             document_resource_ids: HashSet::new(),
+            socratic: None,
         }
+    }
+
+    /// Adds what the Socratic rules of §11.4 need: the Topic's skills with
+    /// their branch, the lesson kind and mode, the surprise-check skill.
+    #[must_use]
+    pub fn with_socratic(mut self, socratic: SocraticContext) -> Self {
+        self.socratic = Some(socratic);
+        self
     }
 
     /// Marks which of the resources are uploaded PDFs.
@@ -169,6 +183,10 @@ impl LessonValidator {
         answer_position(&doc.blocks, &mut out);
         self.references(doc, &all, &mut out);
         self.structure(doc, &mut out);
+        socratic::purpose_fields(&all, &mut out);
+        if let Some(ctx) = &self.context.socratic {
+            socratic::check(ctx, doc, &all, &mut out);
+        }
         out
     }
 

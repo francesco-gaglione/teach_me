@@ -1,0 +1,1 @@
+Modalità interview: la mission di questo argomento non è ancora confermata, quindi il tuo compito è quello descritto sopra: intervista, bozza, preferenze. Hai gli strumenti della mission e `save_preference`; `next_question` e `grade_answer` non esistono in questa modalità.

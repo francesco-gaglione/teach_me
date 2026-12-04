@@ -81,10 +81,10 @@ fn plan_json() -> Value {
         "estimated_minutes": 8,
         "prerequisites": [],
         "concepts": [
-            {"name": "Stop", "key_point": "Uno stop raddoppia o dimezza la luce.", "example": "A f/4 entra il doppio della luce che a f/5.6.", "steps": ["f/4 ha il foro più largo di f/5.6", "uno stop di differenza raddoppia la luce"], "pitfall": "Pensare che uno stop sommi una quantità fissa di luce."},
-            {"name": "Compensazione", "key_point": "Uno stop tolto a una leva si ridà a un'altra.", "example": "Da 1/125 a 1/250 perdi uno stop: apri a f/4 per ritrovarlo.", "steps": ["1/250 dimezza la luce rispetto a 1/125", "f/4 la raddoppia rispetto a f/5.6"], "pitfall": ""},
-            {"name": "Tempo", "key_point": "Il tempo di scatto dimezza o raddoppia la luce.", "example": "Da 1/125 a 1/250 entra metà della luce.", "steps": ["1/250 è metà di 1/125", "entra metà della luce"], "pitfall": ""},
-            {"name": "Diaframma", "key_point": "Il diaframma regola la luce che entra.", "example": "Da f/5.6 a f/4 entra il doppio della luce.", "steps": ["f/4 è più aperto di f/5.6", "entra il doppio della luce"], "pitfall": ""}
+            {"name": "Stop", "skill_key": null, "key_point": "Uno stop raddoppia o dimezza la luce.", "example": "A f/4 entra il doppio della luce che a f/5.6.", "steps": ["f/4 ha il foro più largo di f/5.6", "uno stop di differenza raddoppia la luce"], "pitfall": "Pensare che uno stop sommi una quantità fissa di luce."},
+            {"name": "Compensazione", "skill_key": null, "key_point": "Uno stop tolto a una leva si ridà a un'altra.", "example": "Da 1/125 a 1/250 perdi uno stop: apri a f/4 per ritrovarlo.", "steps": ["1/250 dimezza la luce rispetto a 1/125", "f/4 la raddoppia rispetto a f/5.6"], "pitfall": ""},
+            {"name": "Tempo", "skill_key": null, "key_point": "Il tempo di scatto dimezza o raddoppia la luce.", "example": "Da 1/125 a 1/250 entra metà della luce.", "steps": ["1/250 è metà di 1/125", "entra metà della luce"], "pitfall": ""},
+            {"name": "Diaframma", "skill_key": null, "key_point": "Il diaframma regola la luce che entra.", "example": "Da f/5.6 a f/4 entra il doppio della luce.", "steps": ["f/4 è più aperto di f/5.6", "entra il doppio della luce"], "pitfall": ""}
         ],
         "terms": {"introduce": [{"key": "stop", "term": "stop", "hint": "unità di luce"}], "reuse": []},
         "primary_source_id": Uuid::from_u128(RESOURCE).to_string(),
@@ -195,7 +195,8 @@ impl LessonEnv {
             self.ids.clone(),
             self.settings,
         )
-        .with_documents(self.f.repo.clone());
+        .with_documents(self.f.repo.clone())
+        .with_skills(self.f.repo.clone());
         Arc::new(match &self.audio {
             Some(a) => handler.with_audio(a.preparer.clone()),
             None => handler,
@@ -203,18 +204,30 @@ impl LessonEnv {
     }
 
     fn completion_handler(&self) -> Arc<RunLessonCompletion> {
-        Arc::new(RunLessonCompletion::new(
+        Arc::new(
+            RunLessonCompletion::new(
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+                self.grader(),
+                self.f.llm.clone(),
+                LessonPrompts::embedded().recorder,
+                self.f.clock.clone(),
+                self.ids.clone(),
+                self.settings,
+            )
+            .with_evidence(self.skill_evidence()),
+        )
+    }
+
+    fn skill_evidence(&self) -> Arc<crate::SkillEvidence> {
+        Arc::new(crate::SkillEvidence::new(
             self.f.repo.clone(),
             self.f.repo.clone(),
-            self.f.repo.clone(),
-            self.f.repo.clone(),
-            self.f.repo.clone(),
-            self.grader(),
-            self.f.llm.clone(),
-            LessonPrompts::embedded().recorder,
             self.f.clock.clone(),
             self.ids.clone(),
-            self.settings,
         ))
     }
 
@@ -266,6 +279,7 @@ impl LessonEnv {
             self.ids.clone(),
             self.settings.grader_timeout,
         )
+        .with_evidence(self.skill_evidence())
     }
 
     /// Requests a generation and runs the job to its end.
@@ -290,6 +304,22 @@ impl LessonEnv {
     }
 
     async fn store_lesson_with_plan(&self, document: Value, plan: Value) -> Lesson {
+        self.store_lesson_in(domain::TopicMode::Standard, document, plan)
+            .await
+    }
+
+    /// Like `store_lesson`, with the mode the lesson snapshots from its topic.
+    async fn store_socratic_lesson(&self, document: Value) -> Lesson {
+        self.store_lesson_in(domain::TopicMode::Socratic, document, plan_json())
+            .await
+    }
+
+    async fn store_lesson_in(
+        &self,
+        tutoring_mode: domain::TopicMode,
+        document: Value,
+        plan: Value,
+    ) -> Lesson {
         let n = self.f.repo.0.lock().unwrap().lessons.len() as u128;
         let new = GeneratedLesson {
             quality_warnings: vec![],
@@ -298,6 +328,7 @@ impl LessonEnv {
             job_id: domain::JobId::new(Uuid::from_u128(0x800 + n)),
             meta: LessonMeta::from_document(&document).unwrap(),
             mission_version: 1,
+            tutoring_mode,
             document,
             plan,
             component_requests: vec![],
@@ -352,9 +383,11 @@ mod attempts;
 mod chat;
 mod completion;
 mod documents;
+mod evidence;
 mod generation;
 mod improvements;
 mod read_aloud;
+mod start_step;
 mod web_fetch;
 
 fn warning_codes(env: &LessonEnv) -> Vec<String> {
@@ -395,7 +428,20 @@ fn t(s: &str) -> Value {
 }
 
 fn grade_json(verdict: &str, misconception: Value) -> String {
-    json!({"verdict": verdict, "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": misconception}).to_string()
+    json!({"verdict": verdict, "feedback": "Hai colto l'idea; manca il prezzo.", "misconception": misconception,
+        "follow_up": null, "explained": false, "points_met": null}).to_string()
+}
+
+fn socratic_grade(verdict: &str, follow_up: Option<(u8, &str)>, explained: bool) -> String {
+    json!({"verdict": verdict, "feedback": "Manca ancora il perché.", "misconception": null,
+        "follow_up": follow_up.map(|(number, question)| json!({"number": number, "question": question})),
+        "explained": explained, "points_met": null})
+    .to_string()
+}
+
+fn open_attempt(number: u8, text: &str) -> Value {
+    json!({"attempts": [{"block_id": "oa1", "attempt_number": number, "answer": {"text": text},
+        "answered_at": t("10:00")}]})
 }
 
 fn doc_with_retryable_exercises() -> Value {

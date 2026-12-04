@@ -72,7 +72,7 @@ async fn invalid_batches_are_rejected_whole_with_the_exact_fields() {
             ("attempts[2].answer", "invalid"),
             ("attempts[2].outcome", "empty"),
             ("attempts[3].outcome", "invalid"),
-            ("attempts[4].attempt_number", "invalid"),
+            ("attempts[4].attempt_number", "out_of_order"),
             ("attempts[5].answer", "empty"),
             ("attempts[5].answered_at", "invalid"),
         ]
@@ -285,4 +285,162 @@ async fn the_grader_gets_the_code_of_an_open_answer_with_its_question() {
         context.contains("```rust\nlet a = 1;\nlet b = a;\n```"),
         "{context}"
     );
+}
+
+#[tokio::test]
+async fn a_socratic_practice_question_takes_four_graded_attempts() {
+    let env = LessonEnv::new(vec![
+        say(&socratic_grade(
+            "incorrect",
+            Some((1, "Cosa fa il tempo?")),
+            false,
+        )),
+        say(&socratic_grade(
+            "partial",
+            Some((2, "E il diaframma?")),
+            false,
+        )),
+        say(&socratic_grade(
+            "incorrect",
+            Some((3, "Quanti stop?")),
+            false,
+        )),
+        say(&socratic_grade("incorrect", None, true)),
+    ])
+    .await;
+    let lesson = env
+        .store_socratic_lesson(doc_with_retryable_exercises())
+        .await;
+    let svc = env.attempts();
+    let mut stored = Vec::new();
+    for (n, text) in [(1, "uno"), (2, "due"), (3, "tre"), (4, "quattro")] {
+        let s = svc
+            .record(domain::UserId::OWNER, lesson.id, &open_attempt(n, text))
+            .await
+            .unwrap();
+        stored.push(s[0].clone());
+    }
+    let grades: Vec<_> = stored.iter().map(|a| a.grade.clone().unwrap()).collect();
+    assert_eq!(grades[0].follow_up.as_ref().unwrap().number, 1);
+    assert_eq!(
+        grades[1].follow_up.as_ref().unwrap().question,
+        "E il diaframma?"
+    );
+    assert_eq!(grades[2].follow_up.as_ref().unwrap().number, 3);
+    assert!(grades[3].follow_up.is_none());
+    assert_eq!(
+        grades.iter().map(|g| g.explained).collect::<Vec<_>>(),
+        [false, false, false, true],
+        "the explanation comes with the fourth error"
+    );
+    // Stored and read back with the follow-ups.
+    let again = env.attempts_of(lesson.id);
+    assert_eq!(again.len(), 4);
+    assert_eq!(again[1].grade, stored[1].grade);
+
+    // The Grader got the mode and the earlier attempts, oldest first.
+    {
+        let calls = env.f.llm.requests.lock().unwrap();
+        let first = &calls[0].system[1].text;
+        assert!(first.contains("socratic_practice"), "{first}");
+        let fourth = &calls[3].system[1].text;
+        let pos = |needle: &str| {
+            fourth
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} in {fourth}"))
+        };
+        assert!(
+            pos("Tentativo 1: uno") < pos("Tentativo 2: due")
+                && pos("Tentativo 2: due") < pos("Tentativo 3: tre"),
+            "{fourth}"
+        );
+        assert!(fourth.contains("Quanti stop?"), "{fourth}");
+    }
+
+    let Err(AppError::InvalidFields(issues)) = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(5, "cinque"))
+        .await
+    else {
+        panic!("a fifth attempt must be refused");
+    };
+    assert_eq!(
+        (issues[0].field.as_str(), issues[0].issue.as_str()),
+        ("attempts[0].attempt_number", "attempt_limit")
+    );
+}
+
+#[tokio::test]
+async fn attempt_n_plus_one_needs_a_failed_attempt_n_that_is_not_pending() {
+    let env = LessonEnv::new(vec![say(&socratic_grade("correct", None, false))]).await;
+    let lesson = env
+        .store_socratic_lesson(doc_with_retryable_exercises())
+        .await;
+    let svc = env.attempts();
+    let issue_of = |r: Result<Vec<Attempt>, AppError>| match r {
+        Err(AppError::InvalidFields(i)) => (i[0].field.clone(), i[0].issue.as_str()),
+        other => panic!("expected field issues, got {other:?}"),
+    };
+    // Missing.
+    let r = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(2, "x"))
+        .await;
+    assert_eq!(
+        issue_of(r),
+        ("attempts[0].attempt_number".into(), "out_of_order")
+    );
+    // Correct: nothing left to retry.
+    svc.record(domain::UserId::OWNER, lesson.id, &open_attempt(1, "bene"))
+        .await
+        .unwrap();
+    let r = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(2, "x"))
+        .await;
+    assert_eq!(
+        issue_of(r),
+        ("attempts[0].attempt_number".into(), "out_of_order")
+    );
+
+    // Pending: a 409, but any 422 in the same request wins over it.
+    env.f.repo.0.lock().unwrap().attempts[0].outcome = Outcome::Pending;
+    let r = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(2, "x"))
+        .await;
+    assert!(matches!(
+        r,
+        Err(AppError::Conflict(ConflictReason::AttemptPending))
+    ));
+    let mixed = json!({"attempts": [
+        {"block_id": "nope", "attempt_number": 1, "answer": {"option": "a"}, "outcome": "correct", "answered_at": t("10:00")},
+        open_attempt(2, "x")["attempts"][0].clone(),
+    ]});
+    assert!(matches!(
+        svc.record(domain::UserId::OWNER, lesson.id, &mixed).await,
+        Err(AppError::InvalidFields(_))
+    ));
+}
+
+#[tokio::test]
+async fn the_lessons_own_mode_sets_the_limit_not_the_topics() {
+    // The test topic is socratic; this lesson snapshotted 'standard'.
+    let env = LessonEnv::new(vec![say(&socratic_grade(
+        "incorrect",
+        Some((1, "ignorato")),
+        false,
+    ))])
+    .await;
+    let lesson = env.store_lesson(doc_with_retryable_exercises()).await;
+    let svc = env.attempts();
+    let stored = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(1, "x"))
+        .await
+        .unwrap();
+    assert_eq!(stored[0].outcome, Outcome::Incorrect);
+    assert_eq!(stored[0].grade.as_ref().unwrap().follow_up, None);
+    let Err(AppError::InvalidFields(issues)) = svc
+        .record(domain::UserId::OWNER, lesson.id, &open_attempt(2, "y"))
+        .await
+    else {
+        panic!("a standard open answer has one attempt");
+    };
+    assert_eq!(issues[0].issue.as_str(), "attempt_limit");
 }

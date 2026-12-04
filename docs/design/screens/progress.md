@@ -10,7 +10,9 @@ Rendere **visibile ciò che è stato dimostrato**, non ciò che è stato letto n
 2. **Consolidamento a distanza** (Bjork): rileggere dopo giorni ciò che si è appreso è già un richiamo leggero. La tab è una consultazione volontaria, mai un compito.
 3. **Trasparenza** su cosa guida le lezioni successive (autonomia, Deci e Ryan): il registro è la memoria che il Tutor e il Planner usano. L'utente la vede, quindi sa perché la prossima lezione parte da lì.
 
-Principi applicati: **P9** (niente punteggi, percentuali, serie, livelli, medaglie; nessun conteggio come traguardo), **P6** (l'errore corretto è informazione: «idea chiarita», non «errore»), **P1** (una vista alla volta: Registro *o* Glossario), **Tufte** (liste di testo, niente grafici, nessuna decorazione).
+> **Socratic mode (ADR 0022):** this tab gets a third voice, «Mappa» (placed first), specified in `skill-map.md`; `SegmentedSwitch` becomes generic (3 segments, vertical stacking at font scale > 1,3 or width < 400 dp). The default voice stays **Registro** (line 32); «Mappa» opens first only from the pointers of `next-step.md`. The levels and the skill-map percent (bar only on branch headers, topic percent as text) are the only exception to P9 and stay **inside the map** (and in the texts that explain them in `topic-settings.md`): Registro and Glossario remain without scores.
+
+Principi applicati: **P9** (niente punteggi, percentuali, serie, livelli, medaglie; nessun conteggio come traguardo; **unica eccezione**: i livelli e la percentuale della mappa delle abilità, solo nella voce «Mappa», `skill-map.md` §1.1: in Registro e Glossario restano vietati), **P6** (l'errore corretto è informazione: «idea chiarita», non «errore»), **P1** (una vista alla volta: Registro *o* Glossario), **Tufte** (liste di testo, niente grafici, nessuna decorazione).
 
 ## 2. Struttura della tab
 

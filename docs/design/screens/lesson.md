@@ -8,7 +8,7 @@ Portare l'utente a **una vittoria concreta** (`objective`, formulato come capaci
 
 ## 2. Modello: documento → sezioni
 
-- Lista piatta di blocchi → **sezioni**: il blocco prima del primo `heading` livello 2 è la **sezione 0** («Introduzione»: h1 + `ObjectiveLine` + blocchi introduttivi); ogni h2 apre una sezione fino al successivo h2. `N` = numero di h2. Senza h2: una sola sezione, progresso nascosto.
+- Lista piatta di blocchi → **sezioni**: il blocco prima del primo `heading` livello 2 è la **sezione 0** («Introduzione»: h1 + `ObjectiveLine` + blocchi introduttivi); ogni h2 apre una sezione fino al successivo h2. `N` = numero di h2. Senza h2: una sola sezione, progresso nascosto. **Eccezione:** per `Lesson.kind` diverso da `lesson` (diagnosi, verifica di ramo, verifica finale) ogni `open_answer` è una sezione virtuale, senza pannello: [assessment-lessons.md](assessment-lessons.md) §2.
 - **Rivelazione**: all'apertura è visibile la sezione 0 (o la sezione salvata). Una sezione si rivela con «Continua» in fondo alla precedente (`ContinueBar`, §6). Le sezioni già viste restano in pagina e si possono rileggere scorrendo.
 - **Progresso** = sezioni, non blocchi: sottotitolo della TopBar «Sezione 2 di 4» (nella sezione 0 il sottotitolo è «Introduzione»). `ProgressBar` (4 dp, `accent`, traccia `line`) a filo del bordo inferiore della TopBar, a tutta larghezza: valore = `(k − 1 + e/E) / N` con `k` sezione corrente, `E` esercizi obbligatori della sezione, `e` svolti (0 se `E = 0`); 100 % dopo «Completa lezione». Animazione `progress` 300 ms. `progressBarRangeInfo` + testo: mai una barra senza parole.
 - **Stato persistente** (per `lesson_id`, ripristinato a riapertura e dopo riavvio): sezioni rivelate, risposte/bozze/ordinamenti per `block.id`, esiti del primo tentativo, checklist, termini aperti, disclosure del pannello, posizione di scroll (`block.id` + offset). Se il documento cambia (rigenerazione), lo stato di `id` che non esistono più si scarta.
@@ -157,9 +157,11 @@ Prima sezione h2, solo se il piano ha prerequisiti `general`. Contenuto (`../com
 
 **Quando è "svolto".** Dopo che l'utente ha *dato una risposta*, giusta o sbagliata: quiz/fill/order dopo «Controlla»; flashcard dopo l'autovalutazione; `open_answer` dopo l'invio accettato **localmente** (la valutazione del Grader può arrivare dopo: se la rete manca, la risposta resta in coda, conta come svolta e il pannello dice «Risposta registrata»: un guasto non dell'utente non blocca). 
 
-**Si può proseguire dopo una risposta sbagliata. Sì.** Il valore sta nel tentativo di richiamo e nel feedback spiegato (P5, P6); bloccare finché è giusta produce prove a caso su 3-5 opzioni, contraddice P9 e falsa la misura (conta il primo tentativo). L'errore non si perde: è registrato, genera scheda di ripasso e compare in «Da rivedere» nel riepilogo.
+**Si può proseguire dopo una risposta sbagliata. Sì, con due eccezioni (sotto).** Il valore sta nel tentativo di richiamo e nel feedback spiegato (P5, P6); bloccare finché è giusta produce prove a caso su 3-5 opzioni, contraddice P9 e falsa la misura (conta il primo tentativo). L'errore non si perde: è registrato, genera scheda di ripasso e compare in «Da rivedere» nel riepilogo.
 
 **Riprova facoltativa** su `quiz_multi`, `fill_blank`, `order_steps` dopo `incorrect`/`partial`: Button testuale «Riprova» sotto il feedback, non sostituisce «Continua»; il secondo tentativo non cambia l'esito registrato («Per il ripasso conta il primo»); una sola volta. Mai su `quiz_single`, `flashcard`, `open_answer`. Dettagli in `_exercises.md` §5.
+
+**Lezioni socratiche: le due eccezioni.** (1) `open_answer` con `purpose = practice`: finché il ciclo dei rilanci è aperto «Continua» resta nello stato bloccato («Rispondi al rilancio per continuare.») e si sblocca a fine ciclo, o se la risposta è «registrata» (in coda, `pending`, errore). Il ciclo è limitato a 4 risposte e finisce sempre con la spiegazione: niente prove a caso su 3-5 opzioni, nessun vicolo cieco. Il blocco vale solo finché la sezione è quella corrente e non ancora superata; un rilancio che arriva dopo si mostra sbloccato ([open_answer.md](../components/open_answer.md) §S2.4, §S2.6). (2) Il blocco `prediction` nasconde i blocchi successivi della sua sezione e blocca «Continua» finché la previsione non è fissata o saltata («Non ne ho idea»); non vale per sezioni già superate, lezioni `completed` o stato locale perso ([prediction.md](../components/prediction.md)). Deciso dal proprietario, 2026-11-29.
 
 ### La barra «Continua» (`ContinueBar`)
 
@@ -250,6 +252,12 @@ Icona + parole: `check-circle` «Corretto al primo tentativo» / «Corretto al s
 | `partial` | `minus-circle` «Da rivedere» (e compare anche in «Da rivedere» con «Rivedi») |
 | `incorrect` | `minus-circle` «Da rivedere» |
 | `pending` / in coda locale | `clock` `inkSoft` «Risposta registrata · la valuto a breve» (`info`, mai colore di allarme). Si aggiorna da sola quando il job la valuta (step `grading`) |
+| `open_answer` corretto dopo un rilancio | `check-circle` «Corretto dopo un rilancio» |
+| `open_answer` con spiegazione al quarto errore | `minus-circle` «Spiegato» (anche in «Da rivedere» con «Rivedi») |
+| `open_answer` `surprise_check` / `assessment` / `integrated` con `partial` | `minus-circle` «Da rivedere» (`partial` conta come fallita, [open_answer.md](../components/open_answer.md) §S4) |
+| riga «All'inizio avevi pensato: «…»» | solo se c'è una `prediction` fissata (mai se saltata): dopo «Cosa hai fatto» e prima di «Da rivedere», `Disclosure` chiusa con il testo della previsione, senza giudizio ([prediction.md](../components/prediction.md)) |
+
+Per `Lesson.kind` diverso da `lesson` «Cosa hai fatto» e «Da rivedere» sono sostituiti dall'esito di diagnosi o verifica: [assessment-lessons.md](assessment-lessons.md) §6.
 
 ### 7.2 Blocco «Cosa hai dimostrato» (stato del job `lesson_completion`)
 
@@ -276,8 +284,9 @@ Icona + parole: `check-circle` «Corretto al primo tentativo» / «Corretto al s
 └──────────────────────────────────────────────┘
 ```
 
-- Una sola riga con il testo dello **step corrente** (non una lista: è un passaggio secondario, e tre fasi da qualche secondo non meritano una lista): `grading` «Valuto le tue risposte aperte…» · `recording` «Registro cosa hai dimostrato…» · `saving` «Salvo il registro…» · `queued` e step sconosciuto «Registro cosa hai dimostrato…». Nessuna percentuale, nessuna stima. `progress.message` (se presente) in `ui.bodyS` `inkSoft` sotto.
+- Una sola riga con il testo dello **step corrente** (non una lista: è un passaggio secondario, e tre fasi da qualche secondo non meritano una lista): `grading` «Valuto le tue risposte aperte…» · `assessing` (per `kind = lesson` non si vede, passa subito; per diagnosi e verifiche il testo è in [assessment-lessons.md](assessment-lessons.md) §6.1) · `recording` «Registro cosa hai dimostrato…» · `saving` «Salvo il registro…» · `queued` e step sconosciuto «Registro cosa hai dimostrato…». Nessuna percentuale, nessuna stima. `progress.message` (se presente) in `ui.bodyS` `inkSoft` sotto.
 - Dopo 60 s: la frase diventa «Sta richiedendo più del solito. Puoi uscire: il registro si aggiorna comunque.»
+- Per `Lesson.kind` diverso da `lesson` il blocco è l'esito della diagnosi o della verifica (stati A-D con testi propri, e lo stato C non si mostra): [assessment-lessons.md](assessment-lessons.md) §6.
 - Live region Polite persistente: annuncia solo i cambi di step e l'esito. Il focus non si sposta.
 
 **Stato B: riuscito, con elementi** (`succeeded`, `records` o `terms` non vuoti)
@@ -362,6 +371,7 @@ Principio: **registrare non è mai un passo che l'utente aspetta né un motivo p
 | **Ripristino** | all'apertura di una lezione si carica `LessonView.attempts`: gli esiti del backend vincono su quelli locali già inviati; i tentativi locali non ancora inviati restano e si rinviano. Un `open_answer` valutato mostra il suo feedback (`open_answer.md`) |
 | **Offline dall'inizio** | la lezione già scaricata si legge e svolge; «Completa lezione» → §7.2 «rete assente» |
 | **Secondo tentativo** (quiz_multi, fill, order) | entra in coda con `attempt_number: 2`; il backend lo accetta solo se il primo esiste e non è `correct` (l'app lo garantisce già), altrimenti `422`, che si scarta in silenzio |
+| **Tentativi 2-4 di un `open_answer` socratico** | `attempt_number` 2..4 solo dopo che il tentativo precedente ha un grado (`outcome` ≠ `pending`); un `409 attempt_pending`, `422 out_of_order` o `422 attempt_limit` non mostra nulla: si ricarica `LessonView.attempts` e si ricostruisce il blocco ([open_answer.md](../components/open_answer.md) §S2.3, stato L10). **Diagnosi**: i tentativi sono `pending` per costruzione, nessun «Valuta ora» né riprovo automatico ([assessment-lessons.md](assessment-lessons.md) §3.2) |
 
 ## 9. Accessibilità
 

@@ -1,6 +1,8 @@
 # Contratto: Cartelle e Topic
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.1** (2026-11-10).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.3** (2026-11-29).
+> **v1.3:** raising `target_level` on a `completed` Topic can move it to `needs_recheck`, with the rule of `skills.md` §8. Additive change.
+> **v1.2:** the Topic has the Socratic mode fields (`tutoring_mode`, `target_level`, `completion`, `completed_at`, `skills_state`, `last_check_via`, §1). `tutoring_mode` and `target_level` are writable with `PATCH /topics/{id}`. Additive change; `Topic.state` is unchanged.
 > **v1.1:** cartelle e argomenti appartengono all'utente della sessione. Gli elenchi contengono solo i suoi, il nome della cartella è unico **per utente**, `position` è per utente; una cartella o un argomento altrui risponde `404`, anche come destinazione di uno spostamento (`users.md` §4).
 > Valgono tutte le regole di `api-conventions.md` (prefisso `/api/v1`, errori, paginazione, date, id). I path sotto omettono il prefisso.
 
@@ -34,6 +36,12 @@
   "title": "Rust",
   "language": "it",
   "state": "new",
+  "tutoring_mode": "socratic",
+  "target_level": 4,
+  "completion": "in_progress",
+  "completed_at": null,
+  "skills_state": "none",
+  "last_check_via": null,
   "created_at": "2026-11-08T14:40:12.003Z",
   "updated_at": "2026-11-08T14:40:12.003Z"
 }
@@ -44,8 +52,23 @@
 | `title` | string | Trim come `name`. 1-120 caratteri. Unico **nella stessa cartella**, case-insensitive |
 | `state` | enum | `new` · `interviewing` · `mission_proposed` · `researching` · `ready` (ciclo di vita in `docs/mvp.md` §5). Alla creazione è `new`. **Non modificabile via API**: cambia solo per effetto dei flussi di intervista e ricerca. L'app mappa valori sconosciuti su `Unknown` |
 | `language` | enum | `"it"` \| `"en"` (ISO 639-1 minuscolo). Sempre presente nelle risposte. Alla creazione è il valore scelto nel corpo, oppure `"it"` se assente. **Non modificabile via API**: la lingua è dell'argomento e non cambia (ADR 0019). L'app mappa valori sconosciuti su `Unknown` |
+| `tutoring_mode` | enum | `socratic` \| `standard`. Default `socratic`, for new and existing Topics (ADR 0022). **Writable** with `PATCH /topics/{id}` (§2) |
+| `target_level` | int | `4` \| `5`. Default `4`. **Writable** with `PATCH /topics/{id}` (§2); other values → `422` (§3) |
+| `completion` | enum | `in_progress` \| `completed` \| `needs_recheck` (`skills.md` §8). **Not writable** |
+| `completed_at` | datetime \| `null` | **Not writable** |
+| `skills_state` | enum | `none` \| `generating` \| `proposed` \| `confirmed`. **Not writable** |
+| `last_check_via` | enum \| `null` | `chat` \| `lesson` \| `null`. **Not writable**: set by `POST /topics/{id}/next-step/start` (`skills.md` §10) |
 
 `updated_at` cambia a ogni modifica della risorsa stessa (rinomina, spostamento, cambio di stato). Creare o eliminare un Topic **non** modifica `updated_at` della cartella.
+
+### Tutoring mode (ADR 0022)
+
+- The mode is the Topic's `tutoring_mode`. A change made with `PATCH /topics/{id}` applies from the next lesson.
+- To `socratic` with `skills_state = proposed`: the next step becomes `confirm_skills`, then the diagnosis of the current branch (`skills.md` §9, rules 1 and 6).
+- To `standard`: only the path constraints are dropped (`skills.md` §9, `kind = unguided`). Levels and evidence stay.
+- In `standard` the decomposition stays `proposed` and is still used to record evidence (`skills.md` §6).
+- The introduction to the method is app-only, with no backend field: the app shows it after a successful `PATCH` to `socratic`, and it can be seen again from the map.
+- `Topic.state` does not change: decomposition and completion are separate fields (`skills_state`, `completion`), because existing Topics are already `ready`.
 
 ## 2. Endpoint
 
@@ -69,18 +92,19 @@ POST /folders                 { "name": "Lavoro" }
 PATCH /folders/{id}           { "name": "Lavoro e studio" }
 POST /folders/{id}/topics     { "title": "Rust" }
 PATCH /topics/{id}            { "title": "Rust avanzato", "folder_id": "01933b4e-..." }
+PATCH /topics/{id} { "tutoring_mode": "standard", "target_level": 5 }
 ```
 
-- `PATCH /topics/{id}`: entrambi i campi opzionali (assente = invariato). `folder_id` sposta il Topic in un'altra cartella; l'unicità del titolo si verifica nella cartella di destinazione. Un `PATCH` con corpo `{}` è valido e restituisce la risorsa invariata (senza toccare `updated_at`).
+- `PATCH /topics/{id}`: all fields optional (absent = unchanged): `title`, `folder_id`, `tutoring_mode`, `target_level`. `tutoring_mode` and `target_level` are validated as in §3. Raising `target_level` on a `completed` Topic recomputes `completion` (`skills.md` §8); lowering it never completes a Topic. `folder_id` sposta il Topic in un'altra cartella; l'unicità del titolo si verifica nella cartella di destinazione. Un `PATCH` con corpo `{}` è valido e restituisce la risorsa invariata (senza toccare `updated_at`).
 - `PATCH /folders/{id}`: `name` opzionale per simmetria; `{}` restituisce la risorsa invariata.
-- `POST /folders/{id}/topics`: `language` opzionale, `"it"` o `"en"`, default `"it"` (ADR 0019). Un valore diverso → `422 validation_failed` con issue `invalid` su `language` (§3). In `PATCH /topics/{id}` il campo è ignorato, come `state`.
+- `POST /folders/{id}/topics`: `language` opzionale, `"it"` o `"en"`, default `"it"` (ADR 0019). Un valore diverso → `422 validation_failed` con issue `invalid` su `language` (§3). In `PATCH /topics/{id}` il campo è ignorato, come `state`. `tutoring_mode` and `target_level` are not accepted at creation in this version: they are ignored (unknown-field rule) and the defaults apply.
 - Rinominare con lo stesso nome (anche con maiuscole diverse) **non** è un duplicato di sé stessi.
 - Un valore identico a quello attuale (stessa stringa dopo il trim) è un no-op: `updated_at` non cambia. Un cambio di sole maiuscole è una modifica e aggiorna `updated_at`.
 - Precedenza degli errori: l'esistenza della risorsa nel path (`404`) viene verificata prima della validazione del corpo (`422`).
 - Corpo che non è un oggetto JSON o campo di tipo errato → `422 validation_failed` con `details: null` (`api-conventions.md` §7).
 - Gli id (nel path e in `folder_id`) sono accettati solo nella forma canonica con trattini (36 caratteri, maiuscole tollerate); altre forme (`simple`, `{braced}`, `urn:uuid:`) → `400 invalid_id` nel path, `folder_id: invalid` nel corpo.
-- Campi sconosciuti nel corpo: ignorati. `state`, `position`, `language`, `id`, date nel corpo: ignorati (non modificabili).
-- Valori `null` espliciti → `422 validation_failed`: issue `empty` per `name`/`title`, issue `invalid` per `folder_id` (non c'è nulla da "azzerare"). `"language": null` equivale ad assente (default `"it"`, ADR 0019).
+- Campi sconosciuti nel corpo: ignorati. `state`, `completion`, `completed_at`, `skills_state`, `last_check_via`, `position`, `language`, `id`, date nel corpo: ignorati (non modificabili).
+- Valori `null` espliciti → `422 validation_failed`: issue `empty` per `name`/`title`, issue `invalid` per `folder_id`, `tutoring_mode` e `target_level` (non c'è nulla da "azzerare"). `"language": null` equivale ad assente (default `"it"`, ADR 0019).
 
 ### Ordinamento delle liste
 
@@ -106,6 +130,8 @@ PATCH /topics/{id}            { "title": "Rust avanzato", "folder_id": "01933b4e
 | `folder_id` | `not_found` | la cartella di destinazione di uno spostamento non esiste |
 | `folder_id` | `invalid` | non è un UUID valido, oppure `null` esplicito |
 | `language` | `invalid` | solo in creazione del Topic: valore diverso da `"it"` e `"en"` (ADR 0019) |
+| `target_level` | `invalid` | solo in `PATCH /topics/{id}`: valore diverso da `4` e `5`, o `null` esplicito: `{field: "target_level", issue: "invalid"}` |
+| `tutoring_mode` | `invalid` | solo in `PATCH /topics/{id}`: valore diverso da `"socratic"` e `"standard"`, o `null` esplicito: `{field: "tutoring_mode", issue: "invalid"}` |
 
 Più problemi nello stesso corpo → più elementi in `details`. Un campo obbligatorio mancante in `POST` (`{}`) → `422` con issue `empty` sul campo.
 

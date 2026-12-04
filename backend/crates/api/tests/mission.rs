@@ -1034,7 +1034,9 @@ async fn the_model_sees_the_mission_and_preferences_in_its_context() {
         context.contains("- [tutti gli argomenti] Risposte brevi"),
         "{context}"
     );
-    assert_eq!(last.tools.len(), 4);
+    // tutor-v6: the four mission/lesson/preference tools plus `next_question`
+    // and `grade_answer`, always offered (cached prefix), used only in exam modes.
+    assert_eq!(last.tools.len(), 6);
 }
 
 #[tokio::test]

@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use super::UnknownLearningValue;
 use crate::ids::{ComponentRequestId, JobId, LessonId, TopicId};
+use crate::topic::TopicMode;
 
 /// A non-blocking quality warning kept with the lesson (`lessons.md` §2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,9 @@ pub struct Lesson {
     pub status: LessonStatus,
     pub catalog_version: u32,
     pub mission_version: u32,
+    /// Snapshot of the topic's mode when the lesson was created; the attempt
+    /// limit follows this, never the topic's current mode (`lessons.md` §2).
+    pub tutoring_mode: TopicMode,
     pub created_at: OffsetDateTime,
     pub completed_at: Option<OffsetDateTime>,
 }
@@ -223,6 +227,8 @@ pub struct GeneratedLesson {
     pub job_id: JobId,
     pub meta: LessonMeta,
     pub mission_version: u32,
+    /// The topic's mode now: it becomes the lesson's snapshot.
+    pub tutoring_mode: TopicMode,
     /// The complete document, `rubric` included.
     pub document: Value,
     /// What the Planner decided; kept for later lessons and debugging.

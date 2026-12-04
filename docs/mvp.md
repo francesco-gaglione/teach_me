@@ -149,6 +149,8 @@ stateDiagram-v2
     Ready --> Ready: cambio di mission (bozza e conferma, stato invariato; vedi contracts/mission.md)
 ```
 
+Alla fine della ricerca parte il passo di scomposizione (job `skill_decomposition`, `docs/contracts/jobs.md` v1.6), che divide l'argomento in abilità. In modalità socratica la persona conferma la scomposizione prima della diagnosi; in modalità standard non c'è conferma (`docs/contracts/mission.md` §5, `docs/contracts/skills.md` §1).
+
 Regola ereditata dalla skill: **nessuna lezione senza mission confermata.**
 
 ## 6. Catalogo componenti v1

@@ -132,6 +132,21 @@ impl LessonPrompts {
     }
 }
 
+/// The prompts of the skill decomposition (`prompts/skills/`). It
+/// has no `generator`-style extras, so it reuses [`RolePrompts`].
+#[must_use]
+pub const fn skill_prompts() -> RolePrompts {
+    RolePrompts {
+        system: include_str!("../../../prompts/skills/system.md"),
+        context_template: include_str!("../../../prompts/skills/context.md"),
+        output_schema: Some(include_str!("../../../prompts/skills/output_schema.json")),
+        repair_template: include_str!("../../../prompts/skills/repair.md"),
+        kickoff_web_template: "",
+        improve_template: "",
+        version: include_str!("../../../prompts/skills/VERSION"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TemplateError {
     #[error("unknown placeholder `{{{{{0}}}}}` in template")]
@@ -383,6 +398,37 @@ mod tests {
                 assert!(v["name"].is_string() && v["schema"].is_object(), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn embedded_skill_prompts_are_present_static_and_use_only_known_placeholders() {
+        let p = skill_prompts();
+        assert!(p.system.len() > 500);
+        assert!(!p.system.contains("{{"), "system.md has variables");
+        assert_ne!(p.version.trim(), "");
+        let schema: serde_json::Value = serde_json::from_str(p.output_schema.unwrap()).unwrap();
+        assert_eq!(schema["name"], "skill_decomposition");
+        // Strict rendering: an unknown or unused placeholder is an error.
+        let context = [
+            "topic_title",
+            "mission_why",
+            "mission_success",
+            "mission_starting_point",
+            "mission_constraints",
+            "mission_out_of_scope",
+            "resources_section",
+            "lessons_section",
+            "records_section",
+            "current_skills_section",
+        ]
+        .map(|k| (k, "x"));
+        render_template_in(p.context_template, ContentLanguage::En, &context).unwrap();
+        render_template_in(
+            p.repair_template,
+            ContentLanguage::En,
+            &[("errors", "x"), ("previous_output", "x")],
+        )
+        .unwrap();
     }
 
     #[test]

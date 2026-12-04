@@ -100,6 +100,22 @@ impl Heartbeat {
     }
 }
 
+/// The newer (by creation) of the topic's latest `skill_decomposition` and
+/// `skill_backfill` jobs: the one that is building, or built, its skill map.
+pub(crate) async fn latest_skill_job(
+    jobs: &dyn JobRepository,
+    topic_id: TopicId,
+) -> Result<Option<Job>, domain::RepositoryError> {
+    let decomposition = jobs
+        .latest(topic_id, JobKind::SkillDecomposition, None)
+        .await?;
+    let backfill = jobs.latest(topic_id, JobKind::SkillBackfill, None).await?;
+    Ok(match (decomposition, backfill) {
+        (Some(d), Some(b)) => Some(if b.created_at >= d.created_at { b } else { d }),
+        (d, b) => d.or(b),
+    })
+}
+
 pub struct JobService {
     jobs: Arc<dyn JobRepository>,
     topics: Arc<dyn TopicRepository>,
@@ -198,6 +214,11 @@ impl JobService {
         Ok(job)
     }
 
+    /// Whether `user` has a model key, so a job that needs one can be queued.
+    pub(crate) async fn llm_key_available(&self, user: UserId) -> bool {
+        self.keys.require(user).await.is_ok()
+    }
+
     /// The most recent job of `kind` for the topic, whatever its status.
     /// Language of a topic's texts; Italian when the topic cannot be read
     /// (deleted meanwhile, storage down), because a message must still be
@@ -215,6 +236,12 @@ impl JobService {
 
     pub async fn latest(&self, topic_id: TopicId, kind: JobKind) -> Result<Option<Job>, AppError> {
         self.latest_matching(topic_id, kind, None).await
+    }
+
+    /// The job that builds the skill map: the newer of the topic's latest
+    /// `skill_decomposition` and `skill_backfill`.
+    pub async fn latest_skill_job(&self, topic_id: TopicId) -> Result<Option<Job>, AppError> {
+        Ok(latest_skill_job(self.jobs.as_ref(), topic_id).await?)
     }
 
     /// Like [`latest`](Self::latest) for the jobs of one lesson, when

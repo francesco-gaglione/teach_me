@@ -490,6 +490,8 @@ mod tests {
             verdict: Verdict::Correct,
             feedback: "Ok".into(),
             misconception: Some("Pensava che...".into()),
+            follow_up: None,
+            explained: false,
         });
         let d = draft(record(RecordKind::MisconceptionCorrected, &["oa"]));
         assert_eq!(check(&d, &[graded], &[]), Vec::<String>::new());

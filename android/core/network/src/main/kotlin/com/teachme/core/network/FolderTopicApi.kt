@@ -5,6 +5,7 @@ import com.teachme.core.model.Folder
 import com.teachme.core.model.Page
 import com.teachme.core.model.Topic
 import com.teachme.core.model.TopicLanguage
+import com.teachme.core.model.TutoringMode
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
@@ -57,6 +58,8 @@ interface TopicApi {
         id: String,
         title: String? = null,
         folderId: String? = null,
+        tutoringMode: TutoringMode? = null,
+        targetLevel: Int? = null,
     ): ApiResult<Topic>
 
     suspend fun deleteTopic(id: String): ApiResult<Unit>
@@ -149,12 +152,14 @@ class KtorTopicApi
             id: String,
             title: String?,
             folderId: String?,
+            tutoringMode: TutoringMode?,
+            targetLevel: Int?,
         ): ApiResult<Topic> =
             apiCall({
                 client.patch {
                     url { path("api", "v1", "topics", id) }
                     contentType(ContentType.Application.Json)
-                    setBody(UpdateTopicRequest(title, folderId))
+                    setBody(UpdateTopicRequest(title, folderId, tutoringMode?.toWire(), targetLevel))
                 }
             }) { it.body<TopicDto>().toModel() }
 

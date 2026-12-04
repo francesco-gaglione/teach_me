@@ -1,0 +1,216 @@
+//! The next step of a topic (`docs/contracts/skills.md` §9): gathers the
+//! state the pure domain decision reads.
+
+use std::sync::Arc;
+
+use domain::{
+    Clock, JobKind, JobRepository, JobStatus, LessonRepository, LessonStatus, NextStep,
+    NextStepInput, NextStepKind, OpenLesson, OpenLessonKind, ReviewRepository, SkillRepository,
+    SkillStatus, SkillsState, Topic, TopicId, TopicMode, TopicRepository, UserId, next_step,
+};
+
+use crate::error::{AppError, ConflictReason};
+
+/// The computed step with the topic it was computed for, so a caller that
+/// acts on the step (`start`, lesson requests) does not read the topic twice.
+#[derive(Debug, Clone)]
+pub struct ComputedStep {
+    pub topic: Topic,
+    pub step: NextStep,
+}
+
+pub struct NextStepService {
+    topics: Arc<dyn TopicRepository>,
+    skills: Arc<dyn SkillRepository>,
+    reviews: Arc<dyn ReviewRepository>,
+    lessons: Arc<dyn LessonRepository>,
+    jobs: Arc<dyn JobRepository>,
+    clock: Arc<dyn Clock>,
+    catch_up: Option<Arc<crate::DecompositionCatchUp>>,
+}
+
+impl NextStepService {
+    #[must_use]
+    pub fn new(
+        topics: Arc<dyn TopicRepository>,
+        skills: Arc<dyn SkillRepository>,
+        reviews: Arc<dyn ReviewRepository>,
+        lessons: Arc<dyn LessonRepository>,
+        jobs: Arc<dyn JobRepository>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            topics,
+            skills,
+            reviews,
+            lessons,
+            jobs,
+            clock,
+            catch_up: None,
+        }
+    }
+
+    /// Lets a read queue the decomposition of a map older than the confirmed
+    /// mission, so the step is computed on the topic as it is afterwards.
+    #[must_use]
+    pub fn with_catch_up(mut self, catch_up: Arc<crate::DecompositionCatchUp>) -> Self {
+        self.catch_up = Some(catch_up);
+        self
+    }
+
+    /// Its only write is the catch-up: `skill_backfill` for a ready topic
+    /// with no map, a decomposition for a map older than the confirmed mission.
+    /// `NotFound` for another user's topic; `Conflict(NoActiveSkills)` for a
+    /// confirmed topic without an active skill.
+    pub async fn next(&self, user: UserId, topic_id: TopicId) -> Result<NextStep, AppError> {
+        Ok(self.compute_for(user, topic_id, true).await?.step)
+    }
+
+    /// The guard of `POST /topics/{id}/lessons`: in socratic mode a lesson is
+    /// generated only when the next step is a lesson; standard mode has no
+    /// path and no constraint.
+    pub async fn require_lesson_step(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<(), AppError> {
+        let computed = self.compute(user, topic_id).await?;
+        if computed.topic.tutoring_mode == TopicMode::Socratic
+            && computed.topic.skills_state != SkillsState::Confirmed
+        {
+            // Before the step check: an unconfirmed map has no lesson step.
+            return Err(AppError::Conflict(ConflictReason::SkillsNotConfirmed));
+        }
+        if computed.topic.tutoring_mode == TopicMode::Socratic
+            && computed.step.kind != NextStepKind::Lesson
+        {
+            return Err(AppError::Conflict(ConflictReason::NotNextStep));
+        }
+        Ok(())
+    }
+
+    /// Like [`next`](Self::next), with the topic and its mode. The one place
+    /// that gathers the input of the decision, shared with `start` and the
+    /// lesson request guard.
+    pub async fn compute(&self, user: UserId, topic_id: TopicId) -> Result<ComputedStep, AppError> {
+        self.compute_for(user, topic_id, false).await
+    }
+
+    /// `backfill`: the read of `GET /next-step` may start `skill_backfill`;
+    /// the guards of the POSTs never do (`skills.md` §10 names the two GETs).
+    async fn compute_for(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        backfill: bool,
+    ) -> Result<ComputedStep, AppError> {
+        let mut topic = self
+            .topics
+            .get(user, topic_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        // The backfill starts in any mode; only socratic topics use the map to
+        // decide the step, so a standard-mode topic's map is caught up by
+        // `GET /skills` when somebody reads it.
+        if let Some(catch_up) = &self.catch_up
+            && catch_up
+                .run(&topic, backfill, topic.tutoring_mode == TopicMode::Socratic)
+                .await
+        {
+            topic = self
+                .topics
+                .get(user, topic_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+        }
+        // Standard mode has no path: no other state is read.
+        let socratic = topic.tutoring_mode == TopicMode::Socratic;
+        let now = self.clock.now();
+
+        let branches = if socratic {
+            self.skills.branches(user, topic_id).await?
+        } else {
+            Vec::new()
+        };
+        // Checked before the decision, as `start` does (`skills.md` §10 check
+        // 2), so a due review cannot hide it. Standard mode reads no skills.
+        if socratic
+            && topic.skills_state == SkillsState::Confirmed
+            && !branches
+                .iter()
+                .flat_map(|b| &b.skills)
+                .any(|s| s.status == SkillStatus::Active)
+        {
+            return Err(AppError::Conflict(ConflictReason::NoActiveSkills));
+        }
+        let reviews_due = if socratic {
+            self.reviews
+                .due_stats(user, now, Some(topic_id))
+                .await?
+                .due_count
+        } else {
+            0
+        };
+        let decomposition_job = if socratic
+            && matches!(
+                topic.skills_state,
+                SkillsState::None | SkillsState::Generating
+            ) {
+            crate::jobs::latest_skill_job(self.jobs.as_ref(), topic_id)
+                .await?
+                .map(|j| j.id)
+        } else {
+            None
+        };
+        let lesson_generation = if socratic {
+            self.jobs
+                .latest(topic_id, JobKind::LessonGeneration, None)
+                .await?
+                .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running))
+                .map(|j| j.id)
+        } else {
+            None
+        };
+        // Lessons store neither a kind nor a branch yet (issue #15), so every
+        // unfinished one is a learning lesson of no known branch; the domain
+        // offers it on a lesson step of any branch (interim rule).
+        let open_lessons: Vec<OpenLesson> = if socratic {
+            self.lessons
+                .all_in_topic(topic_id)
+                .await?
+                .into_iter()
+                .filter(|l| l.status != LessonStatus::Completed)
+                .map(|l| OpenLesson {
+                    branch_key: None,
+                    kind: OpenLessonKind::Learning,
+                    lesson_id: l.id,
+                    created_at: l.created_at,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let input = NextStepInput {
+            mode: topic.tutoring_mode,
+            skills_state: topic.skills_state,
+            decomposition_job,
+            completion: topic.completion,
+            target: topic.target_level,
+            branches: &branches,
+            reviews_due,
+            lesson_generation,
+            // Empty on purpose: no assessment exists before issue #15, so
+            // there is no failed one to compute a cooldown from.
+            failed_assessments: &[],
+            open_lessons: &open_lessons,
+            last_check_via: topic.last_check_via,
+            now,
+        };
+        // `NoActiveSkills` was handled above; kept mapped in case the domain
+        // finds it for another reason.
+        let step =
+            next_step(&input).map_err(|_| AppError::Conflict(ConflictReason::NoActiveSkills))?;
+        Ok(ComputedStep { topic, step })
+    }
+}

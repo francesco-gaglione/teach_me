@@ -48,3 +48,8 @@ model = "claude-haiku-5-5"
 
 [llm.roles.recorder]
 model = "claude-sonnet-5-5"
+
+# Skill decomposition: its own entry so it can move to Haiku alone if the eval
+# (backend/evals/skills) holds.
+[llm.roles.skills]
+model = "claude-sonnet-5-5"

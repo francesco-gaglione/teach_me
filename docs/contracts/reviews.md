@@ -1,6 +1,8 @@
 # Contratto: Ripasso FSRS
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.5** (2026-11-20, filtro per argomento del ripasso). v1.4 (2026-11-18: schede da consolidare). v1.3 (2026-11-16: motivo della sospensione, riattivazione, lista delle sospese, `409` distinti). v1.2 (2026-11-14: FSRS-7, passi brevi, pesi personali; ADR 0014). v1.1 (2026-11-10).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.7** (2026-11-30, annulla che ripristina `level_changed_at`, §5). v1.6 (2026-11-28, `skill_key` e voto `again` sulle schede di record). v1.5 (2026-11-20, filtro per argomento del ripasso). v1.4 (2026-11-18: schede da consolidare). v1.3 (2026-11-16: motivo della sospensione, riattivazione, lista delle sospese, `409` distinti). v1.2 (2026-11-14: FSRS-7, passi brevi, pesi personali; ADR 0014). v1.1 (2026-11-10).
+> **v1.7:** clarification of the undo of an `again` (§5): it also restores `level_changed_at`; no change of shapes.
+> **v1.6:** `ReviewCard` has a new field, `skill_key` (§2). An `again` on a card with `skill_key` creates a `review`/`fail` evidence (§4, `skills.md` §6). Additive change.
 > **v1.5:** `GET /reviews/due` accetta `topic_id` (§3.1) e la risposta ha il campo nuovo `topics`. Modifica additiva.
 > **v1.4:** `ReviewCard` ha un campo nuovo, `to_consolidate` (§1.3, §2). Modifica additiva.
 > **v1.3:** `ReviewCard` ha due campi nuovi (`suspension`, `suspended_at`); nuovi `POST /reviews/{card_id}/unsuspend` (§3.2) e `GET /reviews/suspended` (§3.3); i `409` di voto e annullamento hanno `code` distinti al posto di `conflict` (§4, §5).
@@ -57,6 +59,7 @@ Stato dopo il voto: se l'intervallo è minore di `G` (o il voto è "Non la ricor
   "lesson_number": 2,
   "lesson_title": "Result e operatore ?",
   "kind": "record",
+  "skill_key": "result_operator",
   "to_consolidate": false,
   "front": "Quando compila l'operatore `?` dentro una funzione?",
   "back": "Solo se il tipo di ritorno può contenere l'errore, per esempio `Result<T, E>`.",
@@ -74,6 +77,7 @@ Stato dopo il voto: se l'intervallo è minore di `G` (o il voto è "Non la ricor
 | Campo | Regole |
 |---|---|
 | `kind` | `record` \| `term`: origine della scheda. L'app tratta valori sconosciuti come generici |
+| `skill_key` | (v1.6) key \| `null`: for `kind = record`, the key of the record's skill (`skills.md` §2); for `kind = term` always `null`; for a record with no skill yet (records from before the decomposition, until the backfill assigns one) `null`, and an `again` on it changes no level. Evidence from `again`: §4 |
 | `to_consolidate` | (v1.4) `true` se la scheda è da consolidare adesso (§1.3), altrimenti `false`. Vale anche nelle schede sospese e nelle risposte di voto e annullamento |
 | `front`, `back` | *md* inline (`sdui.md` §3) |
 | `status` | `active` \| `suspended` |
@@ -115,6 +119,7 @@ Stato dopo il voto: se l'intervallo è minore di `G` (o il voto è "Non la ricor
 - `topic_id` malformato → `400 bad_request`. Topic inesistente o di un altro utente → `404 not_found` (stesso isolamento per utente).
 - Un `cursor` vale solo con lo stesso `topic_id` con cui è stato prodotto. Usarlo con un altro filtro è un errore del client: il backend può rispondere `400 bad_request`.
 - `topics` (v1.5): un elemento per ogni Topic dell'utente con almeno una scheda in scadenza adesso, con `due_count` = le sue schede in scadenza. Ordinato per `due_count` decrescente, poi `topic_title` crescente, poi `topic_id`. È calcolato **sempre su tutte le schede dell'utente, ignorando `topic_id`**, così l'app mostra i filtri stabili. Array vuoto se non c'è nulla in scadenza.
+- (v1.6) Guided path (`skills.md` §9): the due cards of a Topic come before its next lesson, `NextStep.kind = reviews` (`skills.md` §9, rule 2). No new endpoint: the app uses `GET /reviews/due?topic_id=`.
 - Per il conteggio di un solo argomento basta `GET /reviews/due?limit=1&topic_id=…`.
 - `due_count`: totale delle schede in scadenza adesso (non solo della pagina; con `topic_id`, solo di quel Topic).
 - `estimated_minutes`: `ceil(due_count × 15 s / 60)`, 0 se non ce ne sono.
@@ -152,15 +157,16 @@ POST /reviews/{card_id}
 - `reviewed_at` (facoltativo, assente = adesso): quando l'utente ha votato (orologio dell'app; serve alla coda offline). Il backend lo limita a [ultimo voto della scheda, oppure `created_at` se mai votata; adesso]: mai nel futuro, mai prima del voto precedente.
 - `review_count`: il valore che l'app ha letto. Se non coincide con quello attuale il voto è già stato applicato (reinvio della coda) o la scheda è cambiata: `409 already_reviewed` (v1.3; prima `conflict`), e l'app scarta il voto e ricarica.
 - Una scheda `suspended` → `409 card_suspended` (v1.3; prima `conflict`). Se la scheda è sospesa **e** la versione non coincide vale `card_suspended`. Una scheda non ancora in scadenza si può votare comunque (ripasso anticipato): FSRS lo gestisce.
+- (v1.6) A rating `again` on a card with `skill_key` creates a `review`/`fail` evidence for that skill (`skills.md` §6), with the demotion rules of `skills.md` §7.3. The other ratings (`hard`, `good`, `easy`) do not touch levels. Term cards (`kind = term`) have no skill: an `again` on them changes no level.
 - Il backend calcola il nuovo stato con `ReviewScheduler`, aggiorna la scheda e scrive il `ReviewLog` in una transazione.
 
 ## 5. Annulla
 
-`POST /reviews/{card_id}/undo` ripristina lo stato salvato nell'ultimo `ReviewLog` della scheda (stato FSRS, `due`, `last_reviewed_at`, `review_count`) e lo segna come annullato. Si annulla solo l'ultimo voto, entro 10 minuti **da quando il backend lo ha applicato** (non da `reviewed_at`). Nessun voto da annullare (mai votata, oppure un secondo undo) → `409 nothing_to_undo`; voto oltre i 10 minuti, oppure il cui stato salvato è di un modello precedente (voto dato prima del passaggio a FSRS-7, v1.2) → `409 undo_expired` (v1.3; prima entrambi `conflict`). L'undo non cambia lo `status` (una scheda sospesa nel frattempo resta sospesa).
+`POST /reviews/{card_id}/undo` ripristina lo stato salvato nell'ultimo `ReviewLog` della scheda (stato FSRS, `due`, `last_reviewed_at`, `review_count`) e lo segna come annullato. Si annulla solo l'ultimo voto, entro 10 minuti **da quando il backend lo ha applicato** (non da `reviewed_at`). Nessun voto da annullare (mai votata, oppure un secondo undo) → `409 nothing_to_undo`; voto oltre i 10 minuti, oppure il cui stato salvato è di un modello precedente (voto dato prima del passaggio a FSRS-7, v1.2) → `409 undo_expired` (v1.3; prima entrambi `conflict`). L'undo non cambia lo `status` (una scheda sospesa nel frattempo resta sospesa). (v1.6) Undoing an `again` also deletes the `review`/`fail` evidence it created (`skills.md` §6). If that evidence had lowered the skill's level and the level has not changed since, the level, `level_changed_at` and `last_demoted_at` return to their values before the rating (the backend keeps the previous values on the evidence row) (`skills.md` §7.3). If the level has changed since, only the evidence is deleted. `last_checked_at` is not affected, since it ignores `review` evidence (`skills.md` §5).
 
 ## 6. Eventi
 
-Nessuno: il ripasso non è legato a un Topic e l'app ricarica `GET /reviews/due` quando apre Home o la schermata Ripasso.
+No events: the app reloads `GET /reviews/due` (with `topic_id` when relevant) when it opens Home, the Review screen, or a Topic's next step.
 
 ## 7. Fuori da questa versione
 

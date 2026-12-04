@@ -18,6 +18,7 @@ import java.time.format.DateTimeParseException
  */
 internal suspend fun <T> apiCall(
     request: suspend () -> HttpResponse,
+    keepCodes: Set<String> = emptySet(),
     parse: suspend (HttpResponse) -> T,
 ): ApiResult<T> {
     val response =
@@ -31,7 +32,9 @@ internal suspend fun <T> apiCall(
                 if (reason != null) ApiFailure.Network(reason) else ApiFailure.Unexpected(httpStatus = null),
             )
         }
-    if (!response.status.isSuccess()) return ApiResult.Failure(response.toFailure(), response.serverDate())
+    if (!response.status.isSuccess()) {
+        return ApiResult.Failure(response.toFailure(response.parseApiError(), keepCodes), response.serverDate())
+    }
     return try {
         ApiResult.Success(parse(response), response.serverDate())
     } catch (e: CancellationException) {
@@ -49,7 +52,10 @@ internal suspend fun <T> apiCall(
 internal suspend fun HttpResponse.toFailure(): ApiFailure = toFailure(parseApiError())
 
 /** Same, for a caller that already read the body (it can only be read once). */
-internal fun HttpResponse.toFailure(error: ApiError?): ApiFailure {
+internal fun HttpResponse.toFailure(
+    error: ApiError?,
+    keepCodes: Set<String> = emptySet(),
+): ApiFailure {
     val http = status.value
     return when {
         http == 401 && error?.code == "invalid_credentials" -> ApiFailure.InvalidCredentials
@@ -67,6 +73,9 @@ internal fun HttpResponse.toFailure(error: ApiError?): ApiFailure {
         http == 503 && error?.code == "unavailable" -> ApiFailure.Unavailable
         error?.code == "invalid_id" -> ApiFailure.InvalidId
         http == 404 -> ApiFailure.NotFound
+        // Only the guided flow asks for its codes to be kept (told apart by [com.teachme.core.model.NextStepRefusal]);
+        // on any other endpoint the same `409` stays a plain conflict.
+        http == 409 && error?.code != null && error.code in keepCodes -> ApiFailure.Unexpected(http, error)
         http == 409 -> reviewConflictOf(error?.code) ?: ApiFailure.Conflict
         http == 422 && error?.code == "validation_failed" ->
             ApiFailure.Validation(error.details.orEmpty(), error.message)

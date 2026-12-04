@@ -168,7 +168,9 @@ impl LessonService {
     }
 
     /// Queues a `lesson_generation` job. The topic must be `ready` and have
-    /// no generation queued or running.
+    /// no generation queued or running. The socratic path is not checked here
+    /// (the Tutor's tool and the evals call this too): the HTTP entry points
+    /// check it with `NextStepService::require_lesson_step`.
     pub async fn request_generation(
         &self,
         user: UserId,

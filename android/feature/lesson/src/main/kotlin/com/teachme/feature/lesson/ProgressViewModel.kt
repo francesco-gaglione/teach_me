@@ -24,8 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** The two views of the tab "Cosa sai" (progress.md section 2). */
-enum class ProgressSection { Register, Glossary }
+/** The three views of the tab "Cosa sai": the skill map, the register and the glossary (progress.md section 2, skill-map.md section 2). */
+enum class ProgressSection { Map, Register, Glossary }
 
 /** One list of the tab: what is known, whether it is loading, and why a refresh failed. */
 data class ListState<T>(
