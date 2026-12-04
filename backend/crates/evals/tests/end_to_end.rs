@@ -710,6 +710,58 @@ async fn a_rich_generator_case_gives_the_model_its_records_and_the_new_plan_form
     assert!(!context.contains("{{"), "{context}");
 }
 
+#[tokio::test]
+async fn a_diagnostic_case_gives_the_kind_to_the_generator_and_its_context_to_the_validator() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+    let mut suites = evals::suite::load(&dir, &["generator/socratic".into()]).unwrap();
+    suites[0]
+        .cases
+        .retain(|c| c.id == "socratic_skills_surprise");
+    // A diagnostic of the first branch instead of the surprise check (the two exclude each other).
+    let raw = suites[0].cases[0].raw.as_object_mut().unwrap();
+    raw.remove("surprise");
+    raw.insert("lesson_kind".into(), json!("diagnostic"));
+    raw.insert("branch".into(), json!("ownership"));
+    // The scripted Generator writes a valid normal lesson (a paragraph, no diagnostic question).
+    let document = json!({
+        "catalog_version": 1, "title": "Titolo", "objective": "Obiettivo.",
+        "estimated_minutes": 5, "glossary": [],
+        "sources": [{"key": "book", "resource_id": null, "title": "B", "url": "https://example.com/b"}],
+        "blocks": [
+            {"id": "h1", "type": "heading", "level": 1, "text": "Titolo"},
+            {"id": "p1", "type": "paragraph", "text": "Testo."},
+            {"id": "src", "type": "primary_source", "source": "book", "why": "Fonte."},
+            {"id": "ask", "type": "ask_agent", "prompt_hint": "Spiegami meglio."}
+        ]
+    });
+    let provider = fake(&document.to_string());
+    let mut opts = options(None);
+    opts.runs = Some(1);
+    let report = run_suites(
+        provider.clone(),
+        provider.clone(),
+        &models(),
+        &suites,
+        &opts,
+        "t",
+    )
+    .await;
+    let run = &report.suites[0].cases[0].runs[0];
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let seen = provider.seen.lock().unwrap();
+    let (_, context) = seen
+        .iter()
+        .find(|(role, _)| *role == LlmRole::Generator)
+        .expect("a Generator request");
+    assert!(
+        context.contains("## Tipo di lezione\nTipo: diagnostic\nRamo: [ownership]"),
+        "{context}"
+    );
+    // The runner's Validator has the diagnostic context: its codes are §11.4's.
+    let codes = run.turns[0].extras["validator_codes_per_document"].to_string();
+    assert!(codes.contains("socratic_structure"), "{codes}");
+}
+
 #[test]
 fn the_concept_suites_are_listed_and_estimated_in_a_dry_run() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");

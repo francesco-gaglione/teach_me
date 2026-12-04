@@ -79,6 +79,9 @@ pub struct RolePrompts {
     /// `{{socratic_section}}`; empty for the other roles.
     pub skills_rules: &'static str,
     pub socratic_rules: &'static str,
+    /// Rules appended to a non-empty `{{lesson_kind_section}}` (Generator
+    /// only); empty for the other roles.
+    pub assessment_rules: &'static str,
     pub version: &'static str,
 }
 
@@ -105,6 +108,7 @@ impl LessonPrompts {
                 improve_template: "",
                 skills_rules: "",
                 socratic_rules: "",
+                assessment_rules: "",
                 version: include_str!("../../../prompts/planner/VERSION"),
             },
             generator: RolePrompts {
@@ -116,6 +120,7 @@ impl LessonPrompts {
                 improve_template: include_str!("../../../prompts/generator/improve.md"),
                 skills_rules: include_str!("../../../prompts/generator/skills_rules.md"),
                 socratic_rules: include_str!("../../../prompts/generator/socratic_rules.md"),
+                assessment_rules: include_str!("../../../prompts/generator/assessment_rules.md"),
                 version: include_str!("../../../prompts/generator/VERSION"),
             },
             grader: RolePrompts {
@@ -127,6 +132,7 @@ impl LessonPrompts {
                 improve_template: "",
                 skills_rules: "",
                 socratic_rules: "",
+                assessment_rules: "",
                 version: include_str!("../../../prompts/grader/VERSION"),
             },
             recorder: RolePrompts {
@@ -138,6 +144,7 @@ impl LessonPrompts {
                 improve_template: "",
                 skills_rules: "",
                 socratic_rules: "",
+                assessment_rules: "",
                 version: include_str!("../../../prompts/recorder/VERSION"),
             },
         }
@@ -157,6 +164,7 @@ pub const fn skill_prompts() -> RolePrompts {
         improve_template: "",
         skills_rules: "",
         socratic_rules: "",
+        assessment_rules: "",
         version: include_str!("../../../prompts/skills/VERSION"),
     }
 }

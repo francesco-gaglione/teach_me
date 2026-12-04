@@ -38,7 +38,9 @@ pub use model::{
 };
 pub use parse::{BLOCK_TYPES, parse_document};
 pub use quality::{QualityWarning, QualityWarningCode, warning_score};
-pub use socratic::{SocraticBranch, SocraticContext, SocraticLessonKind};
+pub use socratic::{
+    SocraticBranch, SocraticContext, SocraticLessonKind, diagnostic_single_question_from,
+};
 pub use spoken::{ReadableBlock, readable_blocks};
 pub use stroke::{
     MAX_POINTS_PER_STROKE, MAX_POINTS_TOTAL, MAX_STROKES, Stroke, StrokeColor, StrokeDraft,

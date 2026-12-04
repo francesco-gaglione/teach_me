@@ -129,6 +129,8 @@ pub struct GenerateLesson {
     /// `None` when the app has no skills: the Planner sees `Nessuna.`.
     skills: Option<Arc<dyn domain::SkillRepository>>,
     socratic: SocraticInput,
+    /// `None` for a normal lesson (production, today).
+    lesson_kind: Option<crate::LessonKindInput>,
     /// `None` when read-aloud is off.
     audio: Option<Arc<AudioPreparer>>,
 }
@@ -164,6 +166,7 @@ impl GenerateLesson {
             documents: None,
             skills: None,
             socratic: SocraticInput::default(),
+            lesson_kind: None,
             audio: None,
         }
     }
@@ -182,6 +185,17 @@ impl GenerateLesson {
     #[must_use]
     pub fn with_socratic(mut self, socratic: SocraticInput) -> Self {
         self.socratic = socratic;
+        self
+    }
+
+    /// Makes the Generator write a diagnostic or an assessment instead of a
+    /// normal lesson (issue #23): the kind section replaces the skills and
+    /// Socratic ones, and the Validator checks §11.4 for that kind. Without
+    /// it nothing changes. Production passes none until the flow exists
+    /// (issue #15).
+    #[must_use]
+    pub fn with_lesson_kind(mut self, kind: crate::LessonKindInput) -> Self {
+        self.lesson_kind = Some(kind);
         self
     }
 
@@ -595,6 +609,27 @@ impl GenerateLesson {
             })
             .collect();
         let excerpts = self.excerpts(job, brief, plan).await?;
+        // The kind section stands in for the skills and Socratic ones: it
+        // names the skills to write on and carries its own rules.
+        let kind_section = crate::socratic_input::lesson_kind_block(
+            self.lesson_kind.as_ref(),
+            &brief.skill_branches,
+        )
+        .map_err(|e| internal(job, "render the lesson kind", &e))?;
+        let (skills_section, socratic_section) = if self.lesson_kind.is_some() {
+            (String::new(), String::new())
+        } else {
+            (
+                crate::socratic_input::with_rules(
+                    crate::socratic_input::skills_block(&brief.skill_branches),
+                    role.skills_rules,
+                ),
+                crate::socratic_input::with_rules(
+                    crate::socratic_input::socratic_block(&self.socratic),
+                    role.socratic_rules,
+                ),
+            )
+        };
         let context = render_template_in(
             role.context_template,
             brief.topic.language,
@@ -632,45 +667,42 @@ impl GenerateLesson {
                 ("excerpts_section", &excerpts),
                 ("glossary_section", &glossary_section(&brief.glossary)),
                 ("lesson_links_section", &lesson_links_section(&links)),
+                ("skills_section", &skills_section),
+                ("socratic_section", &socratic_section),
                 (
-                    "skills_section",
-                    &crate::socratic_input::with_rules(
-                        crate::socratic_input::skills_block(&brief.skill_branches),
-                        role.skills_rules,
-                    ),
-                ),
-                (
-                    "socratic_section",
-                    &crate::socratic_input::with_rules(
-                        crate::socratic_input::socratic_block(&self.socratic),
-                        role.socratic_rules,
-                    ),
+                    "lesson_kind_section",
+                    &crate::socratic_input::with_rules(kind_section, role.assessment_rules),
                 ),
             ],
         )
         .map_err(|e| render_error(&e))?;
         let system = Self::system_blocks(role, context);
 
-        let validator = LessonValidator::new(
-            ValidatorConfig::default(),
-            // Only the sources the Planner could choose from: a resource
-            // without an https URL cannot give the document a valid one.
-            ValidationContext::production(
-                usable_sources(&brief.resources)
-                    .iter()
-                    .map(|r| r.id.as_uuid())
-                    .collect(),
-                brief.lessons.iter().map(|l| l.id.as_uuid()).collect(),
-            )
-            .with_document_resources(
-                brief
-                    .resources
-                    .iter()
-                    .filter(|r| r.kind == ResourceKind::Document)
-                    .map(|r| r.id.as_uuid())
-                    .collect(),
-            ),
+        // Only the sources the Planner could choose from: a resource without
+        // an https URL cannot give the document a valid one.
+        let mut validation = ValidationContext::production(
+            usable_sources(&brief.resources)
+                .iter()
+                .map(|r| r.id.as_uuid())
+                .collect(),
+            brief.lessons.iter().map(|l| l.id.as_uuid()).collect(),
+        )
+        .with_document_resources(
+            brief
+                .resources
+                .iter()
+                .filter(|r| r.kind == ResourceKind::Document)
+                .map(|r| r.id.as_uuid())
+                .collect(),
         );
+        // A normal lesson is validated as before (issue #15 gives it a context).
+        if let Some(kind) = &self.lesson_kind {
+            validation = validation.with_socratic(crate::socratic_input::validator_context(
+                kind,
+                &brief.skill_branches,
+            ));
+        }
+        let validator = LessonValidator::new(ValidatorConfig::default(), validation);
         let check = |text: &str| -> Result<Value, Vec<String>> {
             let mut document = parse_object(text).map_err(|e| {
                 e.into_iter()

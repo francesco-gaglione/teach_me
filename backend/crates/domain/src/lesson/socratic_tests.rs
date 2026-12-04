@@ -468,3 +468,15 @@ fn other_exercises_are_allowed_in_assessments() {
     ]);
     assert_eq!(run(&d, ctx(SocraticLessonKind::FinalAssessment, true)), []);
 }
+#[test]
+fn single_question_position_follows_the_cap_of_twelve() {
+    // n <= 6: every skill gets two questions.
+    assert_eq!(diagnostic_single_question_from(0), 0);
+    assert_eq!(diagnostic_single_question_from(6), 6);
+    // n > 6: the last 2n - 12 get one.
+    assert_eq!(diagnostic_single_question_from(7), 5);
+    assert_eq!(diagnostic_single_question_from(10), 2);
+    // Saturates: all of them from 12 skills up.
+    assert_eq!(diagnostic_single_question_from(12), 0);
+    assert_eq!(diagnostic_single_question_from(20), 0);
+}

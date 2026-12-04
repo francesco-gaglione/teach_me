@@ -721,3 +721,67 @@ async fn the_socratic_mode_and_surprise_check_reach_the_generator_when_given() {
     // system context, so the rules reach it without a change of its own.
     assert!(!context.contains("## Regole per il campo «skill»"));
 }
+
+// ------------------------------------------------- lesson kind (#23)
+
+#[tokio::test]
+async fn a_diagnostic_kind_reaches_the_generator_and_the_validator_enforces_it() {
+    let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
+    let mut env = LessonEnv::new(vec![
+        say(&plan.to_string()),
+        // A normal lesson: its exercises are not diagnostic open answers.
+        say(&lesson_doc().to_string()),
+        say(&lesson_doc().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await
+    .with_skills(&skill_tree())
+    .await;
+    env.lesson_kind = Some(crate::LessonKindInput::Diagnostic {
+        branch: domain::SkillKey::parse("main").unwrap(),
+    });
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::InvalidOutput);
+    assert_eq!(env.lesson_rows(), 0);
+    let calls = env.f.llm.requests.lock().unwrap();
+    assert_eq!(calls.len(), 4, "planner + the document and two repairs");
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains(
+            "\n\n## Tipo di lezione\nTipo: diagnostic\nRamo: [main] Fotografia\nSkill del ramo, in ordine:\n- [stop] Abilità stop: Sa fare la cosa. (domande: 2)\n"
+        ),
+        "{context}"
+    );
+    // The kind section replaces the skills one.
+    assert!(
+        !context.contains("Skill attive dell'argomento"),
+        "{context}"
+    );
+    assert!(
+        !context.contains("## Regole per il campo «skill»"),
+        "{context}"
+    );
+    assert_eq!(calls[2].trace_label, "generator.repair");
+    assert!(
+        format!("{:?}", calls[2].messages).contains("socratic_structure"),
+        "{:?}",
+        calls[2].messages
+    );
+}
+
+#[tokio::test]
+async fn a_kind_naming_a_branch_the_topic_lacks_is_an_internal_error() {
+    let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
+    let mut env = LessonEnv::new(vec![say(&plan.to_string())])
+        .await
+        .with_skills(&skill_tree())
+        .await;
+    env.lesson_kind = Some(crate::LessonKindInput::BranchAssessment {
+        branch: domain::SkillKey::parse("nope").unwrap(),
+    });
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::Internal);
+    assert_eq!(env.calls(), 1, "the Generator is never called");
+}
