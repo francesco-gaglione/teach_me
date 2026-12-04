@@ -435,9 +435,28 @@ pub fn skill_keys_no_main(root: &Value) -> Check {
     })
 }
 
+/// A key listed in two of `keep`, `drop_ok` and `gone` would fail (or pass) every
+/// run for a reason that is a typo in the case, not the model's output.
+fn preserved_lists_overlap(key: &str, v: &Value) -> Option<String> {
+    let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for field in ["keep", "drop_ok", "gone"] {
+        for k in v.get(field).and_then(Value::as_array).into_iter().flatten() {
+            let Some(k) = k.as_str() else { continue };
+            if let Some(first) = seen.insert(k, field) {
+                return Some(format!(
+                    "`{key}`: key `{k}` is listed in both `{first}` and `{field}`"
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// `skill_keys_preserved` (mission change): every key of `keep` is in the output (as
 /// a skill or a branch); a key of `drop_ok` may go, but must not come back in
-/// another role than it had in `previous` (`key -> was a branch`).
+/// another role than it had in `previous` (`key -> was a branch`); a key of
+/// `gone` (a skill the new mission puts out of scope, or one merged into another)
+/// must not be in the output at all.
 #[must_use]
 pub fn skill_keys_preserved(
     spec: &Value,
@@ -478,6 +497,18 @@ pub fn skill_keys_preserved(
                 "dropped key `{key}` came back as a {is} (it was a {was})"
             ));
         }
+    }
+    for key in list("gone") {
+        let role = if branches.contains(&key) {
+            "branch"
+        } else if skills.contains(&key) {
+            "skill"
+        } else {
+            continue;
+        };
+        problems.push(format!(
+            "key `{key}` must be gone (out of scope or merged) but is still a {role}"
+        ));
     }
     Check::of(SKILL_KEYS_PRESERVED, problems.is_empty(), || {
         problems.join("; ")
@@ -616,8 +647,10 @@ fn decomposition_value_problem(key: &str, v: &Value) -> Option<String> {
             &[
                 ("keep", Want::StrList, true),
                 ("drop_ok", Want::StrList, false),
+                ("gone", Want::StrList, false),
             ],
-        ),
+        )
+        .or_else(|| preserved_lists_overlap(key, v)),
         RECORD_ASSIGNMENTS_COMPLETE => {
             strict_object_problem(key, v, &[("records", Want::UIntList, true)])
         }
@@ -979,6 +1012,46 @@ mod tests {
         assert_eq!(
             skill_keys_preserved(&spec, &reused, &previous).status,
             Status::Fail
+        );
+    }
+
+    #[test]
+    fn a_gone_key_must_not_appear_in_any_role() {
+        let previous = std::collections::HashMap::from([
+            ("k".to_owned(), false),
+            ("merged".to_owned(), false),
+        ]);
+        let spec = json!({"keep": ["k"], "gone": ["merged"]});
+        let ok = out("flat", &[("k", "K"), ("fresh", "F")]);
+        assert_eq!(
+            skill_keys_preserved(&spec, &ok, &previous).status,
+            Status::Pass
+        );
+        let as_skill = out("flat", &[("k", "K"), ("merged", "M")]);
+        let check = skill_keys_preserved(&spec, &as_skill, &previous);
+        assert_eq!(check.status, Status::Fail);
+        assert!(
+            check.detail.contains("`merged` must be gone"),
+            "{}",
+            check.detail
+        );
+        let as_branch = json!({"structure": "tree", "branches": [
+            {"key": "merged", "name": "M", "skills": [{"key": "k", "name": "K", "description": "d"}]}]});
+        assert_eq!(
+            skill_keys_preserved(&spec, &as_branch, &previous).status,
+            Status::Fail
+        );
+        assert!(value_problem(SKILL_KEYS_PRESERVED, &json!({"keep": [], "gone": "x"})).is_some());
+        assert!(value_problem(SKILL_KEYS_PRESERVED, &json!({"keep": [], "gone": ["x"]})).is_none());
+        assert!(
+            value_problem(SKILL_KEYS_PRESERVED, &json!({"keep": ["x"], "gone": ["x"]})).is_some()
+        );
+        assert!(
+            value_problem(
+                SKILL_KEYS_PRESERVED,
+                &json!({"keep": [], "drop_ok": ["y"], "gone": ["y"]})
+            )
+            .is_some()
         );
     }
 

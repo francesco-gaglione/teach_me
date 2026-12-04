@@ -764,7 +764,7 @@ Suites of the skill decomposition step. `prompt_dir: "skills"`. Case inputs: `to
 | `mission_change_overflow` | 2/3. No kept skill was merged; in one run the repair left three branches of 2 skills |
 | Flat guards (`narrow_flat`, `tiny_topic`, `borderline`, `with_deadline`, `with_sources`, `no_sources`, `en_content`) | flat in every run |
 | Backfill flat, orphan and fits-two | 3/3 |
-| `backfill_tree` | fails: tree in 0/3 runs (flat, 6-7 skills) |
+| `backfill_tree` | fails: tree in 0/3 runs (flat, 6-7 skills). Expectation changed to flat on 2026-12-01; on 2026-12-04 the flat case passed 3/3, rubric 0.85 |
 | `huge_topic` | fails: `skill_stability` 0/3, between 14 and 19 skills across runs |
 
 Not measured: `vague_mission`, `mission_change_flat` and `mission_change_tree_to_flat`. The API credit ran out during the second run and the runner reports it as `Internal`, so that run's exit 3 means nothing. No baseline was promoted (issue #20).
@@ -783,11 +783,11 @@ New checks of the Skills suites. Specs as used in the suites:
 | `skill_names_unique` | `true` | two skills (all branches together) have the same name after normalisation (lowercase, accents and punctuation removed, spaces collapsed) |
 | `skill_name_no_verb_prefix` | `true` or `{"forbidden_prefixes": [..]}` | the first word of a skill name (case-insensitive) is one of `application::VAGUE_NAME_VERBS` (understand/understanding/know/knowing/learn/learning/capire/conoscere/imparare), the same list as the Validator, for every language |
 | `skill_keys_no_main` | `true` | a skill or branch has key `main` |
-
-Missing check (open): nothing verifies that the keys of the NEW skills of a mission change are not among the current keys (reuse of a kept or dropped key for another ability); `skill_keys_preserved` only checks `keep` and the role of `drop_ok` keys. For now `mission_change_tree_to_tree` and `mission_change_overflow` carry it in the rubric (`new_keys_fresh`, `new_skills_added`).
 | `skill_stability` | `{"skills_delta_max": 2, "same_structure": true}` | **cross-run**: across the runs of one case the structure (flat/tree) differs, or the total number of skills differs by more than `skills_delta_max` between the min and the max run. Keys are never compared |
-| `skill_keys_preserved` | `{"keep": [keys], "drop_ok": [keys]}` | (mission change) a key of `keep` is missing from the output skills or branches, or a key listed in `drop_ok` appears with a different structure role (a dropped key reused as a branch). `drop_ok` keys that are absent or present are both fine |
+| `skill_keys_preserved` | `{"keep": [keys], "drop_ok": [keys], "gone": [keys]}` | (mission change) a key of `keep` is missing from the output skills or branches, a key listed in `drop_ok` appears with a different structure role (a dropped key reused as a branch), or a key listed in `gone` appears at all (as a skill or a branch). `drop_ok` keys that are absent or present are both fine; `drop_ok` and `gone` are optional |
 | `record_assignments_complete` | `{"records": [numbers]}` | `record_assignments` is not exactly one entry per listed number, with a duplicate or unknown `record_id`, or a `skill_key` that is not the key of a skill of the same output (a branch key fails) |
 | `record_assignment_groups` | `{"same_skill": [[a, b]], "different_skill": [[a, b]]}` | records of a `same_skill` pair are assigned to different skills, or those of a `different_skill` pair to the same one; empty lists are valid |
+
+Keys of skills that must leave a mission change (out of scope, or merged into another skill) are listed in `skill_keys_preserved.gone` and checked deterministically. Whether a NEW skill reuses a kept key for a different ability needs to know which ability the key names, so it stays in the rubric (`new_keys_fresh`, `new_skills_added`, `keys_stable`).
 
 Open: the runner role `skills` must build the request with the real Assembler (variant selected by the suite and by `current_skills`), and `plan_valid`-like Validator use is the one of the skills Validator. The judge sees the input and the output, not the prompt.
