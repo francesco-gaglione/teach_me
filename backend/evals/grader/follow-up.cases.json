@@ -2,7 +2,7 @@
   "suite": "grader/follow-up",
   "prompt_dir": "backend/prompts/grader",
   "schema_file": "backend/prompts/grader/output_schema.json",
-  "description": "Socratic follow-up of the Grader (ticket 33, ticket 18 §2.1): chains of four scripted answers; at attempts 1-3 the Grader returns a follow-up narrower than the previous one without giving the answer; at the 4th error it explains. The follow-up is written in the same call as the grade.",
+  "description": "Socratic follow-up of the Grader: chains of four scripted answers; at attempts 1-3 the Grader returns a follow-up narrower than the previous one without giving the answer; at the 4th error it explains. The follow-up is written in the same call as the grade.",
   "defaults": {
     "runs_per_case": 3,
     "deterministic": {

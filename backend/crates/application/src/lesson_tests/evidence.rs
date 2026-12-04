@@ -1,4 +1,4 @@
-//! Skill evidence from lesson attempts (`skills.md` §6, ticket 34b), over
+//! Skill evidence from lesson attempts (`skills.md` §6), over
 //! in-memory fakes and a scripted Grader.
 
 use super::*;

@@ -1,8 +1,8 @@
-//! Structure checks of the Socratic suites (ticket 18 `2.3, `2.5): the skill
+//! Structure checks of the Socratic suites: the skill
 //! decomposition and the Grader's verdict against the rubric points. Pure
 //! functions over JSON values, like the rest of [`checks`](crate::checks).
 //!
-//! The decomposition schema is not final (ticket 31), so the checks read a
+//! The decomposition schema is not final, so the checks read a
 //! JSON value located by the suite (`"at"`, a JSON pointer, default the whole
 //! output) with the shape of `docs/contracts/skills.md` `3-5: flat is
 //! `{"skills": [..]}`, tree is `{"branches": [{"key", "skills": [..]}]}`; a

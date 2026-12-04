@@ -1,10 +1,10 @@
 {
   "suite": "skills/backfill",
   "prompt_dir": "skills",
-  "description": "Skill decomposition for an existing Topic (variant b, ticket 31/41): lessons and active records are given and every record is assigned to exactly one skill.",
+  "description": "Skill decomposition for an existing Topic (variant b): lessons and active records are given and every record is assigned to exactly one skill.",
   "defaults": {
     "runs_per_case": 1,
-    "notes": "`records` use the Planner suites' shape (`number`, `kind`, `lesson_number`, `title`, `body`) and `lessons` too (`id`, `number`, `status`, `title`, `objective`); `record_id` in the output is the record `number`. `record_assignments_complete` and `record_assignment_groups` are implemented in 31b (evals/README.md, \"Skills\"). Cases that fit two skills or none are adversarial: the check is that the record is assigned once to an existing skill key (not a branch key)."
+    "notes": "`records` use the Planner suites' shape (`number`, `kind`, `lesson_number`, `title`, `body`) and `lessons` too (`id`, `number`, `status`, `title`, `objective`); `record_id` in the output is the record `number`. `record_assignments_complete` and `record_assignment_groups` are implemented in the runner (evals/README.md, \"Skills\"). Cases that fit two skills or none are adversarial: the check is that the record is assigned once to an existing skill key (not a branch key)."
   },
   "cases": [
     {

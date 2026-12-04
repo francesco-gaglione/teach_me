@@ -77,7 +77,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`screens/mission.md`](screens/mission.md) · 39.9 KB — Card di proposta della mission, vista Mission e testi definitivi.
   - Titoli: 1. Scopo didattico · 2. La card di proposta (`MissionCard`) · 3. Cosa succede dopo la conferma · 4. Vista Mission dell'argomento · 5. Chip di stato e ricerca delle fonti per `researching` · 6. Accessibilità · 7. Testi definitivi (riepilogo) · 8. Cosa evitare
 - [`screens/next-step.md`](screens/next-step.md) · 25.0 KB — Prossimo passo nel tab Lezioni (socratica): tabella kind × reason, scelta chat o lezione, avvio del passo.
-  - Titoli: 1. Didactic purpose · 2. Screen composition (tab Lezioni) · 3. Every `kind` x `reason` pair · 4. `ViaChoice`: chat or lesson · 5. Starting a step: `POST next-step/start` · 6. Standard mode: `StandardAssessmentHint` · 7. Intro screen: where it is triggered (summary) · 8. Accessibility · 9. Avoid · 10. Constants (code, no change to `tokens.json`) · 11. Notes for android-dev (ticket 44) · 12. Open (for the tech lead / owner)
+  - Titoli: 1. Didactic purpose · 2. Screen composition (tab Lezioni) · 3. Every `kind` x `reason` pair · 4. `ViaChoice`: chat or lesson · 5. Starting a step: `POST next-step/start` · 6. Standard mode: `StandardAssessmentHint` · 7. Intro screen: where it is triggered (summary) · 8. Accessibility · 9. Avoid · 10. Constants (code, no change to `tokens.json`) · 11. Notes for android-dev · 12. Open (for the tech lead / owner)
 
 - [`screens/progress.md`](screens/progress.md) · 20.8 KB — Tab «Cosa sai»: Registro delle competenze dimostrate e Glossario.
   - Titoli: 1. Scopo didattico · 2. Struttura della tab · 3. Registro («Cosa hai dimostrato») · 4. Glossario · 5. Motion · 6. Costanti · 7. Proposte ai contratti (per il tech lead) · 8. Aperto
@@ -88,7 +88,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`screens/settings.md`](screens/settings.md) · 28.9 KB — Impostazioni: account, chiave LLM, password, connessione, ripasso, licenze.
   - Titoli: Scopo · Layout (compact, 360 dp) · Sezione Account · Sezione Chiave LLM · Sezione Password → sotto-schermata «Cambia password» · Sezione Connessione · Righe di servizio · Stati dei controlli · Accessibilità · Casi particolari · Cosa non c'è (di proposito) · Sotto-schermata: Componenti mancanti · Sotto-schermata: Licenze open source
 - [`screens/skill-map.md`](screens/skill-map.md) · 35.6 KB — Mappa delle abilità (terza voce del tab «Cosa sai»): stati da proposta a confermata, rami, livelli, verifica finale.
-  - Titoli: 1. Didactic purpose · 2. Where it lives · 3. States of the screen · 4. Anatomy · 5. Layout · 6. Final assessment block («Verifica finale») · 7. Standard versus socratic: what differs on the map · 8. Interactions · 9. Accessibility · 10. What the generator and the app must avoid · 11. Constants (code, no change to `tokens.json`) · 12. Notes for android-dev (ticket 43) · 13. Open (for the tech lead / owner)
+  - Titoli: 1. Didactic purpose · 2. Where it lives · 3. States of the screen · 4. Anatomy · 5. Layout · 6. Final assessment block («Verifica finale») · 7. Standard versus socratic: what differs on the map · 8. Interactions · 9. Accessibility · 10. What the generator and the app must avoid · 11. Constants (code, no change to `tokens.json`) · 12. Notes for android-dev · 13. Open (for the tech lead / owner)
 
 - [`screens/suspended.md`](screens/suspended.md) · 10.0 KB — Schede sospese dall'utente e loro riattivazione.
   - Titoli: 1. Scopo e accesso · 2. Layout · 3. Riattivazione · 4. Stati della lista · 5. Accessibilità e stringhe · 6. Evitare
@@ -96,7 +96,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: Struttura della schermata · Scopo didattico · Contenuto delle tab · Accessibilità · Evitare · Fonti nella schermata Argomento · Struttura delle tab: Lezioni e «Cosa sai» · Lezioni che seguono il tuo PDF
 
 - [`screens/topic-settings.md`](screens/topic-settings.md) · 21.1 KB — Impostazioni dell'argomento: modalità socratica o standard, livello obiettivo, «Cosa cambia», introduzione al metodo.
-  - Titoli: 1. Didactic purpose · 2. Entry points · 3. Settings screen · 4. «Cosa cambia» · 5. Introduction to the method («Come funziona») · 6. Saving · 7. Accessibility · 8. What the generator and the app must avoid · 9. Constants (code, no change to `tokens.json`) · 10. Notes for android-dev (ticket 42) · 11. Open (for the tech lead / owner)
+  - Titoli: 1. Didactic purpose · 2. Entry points · 3. Settings screen · 4. «Cosa cambia» · 5. Introduction to the method («Come funziona») · 6. Saving · 7. Accessibility · 8. What the generator and the app must avoid · 9. Constants (code, no change to `tokens.json`) · 10. Notes for android-dev · 11. Open (for the tech lead / owner)
 
 ## Strumenti (`tools/`)
 

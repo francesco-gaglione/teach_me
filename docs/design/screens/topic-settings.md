@@ -1,6 +1,6 @@
 # Topic settings and method intro («Impostazioni dell'argomento»)
 
-> Contract: `docs/contracts/folders-topics.md` §1 (Topic: `tutoring_mode`, `target_level`, `completion`, `skills_state`; «Tutoring mode (ADR 0022)»), §2 (`PATCH /topics/{id}`), §3 (422 issues); `skills.md` §3, §5, §7.1-7.2, §8, §9. Decisions: tickets 14, 15; ADR 0022 points 1, 2, 9. Companion docs: `skill-map.md`, `next-step.md`. UI copy Italian, prose English. **No new colour token.** New small component: `ModeOption` (§3.2). Reuses `SegmentedSwitch` (`progress.md` §2), `StatusPanel`, `ConfirmDialog`, `TopBar`.
+> Contract: `docs/contracts/folders-topics.md` §1 (Topic: `tutoring_mode`, `target_level`, `completion`, `skills_state`; «Tutoring mode (ADR 0022)»), §2 (`PATCH /topics/{id}`), §3 (422 issues); `skills.md` §3, §5, §7.1-7.2, §8, §9. Decisions: ADR 0022 points 1, 2, 9. Companion docs: `skill-map.md`, `next-step.md`. UI copy Italian, prose English. **No new colour token.** New small component: `ModeOption` (§3.2). Reuses `SegmentedSwitch` (`progress.md` §2), `StatusPanel`, `ConfirmDialog`, `TopBar`.
 
 ## 1. Didactic purpose
 
@@ -92,7 +92,7 @@ Neither is labelled «consigliata» in the settings: the intro and the default a
 
 `StatusPanel info` (icon `info`, label «Cosa cambia», body `ink` on `infoSoft`: 14,16 / 7,44). It appears only when the draft ≠ saved, and **updates live** as the controls change (live region `Polite`, debounced 300 ms). Bullets are `ui.bodyL`, one idea each, **max 4 per group** (a group = the mode change, or the target change). Every bullet is a rule of the contracts; the table gives the condition.
 
-**Always** (any mode change): «Vale dalla prossima lezione: quelle già pronte restano come sono.» (`folders-topics.md`; ticket 14).
+**Always** (any mode change): «Vale dalla prossima lezione: quelle già pronte restano come sono.» (`folders-topics.md`).
 
 | Change | Condition | Bullets |
 |---|---|---|
@@ -176,7 +176,7 @@ Close (`x`) and Back are equivalent to «Ho capito». The intro is never blockin
 
 `ModeOptionMinHeight = 96.dp` · `ConsequencesDebounce = 300.ms` · `IntroIconCircle = 40.dp` · `SettingsSheetWidth = 480.dp` · `StackBelowWidth = 400.dp` · `StackAboveFontScale = 1.3f`. Strings: `settings_*`, `mode_option_*`, `consequence_*`, `method_intro_*`.
 
-## 10. Notes for android-dev (ticket 42)
+## 10. Notes for android-dev
 
 - `TopicSettingsViewModel`: draft state from the Topic, derived `consequences` from (`draft`, `saved`, `skills_state`); pure function, unit-testable against the table of §4. `PATCH` only changed fields.
 - The «intro seen» flag is **app-local** (DataStore, key per Topic id + user), set when the intro **opens** (so a crash or kill does not reopen it), and checked when the next-step card is first drawn for the Topic.

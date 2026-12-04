@@ -1,11 +1,11 @@
 #![allow(clippy::too_many_lines, clippy::doc_markdown)] // a developer tool, not the server
 //! Golden test: the Tutor request (system blocks, tools, messages) the runner
 //! sends for the existing Tutor suites must not change when the Tutor modes
-//! are added (ticket 54). The goldens were captured from the code before
+//! are added. The goldens were captured from the code before
 //! that change, with one case of each suite (`tests/fixtures/tutor_golden`).
 //!
 //! The goldens include the embedded Tutor prompts. If the prompts change on
-//! purpose (e.g. ticket 39), regenerate with `UPDATE_GOLDEN=1 cargo test -p
+//! purpose (e.g. issue #16), regenerate with `UPDATE_GOLDEN=1 cargo test -p
 //! evals --test tutor_context_golden` and review the diff: a diff without a
 //! prompt change is a regression of the context builder.
 

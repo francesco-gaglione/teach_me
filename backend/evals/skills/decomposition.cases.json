@@ -1,10 +1,10 @@
 {
   "suite": "skills/decomposition",
   "prompt_dir": "skills",
-  "description": "Skill decomposition (ticket 31): new topics and mission changes. Variant (a) and (c) of the `skills` prompt; backfill (variant b) is in `skills/backfill`.",
+  "description": "Skill decomposition: new topics and mission changes. Variant (a) and (c) of the `skills` prompt; backfill (variant b) is in `skills/backfill`.",
   "defaults": {
     "runs_per_case": 3,
-    "notes": "Inputs per case: `topic`, `mission`, `sources` (researched resources, same shape as the Planner suites; `[]` = `None.`), `lessons: []`, `records: []` (the two optional sections are rendered `Not provided.` when `records` is empty and `current_skills` is null), `current_skills` (null, or `{structure, skills}` / `{structure, branches}` for a mission change), `content_language` (`it` default). Checks listed in `deterministic` that do not exist yet in the runner are implemented in 31b (see evals/README.md, \"Skills\"); `skill_keys_valid_unique` and `skill_counts` exist. Cases with `skill_counts` + `flat`/`branches` ranges narrow the contract limits for that case."
+    "notes": "Inputs per case: `topic`, `mission`, `sources` (researched resources, same shape as the Planner suites; `[]` = `None.`), `lessons: []`, `records: []` (the two optional sections are rendered `Not provided.` when `records` is empty and `current_skills` is null), `current_skills` (null, or `{structure, skills}` / `{structure, branches}` for a mission change), `content_language` (`it` default). Checks listed in `deterministic` that do not exist yet in the runner are implemented in the runner (see evals/README.md, \"Skills\"); `skill_keys_valid_unique` and `skill_counts` exist. Cases with `skill_counts` + `flat`/`branches` ranges narrow the contract limits for that case."
   },
   "cases": [
     {

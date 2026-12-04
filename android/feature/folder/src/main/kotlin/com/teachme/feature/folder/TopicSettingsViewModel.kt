@@ -163,7 +163,7 @@ class TopicSettingsViewModel
         }
 
         /**
-         * The next-step card was drawn for [topic] (ticket 44 calls this): opens the introduction by itself the first time,
+         * The next-step card was drawn for [topic] (the screen calls this): opens the introduction by itself the first time,
          * in socratic mode only (topic-settings.md section 5).
          */
         fun onNextStepCardShown(topic: Topic) {

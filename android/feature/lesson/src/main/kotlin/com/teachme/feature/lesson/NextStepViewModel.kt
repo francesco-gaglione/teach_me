@@ -295,7 +295,7 @@ class NextStepViewModel
             }
         }
 
-        /** After a `409 conflict`: the step as it is now says what to open (ticket 30: `lesson_id` / `job_id` directly). */
+        /** After a `409 conflict`: the step as it is now says what to open (`lesson_id` / `job_id` directly). */
         private fun resumeIfAsked(step: NextStep) {
             if (!openResumeAfterLoad) return
             openResumeAfterLoad = false

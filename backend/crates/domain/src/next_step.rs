@@ -483,8 +483,8 @@ fn open_lesson(
         .filter(|l| {
             l.kind == kind
                 && (l.branch_key.as_ref() == branch
-                    // Interim rule until lessons store their branch (ticket
-                    // 38): a learning lesson with no branch is offered on a
+                    // Interim rule until lessons store their branch (issue
+                    // #15): a learning lesson with no branch is offered on a
                     // lesson step of any branch.
                     || (kind == OpenLessonKind::Learning
                         && l.branch_key.is_none()

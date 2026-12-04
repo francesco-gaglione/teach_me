@@ -13,7 +13,7 @@ pub enum Role {
     Generator,
     Grader,
     Recorder,
-    /// The skill decomposition (ticket 31): folder `skills`.
+    /// The skill decomposition: folder `skills`.
     Skills,
 }
 

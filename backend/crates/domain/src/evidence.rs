@@ -261,7 +261,7 @@ pub struct Promotion {
 /// Conservative readings where the contract is silent:
 /// - evidence without a session cannot prove "different sessions";
 /// - two diagnostic evidences never pair with each other (a repeated diagnosis
-///   must not raise the level on its own, ticket 05);
+///   must not raise the level on its own);
 /// - diagnostic evidence counts from `since` inclusive, so the use case must set
 ///   the `level_changed_at` of a placement equal to the `created_at` of its
 ///   diagnostic evidence; a diagnostic created before `since` is ignored.

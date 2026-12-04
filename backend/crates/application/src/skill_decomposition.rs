@@ -1,5 +1,5 @@
 //! Skill decomposition: splits a Topic into skills with one structured LLM
-//! call and at most one repair (ticket 31, `docs/contracts/skills.md` §2-5).
+//! call and at most one repair (`docs/contracts/skills.md` §2-5).
 //! The prompt, its placeholders and the seven checks applied here are
 //! specified in `backend/prompts/README.md`, section "Skills". No job, no
 //! persistence: the caller (the eval runner, later the job) owns both.

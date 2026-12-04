@@ -102,7 +102,7 @@ Not a field of the contract: derived from `below_target = false` for every `acti
 
 - **Loading** (first fetch): the summary and 3 branch-header skeletons (72 dp, bars `surfaceSunken`, no shimmer, `stateDescription` «Caricamento»); after 8 s «Sto ancora caricando…».
 - **First load fails**: `ErrorState` «Non riesco a caricare la mappa.» + «Riprova». A failed refresh with data on screen: banner `StatusPanel danger` with «Riprova», the map stays.
-- **A `confirmed` map with no `active` skill** cannot be returned (§3 of the contract: a branch without `active` skills is not returned; a Topic with none never completes): the app treats an empty `branches` with `status ≠ generating` as `ErrorState` (the HTTP answer for a confirmed map with no active skill comes with the next-step endpoint, ticket 30: Open 5).
+- **A `confirmed` map with no `active` skill** cannot be returned (§3 of the contract: a branch without `active` skills is not returned; a Topic with none never completes): the app treats an empty `branches` with `status ≠ generating` as `ErrorState` (the HTTP answer for a confirmed map with no active skill comes with the next-step endpoint: Open 5).
 
 ## 4. Anatomy
 
@@ -249,7 +249,7 @@ At the end of the column, always present when the map is `confirmed` (it is the 
 | `cooldown` | `static`, `clock` | «Potrai ripeterla {available_at}.» (absolute time, §6.1) «Si ripete quando le abilità sono tornate all'obiettivo. Nel frattempo le lezioni si concentrano su quelle da rinforzare.» | none |
 | `passed` | `static`, `check-circle` `correct` | «Superata.» + «Se due o più abilità scendessero sotto l'obiettivo, l'argomento tornerebbe «da riverificare».» (`skills.md` §8). No date, no score, no animation | none |
 
-*What the final assessment contains* (ticket 08, `skills.md` §7.8): one question per branch on its weakest skill **and** an integrated problem graded with a points rubric (partial = not passed; it changes no level). The branch assessment of `next-step.md` §3 row 9 is a different step: one open question per skill of that branch. Each text lives in its own place; do not mix them.
+*What the final assessment contains* (`skills.md` §7.8): one question per branch on its weakest skill **and** an integrated problem graded with a points rubric (partial = not passed; it changes no level). The branch assessment of `next-step.md` §3 row 9 is a different step: one open question per skill of that branch. Each text lives in its own place; do not mix them.
 
 *Cooldown caveat*: the **branch** assessments have no cooldown value in the map (`SkillBranch.status` has no such value). A branch cooldown surfaces only in the next step (`wait` / `assessment_cooldown`, `next-step.md` §3); the branch header then keeps its `assessment_ready` («Verifica pronta») status.
 
@@ -261,7 +261,7 @@ Absolute, local time zone, 24 h: «oggi alle 18:30», «domani alle 09:00», oth
 
 | Aspect | Socratic | Standard |
 |---|---|---|
-| Map visible | yes | yes (ticket 14) |
+| Map visible | yes | yes |
 | `proposed` decomposition | confirm button + explanation (§3.3) | no button, «Elenco non confermato» note |
 | Branch numbers | «Ordine del percorso.» | «Ordine proposto.» |
 | Open branch | that of the next step | first with a skill below target |
@@ -295,7 +295,7 @@ Overall percent of lessons done; any ranking or comparison between topics; strea
 
 `SkillRowMinHeight = 72.dp` · `BranchHeaderMinHeight = 72.dp` · `LevelMeterSegmentHeight = 8.dp` · `LevelMeterSegmentGap = 2.dp` · `LevelMeterMaxWidth = 240.dp` · `StackBelowWidth = 400.dp` · `StackAboveFontScale = 1.3f` · `MapReloadWhileGeneratingNull = 3.seconds` · `ContextPaneBreakpoint = 1100.dp`. Level names and copy in `strings.xml` (`skill_level_0`…`skill_level_5`, `branch_status_*`, `final_assessment_*`).
 
-## 12. Notes for android-dev (ticket 43)
+## 12. Notes for android-dev
 
 - One `SkillMapViewModel` over `GET /topics/{id}/skills` (+ `GET /topics/{id}/next-step` only to know the open branch) and the generating job (`jobs.md`). Unknown enum values map to `Unknown` and render as the neutral default (`not_started`, `locked`).
 - `percent` and `average_percent` come from the backend: **do not recompute** them on the device.
@@ -309,4 +309,4 @@ Overall percent of lessons done; any ranking or comparison between topics; strea
 2. **`final_assessment.status` versus branches (socratic, tree).** §7.8 unlocks the final assessment when all skills are at target; the path (§9 rule 7) also needs every branch `passed`. If `available` can be returned while a branch is still `assessment_ready`, the map would say «available» and the next step would say «verifica del ramo». Proposed: `available` only when the path allows starting it. The copy of §6 assumes this.
 3. **Branch cooldown on the map.** `SkillBranch.status` has no cooldown value; the map shows `assessment_ready` and the cooldown is visible only in the next step. If the owner wants it on the branch header, propose `SkillBranch.assessment_available_at` (datetime or `null`).
 4. **Resolved (owner, 2026-11-29): confirmed**, with «Registro» as the first voice shown. The map as the third voice of «Cosa sai» (versus a dedicated sixth tab, which `topic.md` F1 rejected on load and width).
-5. **Confirmed map with no active skill** (§3.7): the app shows an `ErrorState`; the HTTP answer for that case is defined with the next-step endpoint (ticket 30), so the copy and the retry behaviour may change then.
+5. **Confirmed map with no active skill** (§3.7): the app shows an `ErrorState`; the HTTP answer for that case is defined with the next-step endpoint, so the copy and the retry behaviour may change then.

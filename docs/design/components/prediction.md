@@ -4,7 +4,7 @@
 
 ## Prediction block
 
-> **Decided (owner, 2026-11-29):** the prediction block belongs to ticket 10 (option a). The spec below is normative. It is small, local-only and opens the socratic lessons of kind `lesson` (`sdui.md` v1.9 §11.4). The Generator puts it only in socratic lessons; the app renders it wherever it appears.
+> **Decided (owner, 2026-11-29):** the prediction block belongs to the Socratic lessons (option a). The spec below is normative. It is small, local-only and opens the socratic lessons of kind `lesson` (`sdui.md` v1.9 §11.4). The Generator puts it only in socratic lessons; the app renders it wherever it appears.
 
 ### Didactic purpose
 

@@ -2227,7 +2227,7 @@ async fn a_save_for_a_map_that_is_not_generating_writes_nothing() {
     assert_eq!((skill_keys(&f), f.topic_row()), before);
 }
 
-// --- Ticket 41b: the once-only skill_backfill trigger of the two GETs ---
+// --- The once-only skill_backfill trigger of the two GETs ---
 
 impl Fixture {
     /// An existing topic: research done, no map, no job ever created.

@@ -132,7 +132,7 @@ impl LessonPrompts {
     }
 }
 
-/// The prompts of the skill decomposition (`prompts/skills/`, ticket 31). It
+/// The prompts of the skill decomposition (`prompts/skills/`). It
 /// has no `generator`-style extras, so it reuses [`RolePrompts`].
 #[must_use]
 pub const fn skill_prompts() -> RolePrompts {

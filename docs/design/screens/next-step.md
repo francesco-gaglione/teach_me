@@ -1,6 +1,6 @@
 # Guided flow («Prossimo passo»)
 
-> Contract: `docs/contracts/skills.md` §9 (NextStep, the 7 rules) and §10 (`GET next-step`, `POST next-step/start`), §11 (errors); `folders-topics.md` §1 (`tutoring_mode`, `last_check_via`). Decisions: tickets 14 (standard), 15 (guided flow). Where it lives: the **tab Lezioni** of the Topic screen (`topic.md` F3). Companion docs: `skill-map.md`, `topic-settings.md`. UI copy Italian, prose English. **No new colour token.** New small components: `NextStepCard`, `ViaChoice` (§4).
+> Contract: `docs/contracts/skills.md` §9 (NextStep, the 7 rules) and §10 (`GET next-step`, `POST next-step/start`), §11 (errors); `folders-topics.md` §1 (`tutoring_mode`, `last_check_via`). Decisions: ADR 0022. Where it lives: the **tab Lezioni** of the Topic screen (`topic.md` F3). Companion docs: `skill-map.md`, `topic-settings.md`. UI copy Italian, prose English. **No new colour token.** New small components: `NextStepCard`, `ViaChoice` (§4).
 
 ## 1. Didactic purpose
 
@@ -75,7 +75,7 @@ Rules for the table:
 - **Buttons come from `via`**, not from the `kind`: `["chat","lesson"]` → `ViaChoice`; `["chat"]` → one chat button; `["lesson"]` → one lesson button; `[]` → no `POST` button (`confirm_skills`, `reviews`, `wait`, `completed` navigate or inform). Kinds that cannot be started never produce a `POST` (they would answer `422 invalid`).
 - **Out-of-path actions are absent, not disabled** (the card explains the step; disabled lookalikes would cost attention for nothing): no «Genera un'altra lezione», no free choice of branch, no «Salta». The reason for their absence is in the reason sentence and in the pointer to the map («Perché questo ordine?» opens the map, where the numbered branches show the path).
 - **Escape line** on the blocking cards (rows 3 and 4): one line `ui.bodyS` `ink` under the action, «Preferisci scegliere tu? **Impostazioni dell'argomento**» (the link is a text button, 48 dp target, `accent` on `accentSoft` 6,19 / 6,49), opening `topic-settings.md`. Quiet: no icon, no warning, never on the other cards (they do not block anything the person could want instead). The path is explained and never a trap.
-- **Free chat with the Tutor** stays available as the **Chat tab** (ticket 15 note); the card does not link it, to keep one action.
+- **Free chat with the Tutor** stays available as the **Chat tab**; the card does not link it, to keep one action.
 
 ## 4. `ViaChoice`: chat or lesson
 
@@ -153,7 +153,7 @@ A list of upcoming steps («poi, poi…»), a counter of remaining steps, a prog
 
 `ViaButtonMinHeight = 72.dp` · `StackBelowWidth = 400.dp` · `StackAboveFontScale = 1.3f` · `NextStepCardMinHeight = 144.dp` (skeleton) · `ContextPaneBreakpoint = 1100.dp`. Strings: `next_step_title_*`, `next_step_reason_*` (one per row of §3, keyed by the `reason` enum), `via_chat`, `via_lesson`.
 
-## 11. Notes for android-dev (ticket 44)
+## 11. Notes for android-dev
 
 - `NextStepViewModel`: `GET next-step` → sealed `UiNextStep` (the table of §3 is the mapping; unknown enum values → the last row). The **backend is the only source of truth**: do not derive the step from the map or from lesson lists.
 - Buttons are built from `via` (§3 rules). Do not hide or add buttons by `kind`.
@@ -167,6 +167,6 @@ A list of upcoming steps («poi, poi…»), a counter of remaining steps, a prog
 1. **Final assessment readiness**: see `skill-map.md` §13.2 (`available` versus branches `passed` in socratic mode).
 2. **Diagnosis versus estimate.** For an existing topic with `estimated` skills the step is a «confirmation diagnostic» (`branch_start` too, `skills.md` §7.5). The `reason` is the same, so the card shows the same text. If a different sentence is wanted («Confermiamo i livelli stimati»), the contract needs a distinct `reason` or a flag.
 3. **`lesson_id` on diagnostic and assessment steps.** The card opens the existing lesson without calling `start`. Confirm that is the intended use of `lesson_id` (and that `start` is not meant to be re-called to resume).
-4. **Resolved (ticket 09):** after `completed` in socratic mode no lesson can be generated from the card; the person gets «Parla con il Tutor» (mission change) and «Impostazioni dell'argomento» (§3 row 6).
+4. **Resolved:** after `completed` in socratic mode no lesson can be generated from the card; the person gets «Parla con il Tutor» (mission change) and «Impostazioni dell'argomento» (§3 row 6).
 5. **Resolved (owner, 2026-11-29):** the intro opens by itself the first time the card appears in a Topic (§7; `topic-settings.md` §5).
 6. **Discoverability of the optional assessment in standard mode** (`StandardAssessmentHint`, §6) costs one extra `GET /topics/{id}/skills` on opening the tab. Alternative with no extra call: a field `final_assessment_available` in the `unguided` NextStep. Owner/tech lead to choose.

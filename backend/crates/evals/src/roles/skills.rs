@@ -1,4 +1,4 @@
-//! Skills: the real `SkillDecomposer` (ticket 31). The case is turned into the
+//! Skills: the real `SkillDecomposer`. The case is turned into the
 //! decomposition's input with real domain values, the decomposer is called
 //! once (it repairs once by itself) and its validated result is read back as
 //! the JSON the checks and the judge work on. No database: the decomposer

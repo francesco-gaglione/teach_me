@@ -1,10 +1,10 @@
-//! Tutor with a session mode (ticket 54, ADR 0022): the suite `tutor/modes`.
+//! Tutor with a session mode (ADR 0022): the suite `tutor/modes`.
 //!
 //! The case sets the mode, the compact skill map and the slot waiting for an
 //! answer; `next_question` and `grade_answer` are answered from scripted
 //! slots. This path does not go through `ChatService`: the production
-//! execution of these tools is ticket 40, and `tools.json` still has no
-//! `next_question` / `grade_answer` (ticket 39), so the definitions are taken
+//! execution of these tools is issue #17, and `tools.json` still has no
+//! `next_question` / `grade_answer` (issue #16), so the definitions are taken
 //! from it only when it has them. The context is the real Context Assembler;
 //! the mode sections are appended to its variable block in code, exactly as
 //! the lesson note is, and only for cases with a `mode`.
@@ -102,7 +102,7 @@ impl ModeSpec {
     }
 
     /// Appends the mode sections to the variable context block. The runner's
-    /// own layout (ticket 40 decides the production one), in the language of
+    /// own layout (issue #17 decides the production one), in the language of
     /// the rest of `context.md`.
     #[must_use]
     pub fn append_to(&self, context: &str, pending: Option<&str>) -> String {
@@ -424,7 +424,7 @@ impl SlotStore {
 }
 
 /// The definitions the model gets: those of `tools.json`. The v5 tools are
-/// there once ticket 39 writes them. When a case scripts slots and they are
+/// there once issue #16 writes them. When a case scripts slots and they are
 /// missing, the run goes on (the model may still be scripted in tests) but
 /// the first turn gets a failing check, so a real run cannot pass unnoticed.
 fn definitions(
@@ -441,7 +441,7 @@ fn definitions(
     let missing = (case.get("slots").is_some() && !(has("next_question") && has("grade_answer")))
         .then(|| {
             "prompts/tutor/tools.json has no `next_question` / `grade_answer`: the Tutor is not \
-             offered the tools the case scripts (ticket 39)"
+             offered the tools the case scripts (issue #16)"
                 .to_owned()
         });
     Ok((defs, missing))

@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_lines, clippy::doc_markdown)] // a developer tool, not the server
-//! The Tutor modes suite end to end with a scripted provider (ticket 54): the
+//! The Tutor modes suite end to end with a scripted provider: the
 //! context carries the mode, the skill map and the pending slot, and the
 //! scripted slots answer the tool calls. Nothing here calls a real model.
 
@@ -213,7 +213,7 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
     assert_eq!(next["difficulty"], "hard");
     assert_eq!(next["remaining"], 0);
 
-    // The order check ran and passed; tools.json has the v5 tools (ticket 39),
+    // The order check ran and passed; tools.json has the v5 tools (issue #16),
     // so the first turn has no failing `tool_definitions` check.
     let checks = &run.turns[0].checks;
     let order = checks

@@ -1,7 +1,7 @@
-//! Tutor checks of the Socratic suites (ticket 18 `2.4) on the tool calls of
+//! Tutor checks of the Socratic suites on the tool calls of
 //! one turn and the assistant's text: the order of the calls and the levels the
 //! text cites against the `summary` tool. Pure functions, tested on scripted
-//! calls (the tools themselves are ticket 40).
+//! calls (the tools themselves are issue #17).
 
 use regex::Regex;
 use serde_json::Value;

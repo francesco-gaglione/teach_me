@@ -1,4 +1,4 @@
--- Socratic multi-attempt flow (ticket 34a, lessons.md §2, §5, §5.1).
+-- Socratic multi-attempt flow (lessons.md §2, §5, §5.1).
 --
 -- 1. A lesson keeps the tutoring mode its topic had when it was created: the
 --    attempt limit follows the lesson, never the topic's current mode. Lessons
@@ -46,7 +46,7 @@ ALTER TABLE attempts_new RENAME TO attempts;
 
 CREATE INDEX attempts_lesson_idx ON attempts (lesson_id, created_at, id);
 
--- 4. One evidence row per graded lesson attempt (ticket 34b, skills.md §6):
+-- 4. One evidence row per graded lesson attempt (skills.md §6):
 --    the guarantee that an attempt never counts twice lives in the store, not
 --    only in the use case. Partial: evidence from chat and reviews has no
 --    attempt. No row has an attempt_id yet, so the index cannot fail.

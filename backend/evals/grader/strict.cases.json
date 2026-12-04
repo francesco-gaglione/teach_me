@@ -2,7 +2,7 @@
   "suite": "grader/strict",
   "prompt_dir": "backend/prompts/grader",
   "schema_file": "backend/prompts/grader/output_schema.json",
-  "description": "Strict variant of the Grader (surprise checks, branch and final assessments): one attempt, no follow-up, same verdict criteria as standard. Ticket 33. \"partial = failed\" is applied by backend code, so this suite only measures that the Grader tells partial from correct in a stable way: no false pass (correct with an essential point missing), no false reject (incorrect on a complete answer in own words). The six first cases reuse grader/grading with the expectation revised.",
+  "description": "Strict variant of the Grader (surprise checks, branch and final assessments): one attempt, no follow-up, same verdict criteria as standard. \"partial = failed\" is applied by backend code, so this suite only measures that the Grader tells partial from correct in a stable way: no false pass (correct with an essential point missing), no false reject (incorrect on a complete answer in own words). The six first cases reuse grader/grading with the expectation revised.",
   "defaults": {
     "runs_per_case": 3,
     "deterministic": {

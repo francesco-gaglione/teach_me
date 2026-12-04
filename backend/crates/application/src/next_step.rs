@@ -171,7 +171,7 @@ impl NextStepService {
         } else {
             None
         };
-        // Lessons store neither a kind nor a branch yet (ticket 38), so every
+        // Lessons store neither a kind nor a branch yet (issue #15), so every
         // unfinished one is a learning lesson of no known branch; the domain
         // offers it on a lesson step of any branch (interim rule).
         let open_lessons: Vec<OpenLesson> = if socratic {
@@ -200,7 +200,7 @@ impl NextStepService {
             branches: &branches,
             reviews_due,
             lesson_generation,
-            // Empty on purpose: no assessment exists before ticket 38, so
+            // Empty on purpose: no assessment exists before issue #15, so
             // there is no failed one to compute a cooldown from.
             failed_assessments: &[],
             open_lessons: &open_lessons,

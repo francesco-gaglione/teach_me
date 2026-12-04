@@ -1201,7 +1201,7 @@ async fn due_can_be_limited_to_a_topic_and_lists_every_topic_either_way() {
     ));
 }
 
-// Skill evidence of a vote `again` (ticket 35a, `reviews.md` §4-§5).
+// Skill evidence of a vote `again` (`reviews.md` §4-§5).
 mod skill_evidence {
     use super::*;
     use crate::fakes::MemRepo;
@@ -1523,7 +1523,7 @@ mod skill_evidence {
 
     #[tokio::test]
     async fn any_fail_source_demotes_through_the_shared_path() {
-        // A surprise-check fail (ticket 35b's source) lowers the level like a review again.
+        // A surprise-check fail (the surprise-check source) lowers the level like a review again.
         let s = skilled(vec![]).await;
         let new = NewEvidence {
             skill_key: SkillKey::parse("s0").unwrap(),

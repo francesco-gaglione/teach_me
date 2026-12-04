@@ -2,7 +2,7 @@
 
 > Comune: [_exercises.md](_exercises.md). Il Grader (backend) valuta la risposta con la `rubric`, che **l'app non riceve** (contratto §7).
 >
-> **Socratic mode (ticket 10, from the English sections at the end of this file):** the text above describes the *standard* behaviour (one attempt). In a lesson with `tutoring_mode = socratic` the behaviour depends on `purpose`: follow-ups for `practice` (§S2), the unannounced surprise check (§S3), strict grading (§S4), the diagnostic card (§S5). The owner decisions of 2026-11-29 and the contract status are collected in §S9.
+> **Socratic mode (from the English sections at the end of this file):** the text above describes the *standard* behaviour (one attempt). In a lesson with `tutoring_mode = socratic` the behaviour depends on `purpose`: follow-ups for `practice` (§S2), the unannounced surprise check (§S3), strict grading (§S4), the diagnostic card (§S5). The owner decisions of 2026-11-29 and the contract status are collected in §S9.
 
 ## Scopo didattico
 **Produzione con parole proprie** (effetto di auto-spiegazione, Chi; generation effect): la forma di richiamo più forte e quindi più faticosa (difficoltà desiderabile). Serve a verificare la comprensione, non la formulazione: feedback sul *contenuto* (cosa c'è, cosa manca), con tono di sostegno. Non è un test: nessun punteggio.
@@ -115,7 +115,7 @@ Tono, criteri di verdetto e struttura del feedback: `../generator-guidelines.md`
 
 ---
 
-# Socratic extension (ticket 10)
+# Socratic extension
 
 > Language of this part: English spec text; UI strings in Italian. Contracts: `lessons.md` §2, §5, §5.1, §6; `sdui.md` §11.2; `skills.md` §6, §7.4, §7.6-§7.8. The app knows the mode from `Lesson.tutoring_mode` and the kind from `Lesson.kind` (never from the Topic), and the purpose from the block. The **kind** and the **purpose** decide how a card looks and is graded, in either mode (an optional final assessment of a standard Topic is drawn like a socratic one). Only the **follow-up loop** (§S2) is gated on `tutoring_mode = socratic`: in a lesson with `tutoring_mode = standard` an `open_answer` has one attempt and everything above this line applies.
 
@@ -195,7 +195,7 @@ A **turn** = one attempt: «La tua risposta» box + the panel with `grade.feedba
 | L1 | **grading n** | «Invia» tapped, request in flight | field locked (`ink` on `surfaceSunken`, border `border`), `progress` panel «Sto valutando la tua risposta…»; at 8 s «Ci sta mettendo più del solito…»; client gives up at 25 s | locked | same texts and timers as the sections above |
 | L2 | **ended: correct** | `verdict = correct` | panel `correct`; if `n ≥ 2` the caption of §S2.5; turns before are `TurnRow` | unlocked | end of block |
 | L3 | **follow-up open** | `verdict ∈ {partial, incorrect}`, `n ≤ 3`, `follow_up ≠ null` | last turn expanded, hairline, «Rilancio», question, empty field, «Invia» disabled with reason | **locked** only while the block's section is the current one and not yet passed, reason «Rispondi al rilancio per continuare.» (Decided (owner, 2026-11-29): soft-lock until the block ends); in a passed section: unlocked, see §S2.4 | the field is **not** auto-focused (the keyboard would hide the feedback); draft key `block.id`+(n+1) |
-| L4 | **ended: explained** | `grade.explained = true` | panel `tip` titled «Ecco come funziona» (§S2.5); no field | unlocked | end of block; the backend started the recheck, the UI says nothing about it (ticket 09: no cue) |
+| L4 | **ended: explained** | `grade.explained = true` | panel `tip` titled «Ecco come funziona» (§S2.5); no field | unlocked | end of block; the backend started the recheck, the UI says nothing about it (no unintended cues) |
 | L5 | **registered (pending)** | `outcome = pending` for attempt n, or client gave up, or request failed after being saved | answer box locked + `info` panel «Risposta registrata» (§S2.4); «Valuta ora» | **unlocked** (not the person's fault) | N+1 cannot be sent until n is graded (`409 attempt_pending`) |
 | L6 | **queued offline** | no network for attempt n | same as L5 with the "server unreachable" body | unlocked | attempt n is in the local queue; sent in order |
 | L7 | **defensive: wrong, `follow_up = null`** | `verdict ∈ {partial, incorrect}`, `n ≤ 3` and `follow_up = null` | cannot happen (`lessons.md` v1.12: a wrong practice attempt ≤ 3 always has a `follow_up`, otherwise it stays `pending`); if received anyway **and the lesson is not `completed` or closing**, draw as L5 (registered, «Valuta ora»); otherwise draw the verdict panel only, no field, no «Valuta ora» (as §S2.4) | unlocked | never draw a wrong verdict without the follow-up field |
@@ -227,7 +227,7 @@ Same panel as the sections above («Risposta registrata», «Valuta ora», the `
 │ [ Ne parlo col Tutor ]                          text button 48 dp (appears now: the loop is over)
 ```
 - **No red, no «Non proprio»**: the verdict word of the 4th attempt is replaced by the title «Ecco come funziona» and the variant `tip` (icon `lightbulb`). The explanation is the answer to four failed productions, not a fifth verdict (P6: an error is information; P9). Contrast: `tip` on `tipSoft` is in the existing table; the body is `ink` on `tipSoft`.
-- **Nothing about a later check.** No «ci torneremo», no «tra un po' ti chiederò». The skill moves to the head of the surprise-check queue (`skills.md` §7.6) and the next-step card is neutral (ticket 09); announcing it here would turn the later question into prepared recall (no unintended cues). The method intro already tells the person that checks come without notice.
+- **Nothing about a later check.** No «ci torneremo», no «tra un po' ti chiederò». The skill moves to the head of the surprise-check queue (`skills.md` §7.6) and the next-step card is neutral; announcing it here would turn the later question into prepared recall (no unintended cues). The method intro already tells the person that checks come without notice.
 - The field is **not** reopened: no fifth attempt exists. The person's own next production happens later, from memory.
 - TalkBack: «Ecco come funziona. <explanation>».
 
@@ -271,7 +271,7 @@ Rows of `lesson.md` §7.1 for this block: «Corretto al primo tentativo» (L2, n
 
 ## S3. Surprise check (`purpose = surprise_check`, socratic lesson)
 
-**Didactic purpose.** Spontaneous recall of something already learned (strict, unprompted evidence; `skills.md` §7.7). Its value disappears if the person prepares for it, so nothing before the answer is meant to distinguish it from practice. This follows the ticket-09 rule (a recheck is never announced) and the owner's "senza preavviso".
+**Didactic purpose.** Spontaneous recall of something already learned (strict, unprompted evidence; `skills.md` §7.7). Its value disappears if the person prepares for it, so nothing before the answer is meant to distinguish it from practice. This follows the rule that a recheck is never announced.
 
 **Before and while answering: identical to a standard `open_answer` with `practice`.**
 - Same `ExerciseCard`, header «Risposta aperta» (`pen-line`), same fixed instruction «Rispondi con parole tue.», same field, counter, «Invia», same `required` chip rules. Do **not** add a chip, icon, colour, label or different copy. `required` is true as for the other exercises: a «Facoltativo» chip would be a cue.

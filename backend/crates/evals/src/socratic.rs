@@ -1,4 +1,4 @@
-//! Text checks on the Grader's follow-up questions (Socratic mode, ticket 18
+//! Text checks on the Grader's follow-up questions (Socratic mode
 //! §2.1): no spoiler of the solution, no repeated question. Pure functions
 //! over strings, like the rest of [`checks`](crate::checks).
 //!
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::checks::{Check, Want, strict_object_problem, value_problem as want_problem};
 
-/// Words per n-gram. Ticket 18 §2.1 says 4, ticket 47 says 5: the default is
+/// Words per n-gram, 4 or 5: the default is
 /// 5 and a suite can lower it with `n`.
 pub const DEFAULT_N: usize = 5;
 

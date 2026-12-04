@@ -227,7 +227,7 @@ fn build_map(topic: &Topic, branches: &[SkillBranch], now: OffsetDateTime) -> Sk
         .filter(|b| b.skills.iter().any(|s| s.status == SkillStatus::Active))
         .collect();
     let structure = crate::plan_skills::structure_of(branches);
-    // No failed assessment is stored yet (ticket 38), so no cooldown shows.
+    // No failed assessment is stored yet (issue #15), so no cooldown shows.
     let availability = final_availability(
         topic.tutoring_mode,
         topic.skills_state == SkillsState::Confirmed,

@@ -1,7 +1,7 @@
 {
   "suite": "planner/skills",
   "prompt_dir": "planner",
-  "description": "Planner con le abilità dell'argomento (ticket 32, `planner-v13`): ogni concetto porta la `skill_key` di una abilità dell'elenco (`{{skills_section}}`). Due casi: lista piatta e albero. Il Validator Rust impone chiavi valide con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate della prima risposta. Non sostituisce la regressione `planner/concepts`, `planner/english`, `planner/pdf` contro `planner-v12`.",
+  "description": "Planner con le abilità dell'argomento (`planner-v13`): ogni concetto porta la `skill_key` di una abilità dell'elenco (`{{skills_section}}`). Due casi: lista piatta e albero. Il Validator Rust impone chiavi valide con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate della prima risposta. Non sostituisce la regressione `planner/concepts`, `planner/english`, `planner/pdf` contro `planner-v12`.",
   "defaults": {
     "runs_per_case": 3,
     "deterministic": {
@@ -50,7 +50,7 @@
       },
       "title_not_a_chapter_number": true
     },
-    "notes": "Campo nuovo del caso: `skills` = `null` (nessuna abilità, `{{skills_section}}` = `Nessuna.`) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*`. Il supporto del runner (`roles/planner.rs`) è la tappa 32b-1: il runner scrive la scomposizione confermata nell'argomento prima del job. Controlli: quelli esistenti del Planner; la validità delle chiavi la impone `validate_plan` (`plan_valid` = dopo la riparazione, `plan_valid_first_try` = senza). Controllo `concept_skill_keys_valid` (true, aggiunto nella tappa 32b-1) = ogni `concepts[].skill_key` del piano finale è una chiave di abilità del caso (non di un ramo) e, senza abilità, tutte null."
+    "notes": "Campo nuovo del caso: `skills` = `null` (nessuna abilità, `{{skills_section}}` = `Nessuna.`) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*`. Il supporto del runner (`roles/planner.rs`) è del runner: il runner scrive la scomposizione confermata nell'argomento prima del job. Controlli: quelli esistenti del Planner; la validità delle chiavi la impone `validate_plan` (`plan_valid` = dopo la riparazione, `plan_valid_first_try` = senza). Controllo `concept_skill_keys_valid` (true, aggiunto nel runner) = ogni `concepts[].skill_key` del piano finale è una chiave di abilità del caso (non di un ramo) e, senza abilità, tutte null."
   },
   "cases": [
     {

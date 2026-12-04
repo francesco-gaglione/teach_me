@@ -292,7 +292,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         });
     }
 
-    // One judge call per case run, over the whole chain (ticket 18 §1).
+    // One judge call per case run, over the whole chain.
     let material = if chain {
         format!(
             "Lesson: {}\nObjective: {}\nQuestion: {}\nGrading rubric (hidden from the learner): {}\n{transcript}",

@@ -203,7 +203,7 @@ Show `difficulty`, the skill name or a hint during the questions; show any verdi
 - C6 resolved (tech lead), rejected: retry times come from the skill map (`skills.md`): `final_assessment.available_at` in the map, and the next step for a branch.
 - C7 resolved (tech lead), accepted: a diagnostic `open_answer` is saved `pending` without a Grader call; re-sending returns the saved `pending` attempt (no «Valuta ora»).
 - Grading stays immediate in the backend for assessments; holding the display (decision 8, both assessments) is an app rule.
-- Still open for ticket 44: whether a repeated diagnostic opens with `lesson_id` (resume) or is created with `start` (`next-step.md` §12 open 3).
+- Still open: whether a repeated diagnostic opens with `lesson_id` (resume) or is created with `start` (`next-step.md` §12 open 3).
 
 **Notes for android-dev**
 - One `LessonScreen`, a `PagedLessonPresenter` selected by `Lesson.kind ≠ lesson`; document order is the step order; draft, answered and attempt state per `block.id` as today.

@@ -1,4 +1,4 @@
--- Undo of a review `again` that lowered a level (ticket 35a, reviews.md §5,
+-- Undo of a review `again` that lowered a level (reviews.md §5,
 -- skills.md §7.3): the evidence row keeps the skill's values from before the
 -- demotion, so the undo can put them back. Both are NULL on every other row;
 -- they can also be NULL on a demoting row, when the skill had never changed

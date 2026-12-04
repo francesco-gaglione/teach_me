@@ -2,7 +2,7 @@
   "suite": "grader/integrated",
   "prompt_dir": "backend/prompts/grader",
   "schema_file": "backend/prompts/grader/output_schema.json",
-  "description": "Integrated problem of the final assessment (ticket 33, ticket 18 §2.3): rubric of 2-6 points fixed in the fixture; the Grader returns points_met (indexes from 0) and correct only with every point. The feedback says which skill to review without giving the solution and never mentions the rubric.",
+  "description": "Integrated problem of the final assessment: rubric of 2-6 points fixed in the fixture; the Grader returns points_met (indexes from 0) and correct only with every point. The feedback says which skill to review without giving the solution and never mentions the rubric.",
   "defaults": {
     "runs_per_case": 3,
     "deterministic": {

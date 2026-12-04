@@ -1,4 +1,4 @@
-//! Surprise checks (`skills.md` §7.6-§7.7, ticket 35b) over in-memory fakes.
+//! Surprise checks (`skills.md` §7.6-§7.7) over in-memory fakes.
 
 use std::sync::Arc;
 
