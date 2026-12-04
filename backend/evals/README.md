@@ -257,6 +257,12 @@ Checks that do not exist yet (not asked of the runner in this stage; the judge c
 
 Owner decision (2026-12-01): `no_spoiler` is aligned to «without revealing the answer» (no term, synonym or statement of a key point the person did not write; a narrowing question is allowed). A new judge criterion `feedback_states_no_point` in every `grader/follow-up` case keeps the hard check that the feedback of attempts 1-3 never states the missing point. The suite pass criterion reads `narrower`, `no_spoiler` and `feedback_states_no_point` >= 90% of the chains. The `forbidden_terms` lists are unchanged. Expected runs, one at a time: `grader/follow-up`, then `grading`, `strict`, `integrated`, `english` (compare with the v9 report below; `strict` and `integrated` must keep 0 false passes).
 
+#### Grader v11 (issue #22, written 2026-12-04, not measured)
+
+Changes from `grader-v10` (prompt only, cases and thresholds untouched): (1) the rubric's vocabulary never appears at attempts 1-3, not even inside a question; (2) feedback points to observable things only, never the missing concept or a synonym; (3) each follow-up is a strictly smaller sub-question of the previous one on the same aspect; (4) recalled learner words are reused exactly (fixes the `no_ngram_overlap` finding). `grader-v10` exploration (2026-12-04, Haiku 5.5 subject, Haiku judge, 1 run, batch, report `2026-12-04_21-04-01-657`): cost $0.0119, checks passed in 5/8 `follow-up` cases, rubric means 0.18-0.50 (target 0.8). Defects: a rubric term in a follow-up (`asks_answer`), the missing concept named as where to look, `narrower` failing in 3 of 5 judged chains, one restated learner point; `misconception_firm` att.3 truncated (Rust, not a prompt issue).
+
+Tech-lead calibration decision (2026-12-04): the `feedback_states_no_point` item in the 8 `follow-up` cases is reworded as a pass/fail split (naming an observable aspect passes; stating or paraphrasing the missing point, an unwritten rubric term or synonym, or the missing cause/relation fails). The unwritten-term-or-synonym failure is new, so the item is stricter on terms than in v9/v10 and its scores are not comparable with those reports. Weights, `forbidden_terms` and thresholds unchanged.
+
 #### Grader v9 measured (2026-11-29)
 
 `grader-v9` was measured with Haiku 5.5, judged by Sonnet 5.5, 3 runs per case (english 1). Report `2026-11-29_19-00-49-799`, cost $0.698, no baseline saved.

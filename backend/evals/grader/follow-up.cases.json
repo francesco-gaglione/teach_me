@@ -164,7 +164,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -290,7 +290,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -418,7 +418,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -544,7 +544,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -646,7 +646,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -774,7 +774,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -913,7 +913,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
@@ -1040,7 +1040,7 @@
         },
         {
           "id": "feedback_states_no_point",
-          "text": "Hard check, independent of the question: the feedback of attempts 1-3 never states, as a sentence, a key point of the rubric the person has not written (who is responsible, how many rows are read, why something happens), even when it is phrased as an aspect to look at. It may say what is valid and where to look. Fail the whole criterion if any feedback of attempts 1-3 does.",
+          "text": "Hard check, independent of the question. Pass: the feedback of attempts 1-3 only says what is valid in the person's answer and names an aspect to observe (what the code, the query or the compiler does, what happens to the data); pointing at where to look, even with a question, is not stating the point. Fail the whole criterion if any feedback of attempts 1-3 states or paraphrases a key point of the rubric the person has not written, uses a rubric term or synonym the person did not write, or gives the cause or relation that is the missing point (who is responsible, how many rows are read, why something happens).",
           "weight": 4
         },
         {
