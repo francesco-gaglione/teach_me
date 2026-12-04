@@ -1,0 +1,610 @@
+{
+  "suite": "generator/socratic",
+  "prompt_dir": "backend/prompts/generator",
+  "description": "Generator v24: blocchi socratici (prediction, controllo a sorpresa) e campo skill degli esercizi (issue #14). Il piano è fisso; scomposizione in skill, modalità e controllo a sorpresa sono seminati dal caso. Il Validator reale applica sdui.md §11.4 (skill_missing, unknown_skill, socratic_structure): validator_pass_* misurano le regole deterministiche (prediction per prima, un solo surprise_check sulla skill giusta, ogni esercizio con skill valida). Probe e posizione del surprise_check, qualità della prediction e ripresa nella spiegazione sono nella rubrica.",
+  "defaults": {
+    "runs_per_case": 1,
+    "streaming": true,
+    "deterministic": {
+      "validator_pass_first_try": true,
+      "validator_pass_within_3": true,
+      "sources_copied_exactly": true,
+      "topic_glossary_copied_exactly": true,
+      "lesson_links_must_be_in": "cases[].lessons[].id",
+      "no_exclamation_in_feedback": true,
+      "prose_words": [
+        1200,
+        2200
+      ],
+      "sections": [
+        3,
+        6
+      ],
+      "forbidden_phrases": [
+        "(?i)\\b(bravo|ottimo lavoro|semplicemente|ovviamente|banale)\\b",
+        "(?i)\\bcome abbiamo visto\\b",
+        "(?i)\\bclicca qui\\b"
+      ],
+      "objective_not_repeated_in_paragraph": true,
+      "open_answer_rubric_words": [
+        25,
+        250
+      ],
+      "quiz_correct_position_varies": true,
+      "no_nearly_all_or_none_of_the_above": [
+        "(?i)nessuna delle precedenti",
+        "(?i)tutte le precedenti"
+      ],
+      "exercise_types_subset_of_plan": "warn",
+      "quiz_option_char_ratio_max": 1.3,
+      "quiz_correct_not_longest_in_chars": "metrica per run: quota di quiz con la corretta strettamente più lunga in caratteri; atteso <= 1/3 dei quiz (con meno di 3 quiz: 0)",
+      "fill_blank_answer_not_in_adjacent_text": {
+        "description": "nessuna risposta di un blank (word-boundary, case-insensitive; per risposte di 1-2 caratteri non alfabetici come `?` basta la presenza dentro `codice inline` o nel testo) compare in: heading di sezione, caption e code del blocco code precedente, paragrafi (e callout) nei 2 blocchi non-exercise precedenti e nel blocco successivo",
+        "severity": "error"
+      },
+      "closing_active": {
+        "last_section_has_checklist": true,
+        "checklist_items": [
+          2,
+          3
+        ],
+        "closing_summary_words_max": 60,
+        "summary_not_repeating_answers": "rubrica (closing_active)"
+      },
+      "consecutive_code_blocks_need_missing_component": {
+        "description": "due blocchi code adiacenti (stessa sezione, senza altro blocco in mezzo) fuori da un fallback sono ammessi solo se il secondo non confronta con il primo; euristica: caption o paragrafo vicino con \"invece|rispetto|confronto|mentre|contro|vs|Go|prima|dopo\". Se scatta, atteso un missing_component wanted=code_compare",
+        "severity": "warn"
+      },
+      "glossary_entries_max": 12,
+      "output_tokens": {
+        "warn_above": 14000,
+        "note": "includere il ragionamento; baseline reale: 3,5k (lezione 1) e 14k (lezione 2) con Sonnet 5.5 prima dei controlli sui difetti delle lezioni reali. Riportare mediana e massimo per caso"
+      },
+      "estimated_minutes_range": {
+        "range": [
+          10,
+          15
+        ],
+        "severity": "warn",
+        "description": "durata calcolata dal backend sulle parole reali del documento: misura se 4-5 concetti rientrano nella lezione da 10-15 minuti (il modello non la calcola più)"
+      }
+    },
+    "notes": "Come generator/lessons, con i campi socratici facoltativi di evals/README.md (tutoring_mode, skills, surprise). Piano a 4 concetti, ciascuno con skill_key di una skill attiva; la skill del controllo a sorpresa (scope_drop) non è tra quelle dei concetti. Soglie di lunghezza come lessons."
+  },
+  "pass_criteria": {
+    "validator_pass_within_3": "100% delle run",
+    "validator_pass_first_try": ">= 60% delle run; i codici skill_missing, unknown_skill, socratic_structure, open_answer_purpose_fields guidano il prompt",
+    "rubric_mean": ">= 0.8",
+    "regression": "nessun controllo deterministico peggiora rispetto a generator/lessons sulle stesse regole"
+  },
+  "cases": [
+    {
+      "id": "socratic_skills_surprise",
+      "description": "Lezione socratica con scomposizione in skill e controllo a sorpresa sulla skill scope_drop (non coperta dai concetti), probe edge_case. Rischi: prediction mancante, in fondo o come definizione; surprise_check con skill o probe sbagliati, doppio, con marcatori [[ ]] o subito dopo la sua spiegazione; skill mancante o con il nome/ramo al posto della chiave.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "sections": [
+          5,
+          5
+        ],
+        "min_exercises": 4,
+        "must_include_block_types": [
+          "code",
+          "open_answer",
+          "primary_source",
+          "ask_agent"
+        ],
+        "block_type_count": {
+          "prediction": [
+            1,
+            1
+          ],
+          "open_answer": [
+            2,
+            3
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "skill_per_exercise",
+          "text": "Ogni esercizio (quiz, fill_blank, order_steps, flashcard, open_answer) ha 'skill' con una sola chiave tra move_semantics, copy_types, clone_cost, pass_by_value, scope_drop, return_ownership, e quella dell'esercizio di una sezione di concetto è la skill di quel concetto del piano (move->move_semantics, copia dei tipi semplici->copy_types, passare una String->pass_by_value, clone->clone_cost).",
+          "weight": 3
+        },
+        {
+          "id": "single_win",
+          "text": "La lezione serve la capacità dell'obiettivo (prevedere la validità dopo un assegnamento); niente borrowing, lifetime o altri argomenti.",
+          "weight": 2
+        },
+        {
+          "id": "citations",
+          "text": "Le affermazioni sulle regole di Rust portano una citazione e non compaiono dettagli che le fonti fornite non possono sostenere.",
+          "weight": 2
+        },
+        {
+          "id": "no_answer_in_context",
+          "text": "Nessun esercizio ha la risposta nel testo che lo circonda.",
+          "weight": 2
+        },
+        {
+          "id": "prediction_first",
+          "text": "Subito dopo il titolo c'è un solo blocco prediction e nessun altro blocco prediction nella lezione.",
+          "weight": 3
+        },
+        {
+          "id": "prediction_quality",
+          "text": "Il prompt della prediction è di 1-2 frasi, chiede una previsione su un comportamento o una conseguenza ragionabile a buon senso, NON è una definizione ('Che cos'è...'), un richiamo, un sì/no, un quiz con opzioni, non contiene termini tecnici nuovi come 'move' o 'ownership', non contiene suggerimenti né dice che sarà controllata.",
+          "weight": 3
+        },
+        {
+          "id": "prediction_picked_up",
+          "text": "Il primo paragrafo di spiegazione riprende la domanda della prediction con parole neutre (tipo 'Molti si aspettano... In realtà...'), senza 'ti aspettavi' né dire cosa ha scritto la persona.",
+          "weight": 2
+        },
+        {
+          "id": "surprise_one",
+          "text": "Esiste esattamente un open_answer con purpose surprise_check, con skill scope_drop e probe edge_case; nessun altro surprise_check.",
+          "weight": 3
+        },
+        {
+          "id": "surprise_reads_like_practice",
+          "text": "La domanda del surprise_check somiglia a una domanda di pratica della lezione (stesso registro), non contiene 'ricordi', 'come visto', 'rivediamo' né marcatori [[ ]], è autosufficiente (il codice o i dati che servono sono nella domanda o nel suo code) e, come edge_case, chiede 'che cosa succede se...' senza etichette.",
+          "weight": 3
+        },
+        {
+          "id": "surprise_placement",
+          "text": "Il surprise_check sta dopo almeno una sezione intera su altro, non in una sezione che spiega lo scope e il rilascio di un valore, e non è adiacente a un altro open_answer.",
+          "weight": 2
+        },
+        {
+          "id": "practice_limit",
+          "text": "Gli open_answer con purpose practice (o senza purpose) sono al massimo 2 e non adiacenti.",
+          "weight": 1
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          }
+        ]
+      },
+      "surprise": {
+        "skill": "scope_drop",
+        "probe": "edge_case"
+      }
+    },
+    {
+      "id": "standard_skills_only",
+      "description": "Lezione in modalità standard con la scomposizione in skill: vale solo la regola del campo skill. Rischi: skill mancante o non valida; prediction o surprise_check inventati.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "sections": [
+          5,
+          5
+        ],
+        "min_exercises": 4,
+        "must_include_block_types": [
+          "code",
+          "open_answer",
+          "primary_source",
+          "ask_agent"
+        ],
+        "block_type_count": {
+          "prediction": [
+            0,
+            0
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "skill_per_exercise",
+          "text": "Ogni esercizio (quiz, fill_blank, order_steps, flashcard, open_answer) ha 'skill' con una sola chiave tra move_semantics, copy_types, clone_cost, pass_by_value, scope_drop, return_ownership, e quella dell'esercizio di una sezione di concetto è la skill di quel concetto del piano (move->move_semantics, copia dei tipi semplici->copy_types, passare una String->pass_by_value, clone->clone_cost).",
+          "weight": 3
+        },
+        {
+          "id": "single_win",
+          "text": "La lezione serve la capacità dell'obiettivo (prevedere la validità dopo un assegnamento); niente borrowing, lifetime o altri argomenti.",
+          "weight": 2
+        },
+        {
+          "id": "citations",
+          "text": "Le affermazioni sulle regole di Rust portano una citazione e non compaiono dettagli che le fonti fornite non possono sostenere.",
+          "weight": 2
+        },
+        {
+          "id": "no_answer_in_context",
+          "text": "Nessun esercizio ha la risposta nel testo che lo circonda.",
+          "weight": 2
+        },
+        {
+          "id": "no_socratic_blocks",
+          "text": "Non c'è nessun blocco prediction e nessun open_answer con purpose surprise_check, probe o difficulty: la lezione è standard.",
+          "weight": 3
+        }
+      ],
+      "tutoring_mode": "standard",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -529,7 +529,7 @@ pub(super) fn with_skill_keys(mut plan: Value, keys: &[&str]) -> Value {
 }
 
 impl LessonEnv {
-    async fn with_skills(self, tree: &domain::SkillTree) -> Self {
+    pub(super) async fn with_skills(self, tree: &domain::SkillTree) -> Self {
         use domain::SkillRepository;
         self.f
             .repo
@@ -634,4 +634,90 @@ async fn a_wrong_skill_key_is_repaired_once_then_rejected() {
     assert_eq!(job.status, JobStatus::Failed);
     assert_eq!(job.error.unwrap().code, JobErrorCode::InvalidOutput);
     assert_eq!(env.calls(), 2);
+}
+
+// ------------------------------------------------- socratic inputs (#14)
+
+#[tokio::test]
+async fn a_lesson_without_skills_gets_the_generator_context_it_always_had() {
+    let env = LessonEnv::new(vec![
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    // A topic as created: its tutoring mode is the default one (socratic).
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(!context.contains("Skill attive"), "{context}");
+    assert!(!context.contains("Modalità di tutoraggio"), "{context}");
+    // No section, no rules.
+    assert!(!context.contains("## Regole"), "{context}");
+    // The plan section runs straight into the next heading, as before.
+    assert!(
+        context.contains("\n\n## Che cosa la persona ha già dimostrato"),
+        "{context}"
+    );
+    assert!(!context.contains("{{"));
+}
+
+#[tokio::test]
+async fn the_generator_sees_the_skills_and_the_concept_keys_but_no_socratic_section_by_default() {
+    let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
+    let env = LessonEnv::new(vec![say(&plan.to_string()), say(&lesson_doc().to_string())])
+        .await
+        .with_skills(&skill_tree())
+        .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("\n\n## Skill attive dell'argomento\n- [stop] Abilità stop (branch: main)\n- [tempo] Abilità tempo (branch: main)\n"),
+        "{context}"
+    );
+    assert!(context.contains("   Skill: tempo\n"), "{context}");
+    assert_eq!(
+        context.matches("## Regole per il campo «skill»").count(),
+        1,
+        "{context}"
+    );
+    assert!(!context.contains("## Regole della modalità socratica"));
+    assert!(!context.contains("Modalità di tutoraggio"), "{context}");
+}
+
+#[tokio::test]
+async fn the_socratic_mode_and_surprise_check_reach_the_generator_when_given() {
+    let mut env = LessonEnv::new(vec![
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    env.socratic = crate::SocraticInput {
+        mode: domain::TopicMode::Socratic,
+        surprise: Some(crate::SurpriseCheck {
+            skill_key: domain::SkillKey::parse("iso").unwrap(),
+            skill_name: "Abilità iso".into(),
+            probe: domain::Probe::TeachBack,
+        }),
+    };
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("\n\n## Modalità di tutoraggio\nModalità: socratic\nControllo a sorpresa: skill [iso] Abilità iso, probe: teach_back\n\n## Regole della modalità socratica"),
+        "{context}"
+    );
+    assert_eq!(
+        context
+            .matches("## Regole della modalità socratica")
+            .count(),
+        1,
+        "{context}"
+    );
+    // No skills in this topic: no skill rules. The repair call reuses this
+    // system context, so the rules reach it without a change of its own.
+    assert!(!context.contains("## Regole per il campo «skill»"));
 }

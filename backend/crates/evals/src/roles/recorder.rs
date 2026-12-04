@@ -15,9 +15,10 @@ use domain::{
     Attempt, AttemptRepository, JobKind, LessonExercises, Outcome, RecorderContext,
     validate_recorder,
 };
-use infrastructure::SqliteAttemptRepository;
+use infrastructure::{SqliteAttemptRepository, SqliteSkillRepository};
 use serde_json::{Map, Value, json};
 
+use super::socratic_seed::SocraticSeed;
 use super::{Env, job_failure, subject_calls, wait_for_job};
 use crate::checks::{Check, first_match, in_range, patterns, range, regex, run_spec, sentences};
 use crate::report::{RoleRun, TurnReport};
@@ -39,6 +40,14 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     )
     .await?;
     app.mission("confirmed", &json!({"version": 1, "why": case.str_of("mission_why"), "success": ["Criterio di prova (non usato dal Recorder)."], "constraints": [], "out_of_scope": []})).await?;
+    // `skills` (and `tutoring_mode`) of the case: the Recorder is shown the skills.
+    let socratic = SocraticSeed::from_case(case, title)?;
+    // `tutoring_mode` is accepted (the suite `recorder/skills` sets it) but does
+    // not change the Recorder's context.
+    if socratic.surprise.is_some() {
+        anyhow::bail!("a Recorder case takes no `surprise`: only the Generator is given one");
+    }
+    socratic.seed(&app).await?;
     let lesson = case.get("lesson").cloned().unwrap_or(Value::Null);
     let number = lesson
         .get("number")
@@ -70,10 +79,17 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     app.attempts(lesson_id, &exercises, &case.array("attempts"))
         .await?;
 
-    let runner = Arc::new(app.state.job_runner(vec![(
-        JobKind::LessonCompletion,
-        app.state.completion_handler(),
-    )]));
+    // Only a case with skills needs a handler that shows them.
+    let handler = if socratic.tree.is_some() {
+        app.state
+            .completion_handler_with_skills(Arc::new(SqliteSkillRepository::new(app.pool.clone())))
+    } else {
+        app.state.completion_handler()
+    };
+    let runner = Arc::new(
+        app.state
+            .job_runner(vec![(JobKind::LessonCompletion, handler)]),
+    );
     let task = tokio::spawn(runner.run());
     let mark = env.ledger.mark();
     let started = app
@@ -757,7 +773,7 @@ mod tests {
     }
 
     fn record(kind: &str, blocks: &[&str]) -> Value {
-        json!({"kind": kind, "title": "Idea", "body": "Sai che x.", "evidence": "Hai fatto y.", "evidence_blocks": blocks, "supersedes": []})
+        json!({"kind": kind, "title": "Idea", "body": "Sai che x.", "evidence": "Hai fatto y.", "evidence_blocks": blocks, "supersedes": [], "skill_key": null})
     }
 
     #[test]
@@ -847,7 +863,7 @@ mod tests {
 
     #[test]
     fn demonstrated_text_and_ids() {
-        let out = json!({"records": [{"kind": "demonstrated", "title": "clone", "body": "Dal q1 sai.", "evidence": "x", "evidence_blocks": ["q1"], "supersedes": []}], "terms": [], "cards": []});
+        let out = json!({"records": [{"kind": "demonstrated", "title": "clone", "body": "Dal q1 sai.", "evidence": "x", "evidence_blocks": ["q1"], "supersedes": [], "skill_key": null}], "terms": [], "cards": []});
         let attempts = [attempt("q1", 1, Outcome::Correct)];
         let c = run(
             &json!({"demonstrated_text_must_not_match": ["(?i)clone"], "no_ids_in_visible_text": true, "demonstrated_evidence_blocks_subset_of": ["q3"]}),

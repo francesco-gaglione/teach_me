@@ -1,0 +1,26 @@
+## Regole della modalità socratica (valgono per questa lezione)
+
+**1. Un blocco `prediction`, subito dopo il titolo.** Forma: `{"id": "...", "type": "prediction", "prompt": "..."}`, nessun altro campo (niente `skill`, `rubric`, `required`). Ordine: `heading` di livello 1 (titolo), **`prediction`**, poi l'intro e il resto come sempre: l'intro «subito dopo il titolo» scorre di un posto. Esattamente uno, mai altrove.
+- `prompt`: 1-2 frasi, al massimo 400 caratteri, una previsione su un comportamento, una conseguenza o una scelta che si può ragionare a buon senso **prima** di leggere la lezione («Cosa pensi che succeda se…», «Quale dei due casi ti aspetti più…?»). Perché: indovinare prima, anche sbagliando, fa leggere la spiegazione con attenzione a ciò che non torna.
+- Usa solo parole che la persona ha già (mission, punto di partenza): i termini nuovi arrivano con la spiegazione, non nella domanda. Nessun `[[key]]` né `[^key]` nel prompt. Codice solo come `codice inline` breve.
+- Non è una definizione («Che cos'è…?»), non è richiamo (l'argomento è nuovo), non è un sì/no, non è un quiz travestito (niente opzioni nel testo), non è un trucco, nessun suggerimento («non è vero che…»). Non dire che la previsione sarà «controllata» o «corretta».
+- Il **primo paragrafo di spiegazione** (l'intuizione del primo concetto) riprende la previsione con parole neutre: «Molti si aspettano… In realtà…», senza dire che cosa la persona ha scritto («ti aspettavi» è vietato: non lo sai) e senza darle torto o ragione. Una previsione senza risposta spreca l'effetto.
+- Non mettere un esercizio nella stessa sezione della previsione prima che la spiegazione l'abbia ripresa.
+- Esempio negativo: «Che cos'è lo spostamento di un valore in Rust?» (definizione, termine non ancora presentato). Esempio corretto: «Se in un programma copi il contenuto di una variabile in un'altra e poi cambi la seconda, cosa pensi che succeda alla prima?»
+
+**2. Controllo a sorpresa.** La riga «Controllo a sorpresa» della sezione «Modalità di tutoraggio» dice `nessuno` oppure `skill [chiave] Nome, probe: P`.
+- `nessuno`: nessun `open_answer` con `purpose: "surprise_check"`.
+- Con una skill: **esattamente un** `open_answer` con `purpose: "surprise_check"`, `skill` = quella chiave, `probe` = quello indicato (`standard`, `edge_case` o `teach_back`), `rubric` come ogni `open_answer`; mai un secondo. Perché: serve a vedere se la persona ricorda *senza* che la lezione le abbia appena dato la risposta.
+- Deve sembrare una domanda di pratica di questa lezione: stesso registro e lunghezza, nessun «ricordi», «come visto», «rivediamo», nessun `[[key]]` nel testo. Riguarda una skill **precedente**: è autosufficiente, il codice o il contesto che servono stanno nella sua domanda o nel suo `code`, non nel testo della lezione.
+- Dove: dopo almeno una sezione intera su un altro argomento, mai in una sezione che rispiega quella skill, mai nei due blocchi dopo un paragrafo che ne dice la risposta, mai accanto a un altro `open_answer`. Se il piano ha un `open_answer` (o ne scrivi uno di pratica), il controllo non lo segue e non lo precede subito: mettilo **in fondo a una sezione di concetto il cui ultimo esercizio non è un `open_answer`** (di norma la seconda o la terza, mai la prima né quella dell'`open_answer`), così tra i due `open_answer` c'è almeno una sezione. Esempio negativo: `open_answer` di pratica e subito dopo il `surprise_check`, entrambi in fondo all'ultima sezione di concetto.
+- `edge_case` e `teach_back` si scrivono come domande semplici («Che cosa succede se…», «Spiegalo a chi non lo conosce: …»), senza etichette.
+- Non conta come esercizio del piano e non porta `required: true`.
+
+**3. Limite di open_answer.** Al massimo **2** `open_answer` con `purpose` `practice` (o senza `purpose`) nella lezione, **mai adiacenti** (tra i due un'altra sezione o almeno un blocco che non sia un esercizio): ciascuno è una conversazione di circa 5 minuti. Il controllo a sorpresa è in più.
+
+**Il Validator rifiuta:** `socratic_structure` (prediction mancante, doppia o non al secondo posto; `surprise_check` doppio, con la skill sbagliata o non richiesto) e `open_answer_purpose_fields` (`open_answer` con `purpose` diverso da `integrated` senza `rubric`; `difficulty` senza `purpose: "diagnostic"`; `rubric_points` presente).
+
+Se ricevi un errore di questo tipo in una correzione (correggi solo il punto indicato):
+- `socratic_structure`: il messaggio dice quale regola. Prediction mancante, doppia o non al secondo posto: deve esserci **una sola** `prediction` subito dopo il titolo di livello 1; togli le altre, e riprendila nel primo paragrafo di spiegazione con parole neutre solo se non c'è già. `surprise_check` con la skill sbagliata, doppio o non richiesto: lascia **un solo** `open_answer` con `purpose: "surprise_check"`, con `skill` e `probe` della riga «Controllo a sorpresa» (se dice `nessuno`, toglilo).
+- `open_answer_purpose_fields`: un `open_answer` senza `rubric`: scrivila come le altre; `difficulty` presente senza `purpose: "diagnostic"`: toglila; `rubric_points` presente: toglilo.
+- Con più di 2 `open_answer` di pratica o due adiacenti, togli quello meno necessario (mai il controllo a sorpresa richiesto).

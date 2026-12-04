@@ -1,5 +1,5 @@
 {
-  "version": "recorder-v6",
+  "version": "recorder-v10",
   "name": "recorder_output",
   "schema": {
     "type": "object",
@@ -21,7 +21,8 @@
             "body",
             "evidence",
             "evidence_blocks",
-            "supersedes"
+            "supersedes",
+            "skill_key"
           ],
           "properties": {
             "kind": {
@@ -51,6 +52,12 @@
               "items": {
                 "type": "integer"
               }
+            },
+            "skill_key": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         }

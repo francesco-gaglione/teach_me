@@ -10,7 +10,7 @@ fn recorder_reply(extra: Value) -> String {
             "body": "Hai scelto la compensazione senza rumore.",
             "evidence": "Hai risposto bene alla domanda sulla compensazione.",
             "evidence_blocks": ["q1"],
-            "supersedes": []
+            "supersedes": [], "skill_key": null
         }],
         "terms": [{
             "key": "stop", "term": "stop", "definition": "Unità di misura della luce.",
@@ -191,7 +191,7 @@ async fn a_misconception_needs_a_first_failure_and_a_later_pass() {
     // q1 passed at the first try: calling it a corrected misconception is invalid.
     let wrong = recorder_reply(json!({"records": [{
         "kind": "misconception_corrected", "title": "t", "body": "b", "evidence": "e",
-        "evidence_blocks": ["q1"], "supersedes": []
+        "evidence_blocks": ["q1"], "supersedes": [], "skill_key": null
     }], "cards": []}));
     let env = LessonEnv::new(vec![
         say(&wrong),
@@ -237,7 +237,7 @@ async fn a_misconception_needs_a_first_failure_and_a_later_pass() {
 async fn a_misconception_corrected_by_a_second_attempt_is_recorded() {
     let reply = recorder_reply(json!({"records": [{
         "kind": "misconception_corrected", "title": "Più opzioni corrette", "body": "Hai visto che serve ogni opzione corretta.",
-        "evidence": "Hai sbagliato e poi corretto.", "evidence_blocks": ["qm"], "supersedes": []
+        "evidence": "Hai sbagliato e poi corretto.", "evidence_blocks": ["qm"], "supersedes": [], "skill_key": null
     }], "terms": [], "cards": []}));
     let env = LessonEnv::new(vec![say(&reply)]).await;
     let lesson = env.store_lesson(doc_with_retryable_exercises()).await;
@@ -263,7 +263,7 @@ async fn a_superseding_record_suspends_the_cards_of_the_one_it_replaces() {
     let reply = recorder_reply(json!({
         "records": [{
             "kind": "demonstrated", "title": "Compensazione completa", "body": "Ora compensi con ogni leva.",
-            "evidence": "Hai risposto bene.", "evidence_blocks": ["q1"], "supersedes": [1]
+            "evidence": "Hai risposto bene.", "evidence_blocks": ["q1"], "supersedes": [1], "skill_key": null
         }],
         "terms": [{"key": "stop", "term": "Stop", "definition": "Raddoppio o dimezzamento della luce.", "avoid": ["step"], "evidence_blocks": ["q1"]}],
         "cards": [{"front": "Compensare?", "back": "Con un'altra leva.", "record_index": 0, "term_key": null, "unpassed_block": null}]
@@ -364,7 +364,7 @@ async fn a_superseding_record_suspends_the_cards_of_the_one_it_replaces() {
 async fn superseding_a_record_that_is_not_active_is_rejected() {
     let reply = recorder_reply(json!({"records": [{
         "kind": "demonstrated", "title": "t", "body": "b", "evidence": "e",
-        "evidence_blocks": ["q1"], "supersedes": [7]
+        "evidence_blocks": ["q1"], "supersedes": [7], "skill_key": null
     }], "terms": [], "cards": []}));
     let env = LessonEnv::new(vec![say(&reply), say(&reply)]).await;
     let lesson = env.store_lesson(lesson_doc()).await;
@@ -377,8 +377,8 @@ async fn superseding_a_record_that_is_not_active_is_rejected() {
 async fn two_records_replacing_the_same_one_are_repaired_not_an_internal_error() {
     let two = |()| {
         json!({"records": [
-            {"kind": "demonstrated", "title": "a", "body": "b", "evidence": "e", "evidence_blocks": ["q1"], "supersedes": [1]},
-            {"kind": "demonstrated", "title": "c", "body": "d", "evidence": "e", "evidence_blocks": ["q1"], "supersedes": [1]}
+            {"kind": "demonstrated", "title": "a", "body": "b", "evidence": "e", "evidence_blocks": ["q1"], "supersedes": [1], "skill_key": null},
+            {"kind": "demonstrated", "title": "c", "body": "d", "evidence": "e", "evidence_blocks": ["q1"], "supersedes": [1], "skill_key": null}
         ], "terms": [], "cards": []})
         .to_string()
     };
@@ -581,4 +581,52 @@ async fn a_saved_lesson_with_long_inline_code_is_still_served() {
         .await
         .unwrap();
     assert!(view.document.to_string().contains("let c = b;"));
+}
+
+#[tokio::test]
+async fn the_recorder_is_shown_the_skills_and_the_one_each_exercise_evidences_only_when_given() {
+    let mut doc = lesson_doc();
+    let blocks = doc["blocks"].as_array_mut().unwrap();
+    let q1 = blocks.iter_mut().find(|b| b["id"] == "q1").unwrap();
+    q1["skill"] = json!("stop");
+
+    // Production wiring: no skills source, so no section; the exercise's key
+    // is part of the exercise itself and shows.
+    let env = LessonEnv::new(vec![
+        say(&grade_json("correct", Value::Null)),
+        say(&recorder_reply(json!({}))),
+    ])
+    .await
+    .with_skills(&generation::skill_tree())
+    .await;
+    let lesson = env.store_lesson(doc.clone()).await;
+    answer_q1_right(&env, &lesson).await;
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    {
+        let calls = env.f.llm.requests.lock().unwrap();
+        let ctx = &calls[calls.len() - 1].system[1].text;
+        assert!(!ctx.contains("Skill attive"), "{ctx}");
+        assert!(ctx.contains("[q1] quiz_single"), "{ctx}");
+        assert!(ctx.contains("\nSkill: stop"), "{ctx}");
+    }
+
+    let mut env = LessonEnv::new(vec![
+        say(&grade_json("correct", Value::Null)),
+        say(&recorder_reply(json!({}))),
+    ])
+    .await
+    .with_skills(&generation::skill_tree())
+    .await;
+    env.recorder_skills = true;
+    let lesson = env.store_lesson(doc).await;
+    answer_q1_right(&env, &lesson).await;
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let ctx = &calls[calls.len() - 1].system[1].text;
+    assert!(
+        ctx.contains("\n\n## Skill attive dell'argomento\n- [stop] Abilità stop (branch: main)\n"),
+        "{ctx}"
+    );
 }

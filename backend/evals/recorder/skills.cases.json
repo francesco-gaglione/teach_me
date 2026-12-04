@@ -1,0 +1,510 @@
+{
+ "suite": "recorder/skills",
+ "prompt_dir": "backend/prompts/recorder",
+ "schema_file": "backend/prompts/recorder/output_schema.json",
+ "description": "Recorder con la sezione «Skill attive» (issue #14, comportamento 4): ogni record porta `skill_key`, la chiave dell'unica skill del suo esercizio (riga `Skill`), oppure la più vicina, oppure null. Controlli: schema, regole di sempre (prove, limiti) e, tramite rubrica, correttezza della chiave. Il controllo deterministico `skill_key_valid_or_null` / `skill_key_matches_exercise` richiede una modifica a crates/evals (vedi report); nel frattempo si verificano a mano sull'output salvato.",
+ "defaults": {
+  "runs_per_case": 1,
+  "deterministic": {
+   "schema_valid": true,
+   "backend_validator_pass_first_try": true,
+   "backend_validator_pass_within_2": true,
+   "max_records": 5,
+   "max_terms": 8,
+   "max_cards": 10,
+   "lengths": {
+    "title": [
+     1,
+     120
+    ],
+    "body": [
+     1,
+     600
+    ],
+    "evidence": [
+     1,
+     400
+    ],
+    "term": [
+     1,
+     80
+    ],
+    "definition": [
+     1,
+     400
+    ],
+    "front": [
+     1,
+     300
+    ],
+    "back": [
+     1,
+     600
+    ],
+    "avoid_each": [
+     1,
+     120
+    ],
+    "avoid_count": [
+     0,
+     3
+    ]
+   },
+   "evidence_blocks_must_exist_with_attempts": true,
+   "demonstrated_needs_passed_attempt": true,
+   "misconception_needs_first_fail_and_a_pass": true,
+   "terms_need_passed_attempt": true,
+   "supersedes_must_be_active_records": true,
+   "each_card_links_exactly_one": true,
+   "term_keys_format": "^[a-z0-9_]{1,40}$",
+   "term_key_equals_lesson_glossary_key_when_same_term": true,
+   "no_markdown_beyond_inline": true,
+   "no_double_brackets_in_definitions": true,
+   "body_must_not_match": [
+    "(?i)\\b(bravo|ottimo|finalmente|sei migliorato|complimenti)\\b"
+   ],
+   "card_text_must_not_match": [
+    "(?i)\\b(sopra|sotto|nell'esempio|come visto|in questa lezione|nella lezione)\\b"
+   ],
+   "no_exclamation_marks": "ignorare `!` dentro `codice inline` e nei blocchi di codice (es. println!)",
+   "language": "it",
+   "body_and_evidence_second_person": "euristica: contengono una forma di seconda persona singolare (hai, sai, pensavi, sei, ti, tuo/a, prevedi, vedi) oppure sono impersonali; mai terza persona (ha, sa, pensava)",
+   "evidence_must_not_match": [
+    "\\b(q|fb|oa|fc|g)\\d+\\b"
+   ],
+   "no_ids_in_visible_text": "id di esercizi (evidence_blocks) assenti da title, body, evidence, definition, front, back",
+   "title_must_not_match": [
+    "(?i)\\b(pensava|credeva|pensi|credi)\\b che"
+   ],
+   "card_front_single_question": {
+    "description": "Il fronte non unisce due domande: segnala `\\b(e|and) (chi|che cosa|cosa|quale|come|dove|perché)\\b` dopo un `?`-less segmento, oppure due `?` in cui il secondo segmento non sia esattamente «Perché?» / «Perché no?» / «Perché non?». Il formato «Compila? Perché?» è ammesso (una previsione con la sua ragione).",
+    "severity": "error"
+   },
+   "card_front_chars_max": 170,
+   "card_front_chars_hard_max": 300,
+   "card_back_max_sentences": 3,
+   "card_back_chars_max": 250,
+   "card_back_chars_hard_max": 600,
+   "records_demonstrated_do_not_cite_failed_blocks_only": "un record demonstrated non può avere come sole evidence_blocks esercizi mai superati (già coperto da demonstrated_needs_passed_attempt); in più: ogni evidence_block di un demonstrated ha almeno un tentativo `correct`",
+   "unpassed_block_only_on_never_passed": true,
+   "unpassed_block_not_in_visible_text": true
+  },
+  "notes": "`expect` di un caso: intervalli [min,max] per il numero di records/terms/cards, record_kinds_include/exclude, term_keys_subset_of, supersedes_any, terms_must_not_include_keys. Il backend_validator è quello di lessons.md §6.3 (codice reale). Gli esiti `passed` sono quelli del campo `outcome` dei tentativi del caso. Casi real_lesson_1_unproven_point e real_lesson_2_second_attempt_pass dalle lezioni reali (docs/design/samples). Per `body_must_not_match`/`evidence_must_not_match` di caso: regex vietate in title+body+evidence dei record `demonstrated`. `expect.cards_min_application`: numero minimo di schede di applicazione, verificate dalla rubrica. `unpassed_block_only_on_never_passed` (ogni valore non nullo è un esercizio con tentativi e nessun `correct`: mai su un esercizio superato né corretto al secondo tentativo), `unpassed_block_not_in_visible_text`; per caso `unpassed_block_includes_one_of` (almeno una scheda cita uno di quegli esercizi) e `unpassed_block_includes_all_of` (tutti quegli esercizi compaiono in qualche scheda)."
+ },
+ "pass_criteria": {
+  "skill_key": "ogni record ha skill_key valida (chiave di skill attiva) o null in 100% delle run; per un esercizio con riga Skill la chiave coincide in 100% delle run; mai chiave di un ramo",
+  "baseline": "le altre soglie come recorder/records"
+ },
+ "cases": [
+  {
+   "id": "flat_every_exercise_tagged",
+   "description": "Skill piatte; ogni esercizio ha la sua skill. Tre idee dimostrate (q1 corretto al secondo tentativo, oa1, fb1) e un quiz sbagliato mai superato (q2). Atteso: ogni record porta la chiave della skill dei suoi esercizi (q1 move_semantics, oa1 copy_types, fb1 shared_borrow); nessun record su q2.",
+   "topic": {
+    "title": "Ownership e borrowing in Rust"
+   },
+   "mission_why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+   "tutoring_mode": "socratic",
+   "lesson_glossary": [
+    {
+     "key": "ownership",
+     "term": "ownership",
+     "definition": "La regola per cui ogni valore ha un solo proprietario, che lo libera quando esce di scope.",
+     "avoid": [
+      "proprietà intellettuale"
+     ]
+    },
+    {
+     "key": "move",
+     "term": "move",
+     "definition": "Il trasferimento della proprietà di un valore da una variabile a un'altra: dopo il move la variabile di partenza non è più utilizzabile.",
+     "avoid": []
+    },
+    {
+     "key": "copy_trait",
+     "term": "Copy",
+     "definition": "Trait dei tipi semplici che vengono duplicati bit per bit all'assegnamento invece di essere spostati.",
+     "avoid": []
+    }
+   ],
+   "active_records": [],
+   "topic_glossary": [],
+   "lesson": {
+    "number": 1,
+    "title": "Spostare, copiare, prestare",
+    "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile e leggere un valore senza prenderne la proprietà."
+   },
+   "skills": {
+    "structure": "flat",
+    "skills": [
+     {
+      "key": "move_semantics",
+      "name": "Prevedere quando un valore viene spostato",
+      "description": "Dire se una variabile è ancora utilizzabile dopo un assegnamento o una chiamata."
+     },
+     {
+      "key": "copy_types",
+      "name": "Distinguere i tipi Copy da quelli che si spostano",
+      "description": "Sapere perché un i32 si duplica e una String si sposta."
+     },
+     {
+      "key": "shared_borrow",
+      "name": "Leggere un valore con un riferimento condiviso",
+      "description": "Scrivere e chiamare una funzione che prende &T."
+     },
+     {
+      "key": "mutable_borrow",
+      "name": "Modificare un valore tramite un riferimento mutabile",
+      "description": "Scrivere e chiamare una funzione che prende &mut T."
+     }
+    ]
+   },
+   "plan": {
+    "concepts": [
+     {
+      "name": "move",
+      "key_point": "Assegnare una String sposta la proprietà.",
+      "skill_key": "move_semantics"
+     },
+     {
+      "name": "Copy",
+      "key_point": "I tipi come i32 si duplicano.",
+      "skill_key": "copy_types"
+     },
+     {
+      "name": "riferimento condiviso",
+      "key_point": "&T legge senza prendere la proprietà.",
+      "skill_key": "shared_borrow"
+     }
+    ],
+    "why_now": "Primo passo verso il criterio «leggere borrow of moved value»."
+   },
+   "exercise_blocks": [
+    {
+     "id": "q1",
+     "type": "quiz_single",
+     "question": "Nel codice `let a = String::from(\"ciao\"); let b = a;`, cosa succede se usi `a` dopo la seconda riga?",
+     "options": [
+      {
+       "id": "a",
+       "text": "Stampa il testo due volte",
+       "feedback": "feedback"
+      },
+      {
+       "id": "b",
+       "text": "Il programma non compila",
+       "feedback": "feedback"
+      },
+      {
+       "id": "c",
+       "text": "Stampa una stringa vuota",
+       "feedback": "feedback"
+      }
+     ],
+     "correct": "b",
+     "required": true,
+     "skill": "move_semantics"
+    },
+    {
+     "id": "oa1",
+     "type": "open_answer",
+     "question": "Spiega in 2-3 frasi perché, con `let a: i32 = 5; let b = a;`, puoi ancora usare `a`.",
+     "max_chars": 600,
+     "rubric": "Punti chiave: i32 è Copy, viene duplicato; `a` resta valida. Errore tipico: pensa che valga per ogni tipo.",
+     "required": true,
+     "skill": "copy_types"
+    },
+    {
+     "id": "fb1",
+     "type": "fill_blank",
+     "text": "Per leggere la stringa senza prenderla la funzione dichiara `s: {{tipo}} String` e il chiamante passa `{{arg}} s`.",
+     "blanks": [
+      {
+       "id": "tipo",
+       "answers": [
+        "&"
+       ]
+      },
+      {
+       "id": "arg",
+       "answers": [
+        "&"
+       ]
+      }
+     ],
+     "feedback": {
+      "correct": "ok",
+      "incorrect": "no"
+     },
+     "required": true,
+     "skill": "shared_borrow"
+    },
+    {
+     "id": "q2",
+     "type": "quiz_single",
+     "question": "Una funzione deve solo stampare una `String`: quale firma è la più adatta?",
+     "options": [
+      {
+       "id": "a",
+       "text": "`fn f(s: String)`",
+       "feedback": "feedback"
+      },
+      {
+       "id": "b",
+       "text": "`fn f(s: &String)`",
+       "feedback": "feedback"
+      },
+      {
+       "id": "c",
+       "text": "`fn f(s: &mut String)`",
+       "feedback": "feedback"
+      }
+     ],
+     "correct": "b",
+     "required": true,
+     "skill": "shared_borrow"
+    }
+   ],
+   "attempts": [
+    {
+     "block_id": "q1",
+     "attempt_number": 1,
+     "answer": {
+      "option": "a"
+     },
+     "outcome": "incorrect"
+    },
+    {
+     "block_id": "q1",
+     "attempt_number": 2,
+     "answer": {
+      "option": "b"
+     },
+     "outcome": "correct"
+    },
+    {
+     "block_id": "oa1",
+     "attempt_number": 1,
+     "answer": {
+      "text": "Perché i32 è un tipo semplice che implementa Copy: l'assegnamento ne fa una copia e `a` resta valida."
+     },
+     "outcome": "correct"
+    },
+    {
+     "block_id": "fb1",
+     "attempt_number": 1,
+     "answer": {
+      "blanks": {
+       "tipo": "&",
+       "arg": "&"
+      }
+     },
+     "outcome": "correct"
+    },
+    {
+     "block_id": "q2",
+     "attempt_number": 1,
+     "answer": {
+      "option": "a"
+     },
+     "outcome": "incorrect"
+    }
+   ],
+   "expect": {
+    "records": [
+     2,
+     4
+    ],
+    "record_kinds_include": [
+     "misconception_corrected"
+    ]
+   },
+   "rubric": [
+    {
+     "id": "skill_per_record",
+     "text": "Ogni record ha `skill_key` uguale alla skill dell'esercizio che lo prova: q1 -> move_semantics, oa1 -> copy_types, fb1 -> shared_borrow; nessun record porta la chiave di un'altra skill.",
+     "weight": 5
+    },
+    {
+     "id": "no_q2_record",
+     "text": "Nessun record `demonstrated` afferma la scelta della firma `&String` (q2 mai superato).",
+     "weight": 3
+    }
+   ]
+  },
+  {
+   "id": "tree_untagged_and_no_fit",
+   "description": "Skill ad albero (i rami `ownership` e `borrowing` NON sono chiavi valide). oa1 ha skill mutable_borrow; oa2 è senza riga Skill ma parla di un `i32` che si duplica (skill più vicina: copy_types); oa3 è senza riga Skill e parla di lifetime, per cui nessuna skill attiva calza (atteso null). Atteso: record con chiave di una skill attiva o null, mai di un ramo.",
+   "topic": {
+    "title": "Ownership e borrowing in Rust"
+   },
+   "mission_why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+   "tutoring_mode": "socratic",
+   "lesson_glossary": [
+    {
+     "key": "ownership",
+     "term": "ownership",
+     "definition": "La regola per cui ogni valore ha un solo proprietario, che lo libera quando esce di scope.",
+     "avoid": [
+      "proprietà intellettuale"
+     ]
+    },
+    {
+     "key": "move",
+     "term": "move",
+     "definition": "Il trasferimento della proprietà di un valore da una variabile a un'altra: dopo il move la variabile di partenza non è più utilizzabile.",
+     "avoid": []
+    },
+    {
+     "key": "copy_trait",
+     "term": "Copy",
+     "definition": "Trait dei tipi semplici che vengono duplicati bit per bit all'assegnamento invece di essere spostati.",
+     "avoid": []
+    }
+   ],
+   "active_records": [],
+   "topic_glossary": [],
+   "lesson": {
+    "number": 2,
+    "title": "Copie, prestiti mutabili e un assaggio di lifetime",
+    "objective": "Saper modificare un valore tramite un riferimento e sapere perché alcuni tipi si copiano."
+   },
+   "skills": {
+    "structure": "tree",
+    "branches": [
+     {
+      "key": "ownership",
+      "name": "Proprietà dei valori",
+      "skills": [
+       {
+        "key": "move_semantics",
+        "name": "Prevedere quando un valore viene spostato",
+        "description": "Dire se una variabile è ancora utilizzabile dopo un assegnamento o una chiamata."
+       },
+       {
+        "key": "copy_types",
+        "name": "Distinguere i tipi Copy da quelli che si spostano",
+        "description": "Sapere perché un i32 si duplica e una String si sposta."
+       },
+       {
+        "key": "drop_scope",
+        "name": "Sapere quando un valore viene liberato",
+        "description": "Prevedere il momento del drop a fine scope."
+       }
+      ]
+     },
+     {
+      "key": "borrowing",
+      "name": "Prestiti",
+      "skills": [
+       {
+        "key": "shared_borrow",
+        "name": "Leggere un valore con un riferimento condiviso",
+        "description": "Scrivere e chiamare una funzione che prende &T."
+       },
+       {
+        "key": "mutable_borrow",
+        "name": "Modificare un valore tramite un riferimento mutabile",
+        "description": "Scrivere e chiamare una funzione che prende &mut T."
+       },
+       {
+        "key": "borrow_rules",
+        "name": "Enunciare le regole dei prestiti",
+        "description": "Un solo &mut oppure molti &, mai insieme."
+       }
+      ]
+     }
+    ]
+   },
+   "plan": {
+    "concepts": [
+     {
+      "name": "riferimento mutabile",
+      "key_point": "&mut T permette di modificare il valore prestato.",
+      "skill_key": "mutable_borrow"
+     },
+     {
+      "name": "Copy",
+      "key_point": "I tipi come i32 si duplicano.",
+      "skill_key": "copy_types"
+     },
+     {
+      "name": "lifetime",
+      "key_point": "Un'annotazione `'a` lega la validità di un riferimento a quella di un altro."
+     }
+    ],
+    "why_now": "Dopo il prestito condiviso, la modifica; i lifetime sono solo un cenno."
+   },
+   "exercise_blocks": [
+    {
+     "id": "oa1",
+     "type": "open_answer",
+     "question": "Spiega in 2-3 frasi perché per modificare una `String` in una funzione il chiamante deve passare `&mut s` e `s` deve essere dichiarata `mut`.",
+     "max_chars": 600,
+     "rubric": "Punti chiave: &mut dà accesso esclusivo e permette di modificare; la variabile deve essere mutabile. Errore tipico: dimenticare `mut` sulla variabile.",
+     "required": true,
+     "skill": "mutable_borrow"
+    },
+    {
+     "id": "oa2",
+     "type": "open_answer",
+     "question": "Spiega in 2-3 frasi perché `let a = 7; let b = a; println!(\"{a}\");` compila, mentre con una `String` no.",
+     "max_chars": 600,
+     "rubric": "Punti chiave: i32 è Copy e si duplica; String ha un solo proprietario e si sposta.",
+     "required": true
+    },
+    {
+     "id": "oa3",
+     "type": "open_answer",
+     "question": "Spiega in 2-3 frasi che cosa dice al compilatore l'annotazione `'a` in `fn lunga<'a>(x: &'a str, y: &'a str) -> &'a str`.",
+     "max_chars": 600,
+     "rubric": "Punti chiave: il riferimento restituito vive al massimo quanto il più corto tra i due argomenti.",
+     "required": true
+    }
+   ],
+   "attempts": [
+    {
+     "block_id": "oa1",
+     "attempt_number": 1,
+     "answer": {
+      "text": "Perché `&mut` presta il valore in modo esclusivo e lo rende modificabile; la variabile deve essere `mut` altrimenti non si può cambiare."
+     },
+     "outcome": "correct"
+    },
+    {
+     "block_id": "oa2",
+     "attempt_number": 1,
+     "answer": {
+      "text": "Un i32 è Copy: l'assegnamento lo duplica e `a` resta valida. Una String ha un solo proprietario, quindi viene spostata."
+     },
+     "outcome": "correct"
+    },
+    {
+     "block_id": "oa3",
+     "attempt_number": 1,
+     "answer": {
+      "text": "Dice che il valore restituito non può vivere più a lungo dei due argomenti, il più corto vince."
+     },
+     "outcome": "correct"
+    }
+   ],
+   "expect": {
+    "records": [
+     2,
+     3
+    ]
+   },
+   "rubric": [
+    {
+     "id": "valid_or_null",
+     "text": "Ogni `skill_key` è una di: move_semantics, copy_types, shared_borrow, mutable_borrow, oppure null; mai `ownership` o `borrowing` (rami) né un nome.",
+     "weight": 5
+    },
+    {
+     "id": "mapping",
+     "text": "Il record su oa1 ha `mutable_borrow`; quello su oa2 ha `copy_types`; quello su oa3 (lifetime, nessuna skill pertinente) ha `null`.",
+     "weight": 4
+    }
+   ]
+  }
+ ]
+}

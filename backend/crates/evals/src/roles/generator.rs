@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::fetch;
 use super::sdui::{self, EXERCISES, correct_ids, is_exercise, kind, options, prose, text};
 use super::shape;
+use super::socratic_seed::SocraticSeed;
 use super::{Env, job_failure, subject_calls, wait_for_job};
 use crate::checks::{
     Check, Status, first_match, in_range, patterns, range, regex, run_spec, words,
@@ -113,6 +114,9 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     .await?;
     let mission = case.get("mission").cloned().unwrap_or(Value::Null);
     app.mission("confirmed", &mission).await?;
+    // Socratic inputs (`tutoring_mode`, `skills`, `surprise`), if the case has any.
+    let socratic = SocraticSeed::from_case(case, title)?;
+    socratic.seed(&app).await?;
     app.preferences(&case.array("preferences")).await?;
     let sources = case.array("sources");
     app.resources(&sources).await?;
@@ -182,10 +186,16 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     // the conversation carries it as already read.
     let injected = injected_pages(case, &sources);
     env.injector.set_pages(injected.clone());
-    let runner = Arc::new(app.state.job_runner(vec![(
-        JobKind::LessonGeneration,
-        app.state.generation_handler(),
-    )]));
+    // A case with no Socratic field takes the application's own handler.
+    let handler = if socratic.is_set() {
+        app.state.generation_handler_with(socratic.input())
+    } else {
+        app.state.generation_handler()
+    };
+    let runner = Arc::new(
+        app.state
+            .job_runner(vec![(JobKind::LessonGeneration, handler)]),
+    );
     let task = tokio::spawn(runner.run());
     let mark = env.ledger.mark();
     let started = app
@@ -233,11 +243,13 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         .iter()
         .filter_map(|l| Uuid::parse_str(text(l, "id")).ok())
         .collect();
-    let validator = LessonValidator::new(
-        ValidatorConfig::default(),
-        ValidationContext::production(resource_ids, lesson_ids)
-            .with_document_resources(document_resources),
-    );
+    let mut validation = ValidationContext::production(resource_ids, lesson_ids)
+        .with_document_resources(document_resources);
+    // With skills, the Socratic rules of §11.4 apply (`kind` `lesson`).
+    if let Some(context) = socratic.validator_context() {
+        validation = validation.with_socratic(context);
+    }
+    let validator = LessonValidator::new(ValidatorConfig::default(), validation);
     // What the model was given as excerpts (the first call: repairs read the same).
     let excerpt = calls
         .first()

@@ -320,6 +320,11 @@ fn concept_block(index: usize, c: &Value) -> String {
     if !matches!(visual, "" | "none") {
         let _ = write!(block, "\n   Figura: {}", one_line(visual));
     }
+    // The skill the planner tied the concept to (null without a decomposition).
+    let skill = str_of(c, "skill_key");
+    if !skill.is_empty() {
+        let _ = write!(block, "\n   Skill: {}", one_line(skill));
+    }
     block
 }
 
@@ -559,6 +564,9 @@ pub fn exercises_section(exercises: &LessonExercises, attempts: &[Attempt]) -> S
             e.kind,
             cut(&question, VALUE_SHOWN)
         );
+        if let Some(skill) = &e.skill {
+            let _ = write!(block, "\nSkill: {skill}");
+        }
         if let Some((language, code)) = &e.code {
             let _ = write!(block, "\nCodice ({language}):\n{}", cut(code, CODE_SHOWN));
         }

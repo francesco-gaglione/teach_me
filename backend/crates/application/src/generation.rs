@@ -38,6 +38,7 @@ use crate::lesson_plan::{PlanDocument, PlanFacts, ValidPlan, validate_plan};
 use crate::prompts::{
     DocumentsSection, LessonPrompts, RolePrompts, render_template_in, render_with_documents,
 };
+use crate::socratic_input::SocraticInput;
 use crate::structured::{
     self, Continuations, OutputSchema, RepairSpec, Spent, TurnObserver, bullet_problems,
     final_text, parse_object,
@@ -111,6 +112,7 @@ struct Brief {
 }
 
 /// Use case `GenerateLesson`, registered as the handler of `lesson_generation`.
+#[derive(Clone)]
 pub struct GenerateLesson {
     topics: Arc<dyn TopicRepository>,
     missions: Arc<dyn MissionRepository>,
@@ -126,6 +128,7 @@ pub struct GenerateLesson {
     documents: Option<Arc<dyn DocumentRepository>>,
     /// `None` when the app has no skills: the Planner sees `Nessuna.`.
     skills: Option<Arc<dyn domain::SkillRepository>>,
+    socratic: SocraticInput,
     /// `None` when read-aloud is off.
     audio: Option<Arc<AudioPreparer>>,
 }
@@ -160,6 +163,7 @@ impl GenerateLesson {
             settings,
             documents: None,
             skills: None,
+            socratic: SocraticInput::default(),
             audio: None,
         }
     }
@@ -168,6 +172,16 @@ impl GenerateLesson {
     #[must_use]
     pub fn with_documents(mut self, documents: Arc<dyn DocumentRepository>) -> Self {
         self.documents = Some(documents);
+        self
+    }
+
+    /// The tutoring mode and surprise check the Generator is told about.
+    /// Without it the lesson is written as in standard mode with no surprise
+    /// check: whatever the Topic row says, until the flow that decides them
+    /// is wired.
+    #[must_use]
+    pub fn with_socratic(mut self, socratic: SocraticInput) -> Self {
+        self.socratic = socratic;
         self
     }
 
@@ -618,6 +632,20 @@ impl GenerateLesson {
                 ("excerpts_section", &excerpts),
                 ("glossary_section", &glossary_section(&brief.glossary)),
                 ("lesson_links_section", &lesson_links_section(&links)),
+                (
+                    "skills_section",
+                    &crate::socratic_input::with_rules(
+                        crate::socratic_input::skills_block(&brief.skill_branches),
+                        role.skills_rules,
+                    ),
+                ),
+                (
+                    "socratic_section",
+                    &crate::socratic_input::with_rules(
+                        crate::socratic_input::socratic_block(&self.socratic),
+                        role.socratic_rules,
+                    ),
+                ),
             ],
         )
         .map_err(|e| render_error(&e))?;

@@ -645,6 +645,27 @@ impl AppState {
         self.completion.clone()
     }
 
+    /// The generation handler with the tutoring mode and surprise check the
+    /// Generator is told about, everything else as wired for production. Evals
+    /// use it until the flow that decides them is wired (issue #15).
+    #[must_use]
+    pub fn generation_handler_with(
+        &self,
+        socratic: application::SocraticInput,
+    ) -> Arc<dyn JobHandler> {
+        Arc::new((*self.generation).clone().with_socratic(socratic))
+    }
+
+    /// The completion handler that shows the Recorder the Topic's skills,
+    /// everything else as wired for production.
+    #[must_use]
+    pub fn completion_handler_with_skills(
+        &self,
+        skills: Arc<dyn domain::SkillRepository>,
+    ) -> Arc<dyn JobHandler> {
+        Arc::new((*self.completion).clone().with_skills(skills))
+    }
+
     /// The runner for this state's jobs, with the handlers the binary has.
     /// Kinds without a handler are not executed: their jobs wait in the queue.
     #[must_use]

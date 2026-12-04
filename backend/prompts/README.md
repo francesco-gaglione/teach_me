@@ -114,7 +114,7 @@ I prompt restano scritti in italiano. La lingua dell'output (`italiano` o `ingle
 | `planner/repair.md`, `recorder/repair.md`, `generator/repair.md`, `generator/improve.md`, `generator/kickoff_web.md` | riga all'inizio del blocco degli errori / delle fonti |
 | `tutor/tool_results.json`, `researcher/repair_system.md` | assente (statici: nessun segnaposto; `repair_system` non fissa una lingua d'output oltre al JSON) |
 
-Versioni: `tutor-v6`, `researcher-v11`, `planner-v14`, `generator-v23`, `grader-v10`, `recorder-v9`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
+Versioni: `tutor-v6`, `researcher-v11`, `planner-v14`, `generator-v26`, `grader-v10`, `recorder-v9`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
 
 ## Planner, Generator, Grader, Recorder (segnaposto fissati)
 
@@ -127,7 +127,7 @@ Lista dei segnaposto di `context.md` per ruolo (nomi stabili; il formato esatto 
 | `grader/` | `{{lesson_title}}` `{{lesson_objective}}` `{{mode}}` `{{attempt_number}}` `{{question}}` `{{rubric}}` `{{max_chars}}` `{{earlier_attempts}}` `{{answer}}` | (nessuno) |
 | `recorder/` | `{{topic_title}}` `{{lesson_number}}` `{{lesson_title}}` `{{lesson_objective}}` `{{mission_why}}` `{{plan_section}}` `{{lesson_glossary_section}}` `{{exercises_section}}` `{{records_section}}` `{{glossary_section}}` | `{{errors}}` `{{previous_output}}` |
 
-Cartelle (versioni): `planner/` `planner-v6`, `generator/` `generator-v23`, `grader/` `grader-v10`, `recorder/` `recorder-v9`. Per ciascuna: `system.md` (statico, cacheable), `context.md` (variabile), `VERSION`; più `output_schema.json` (Planner, Grader, Recorder) e `repair.md` (Planner, Generator, Recorder). Il Grader non ha `repair.md` (vedi sotto).
+Cartelle (versioni): `planner/` `planner-v6`, `generator/` `generator-v26`, `grader/` `grader-v10`, `recorder/` `recorder-v9`. Per ciascuna: `system.md` (statico, cacheable), `context.md` (variabile), `VERSION`; più `output_schema.json` (Planner, Grader, Recorder) e `repair.md` (Planner, Generator, Recorder). Il Grader non ha `repair.md` (vedi sotto).
 
 **Avvertenze comuni**
 - Sostituzione **a passata unica**: il valore inserito non viene riesaminato. Record, risposte e titoli possono contenere `{{...}}` o `[[...]]`: non sono segnaposto. Un segnaposto di `context.md`/`repair.md` non riconosciuto è un errore di avvio/test.
@@ -165,6 +165,10 @@ Risposta: `output_schema.json` nativo (vedi `llm-port.md` §13). **`skill_key`**
 | `{{excerpts_section}}` | oggi `Nessuno.`. Predisposto per estratti delle fonti (vedi rischio in `llm-port.md` §13): quando esisteranno, un blocco per fonte `### {id}` seguito dal testo (max 3000 caratteri per fonte, max 6 fonti). Il prompt distingue già i due casi |
 | `{{glossary_section}}` | condiviso (tutto il glossario, non solo `terms.reuse`: è il linguaggio canonico) |
 | `{{lesson_links_section}}` | `Nessuna.` oppure `- {lesson_id} · lezione {number}: "{title}" — {reason}` per le sole lezioni di `plan.lesson_links` |
+| `{{skills_section}}` (`generator-v26`, issue #14) | stringa vuota senza scomposizione (il contesto resta identico a prima, byte per byte); altrimenti `\n\n## Skill attive dell'argomento` + una riga `- [chiave] Nome (branch: ramo)` per skill attiva. Con la sezione ogni esercizio porta `skill` (una chiave dell'elenco). Segue `{{plan_section}}`, dove ogni concetto con `skill_key` ha la riga `Skill: chiave` |
+| `{{socratic_section}}` (`generator-v26`, issue #14) | stringa vuota in modalità standard; in `socratic` (lezione di `kind` `lesson`): `\n\n## Modalità di tutoraggio` + `Modalità: socratic` + `Controllo a sorpresa: skill [chiave] Nome, probe: standard\|edge_case\|teach_back` oppure `Controllo a sorpresa: nessuno.`. Con la sezione: una `prediction` subito dopo il titolo, al più un `open_answer` `surprise_check` sulla skill data, al più 2 `open_answer` di pratica non adiacenti. La riga della skill scelta dal backend (`skills.md` §7.7) non è decisa dal prompt |
+
+**File di regole condizionali (`generator-v26`, issue #14).** `system.md` e `repair.md` del Generator sono identici a `generator-v23`: le regole delle skill e della modalità socratica, aggiunte a `system.md` in v25, facevano regredire le lezioni standard (11/13 contro il baseline v23), quindi stanno in due file senza segnaposto che il backend (rust-backend-dev) **accoda** al contesto solo quando servono: `skills_rules.md` (campo `skill` su ogni esercizio + correzione di `skill_missing` / `unknown_skill`) in fondo alla sezione `{{skills_section}}` quando non è vuota; `socratic_rules.md` (prediction, controllo a sorpresa, limite di `open_answer` + correzione di `socratic_structure` / `open_answer_purpose_fields`) in fondo a `{{socratic_section}}` quando non è vuota. Sono scritti per essere letti nel contesto, subito dopo i dati; le correzioni nel loro testo valgono anche nel tentativo di riparazione (il backend le accoda anche lì, o le lascia nel contesto se riusato). Senza sezioni il prompt è byte per byte quello di v23.
 
 `{{plan_section}}` (formato esatto sotto, nella sezione «Lezioni più ricche»):
 

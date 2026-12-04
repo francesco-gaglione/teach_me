@@ -42,6 +42,7 @@ pub mod skill_evidence;
 pub mod skill_job;
 mod skill_version;
 pub mod skills;
+pub mod socratic_input;
 pub mod strokes;
 pub mod structured;
 pub mod surprise;
@@ -140,6 +141,7 @@ pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,
 };
+pub use socratic_input::{SocraticInput, SurpriseCheck};
 pub use strokes::StrokeService;
 pub use surprise::{SurpriseChecks, SurpriseChoice, SurpriseOutcome, SurpriseSession};
 pub use topics::{RawLevel, TopicService, UpdateTopic};
