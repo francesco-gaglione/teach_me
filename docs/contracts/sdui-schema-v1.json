@@ -44,7 +44,8 @@
     },
     "sources": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
+      "$comment": "1 (sources) / 3 (blocks) outside diagnostic, branch_assessment, final_assessment: enforced by the Validator (sdui.md §2)",
       "maxItems": 8,
       "items": {
         "$ref": "#/$defs/source_entry"
@@ -53,7 +54,8 @@
     },
     "blocks": {
       "type": "array",
-      "minItems": 3,
+      "minItems": 2,
+      "$comment": "1 (sources) / 3 (blocks) outside diagnostic, branch_assessment, final_assessment: enforced by the Validator (sdui.md §2)",
       "maxItems": 60,
       "items": {
         "$ref": "#/$defs/block"

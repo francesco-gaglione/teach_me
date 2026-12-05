@@ -797,7 +797,21 @@ impl GenerateLesson {
                     ));
                     // Kept as it is: nothing to improve, or no attempt left (warnings never take
                     // an attempt from the errors).
-                    if (warnings.is_empty() && missing.is_empty()) || number >= total {
+                    // Assessment kinds hold only questions (sdui.md §11.4): the
+                    // quality rules and the planned figures were written for
+                    // lessons, so there is nothing to polish. Listed by variant so
+                    // that a future explicit Lesson kind is not skipped.
+                    if (warnings.is_empty() && missing.is_empty())
+                        || number >= total
+                        || matches!(
+                            self.lesson_kind,
+                            Some(
+                                crate::LessonKindInput::Diagnostic { .. }
+                                    | crate::LessonKindInput::BranchAssessment { .. }
+                                    | crate::LessonKindInput::FinalAssessment { .. }
+                            )
+                        )
+                    {
                         return Ok((document, to_lesson_warnings(&warnings)));
                     }
                     number += 1;
