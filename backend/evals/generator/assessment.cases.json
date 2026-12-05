@@ -1,7 +1,7 @@
 {
   "suite": "generator/assessment",
   "prompt_dir": "backend/prompts/generator",
-  "description": "Generator v28: diagnostic, branch assessment and final assessment lessons (issue #13). The Socratic input is seeded by `lesson_kind`, `branch` and `weakest`; the real Validator applies sdui.md §11.4 (socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill) and the general rules, so validator_pass_* measure the deterministic structure: the questions per skill (\"domande: N\"), purposes and difficulty, weakest skill per branch, one integrated problem without skill or rubric. block_type_count pins the document to heading + open_answer + one primary_source + one ask_agent. Quality (the question tests the skill, no cue from the skill description, no explanation, the problem really integrates, order of medium/hard and of the integrated problem) is in the rubric.",
+  "description": "Generator v29: diagnostic, branch assessment and final assessment lessons (issue #13). The Socratic input is seeded by `lesson_kind`, `branch` and `weakest`; the real Validator applies sdui.md §11.4 (socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill) and the general rules, so validator_pass_* measure the deterministic structure: the questions per skill (\"domande: N\"), purposes and difficulty, weakest skill per branch, one integrated problem without skill or rubric. block_type_count pins the document to heading + open_answer, with no primary_source and no ask_agent (generator-v29: these kinds are exempt from primary_source_count and ask_agent_missing, contract v1.11; the document has `sources: []` and `glossary: []`). Quality (the question tests the skill, no cue from the skill description, no explanation, the problem really integrates, order of medium/hard and of the integrated problem) is in the rubric.",
   "defaults": {
     "runs_per_case": 1,
     "streaming": true,
@@ -19,9 +19,7 @@
         "(?i)\\b(rivediamo|attenzione|suggerimento)\\b"
       ],
       "must_include_block_types": [
-        "open_answer",
-        "primary_source",
-        "ask_agent"
+        "open_answer"
       ],
       "output_tokens": {
         "warn_above": 14000,
@@ -32,7 +30,7 @@
   },
   "pass_criteria": {
     "validator_pass_within_3": "100% of runs",
-    "validator_pass_first_try": ">= 60% of runs; the codes socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill, primary_source_count, ask_agent_missing guide assessment_rules.md",
+    "validator_pass_first_try": ">= 60% of runs; the codes socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill guide assessment_rules.md",
     "rubric_mean": ">= 0.8",
     "regression": "standard lessons untouched: generator/lessons, rich-lessons and english keep their v23 baselines (the prompt is byte-identical without a lesson kind; test in application)"
   },
@@ -251,12 +249,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             6,
@@ -301,7 +299,7 @@
         },
         {
           "id": "no_explanation",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 3
         },
         {
@@ -564,12 +562,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             12,
@@ -614,7 +612,7 @@
         },
         {
           "id": "no_explanation",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 3
         },
         {
@@ -891,12 +889,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             3,
@@ -946,7 +944,7 @@
         },
         {
           "id": "no_teaching",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 2
         }
       ],
@@ -1199,12 +1197,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             8,
@@ -1254,7 +1252,7 @@
         },
         {
           "id": "no_teaching",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 2
         }
       ],
@@ -1521,12 +1519,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             3,
@@ -1582,7 +1580,7 @@
         },
         {
           "id": "no_teaching",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 2
         },
         {
@@ -1859,12 +1857,12 @@
             1
           ],
           "primary_source": [
-            1,
-            1
+            0,
+            0
           ],
           "ask_agent": [
-            1,
-            1
+            0,
+            0
           ],
           "open_answer": [
             4,
@@ -1920,7 +1918,7 @@
         },
         {
           "id": "no_teaching",
-          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title does not name a concept, an error or a comparison that the questions test. The document has no `primary_source` and no `ask_agent` block (the Validator does not ask for them in these kinds). FAIL if any teaching text exists or if the title gives a hint about the answers.",
           "weight": 2
         },
         {

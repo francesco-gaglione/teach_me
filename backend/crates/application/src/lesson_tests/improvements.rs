@@ -1,3 +1,4 @@
+use super::generation::{skill_tree, with_skill_keys};
 use super::*;
 
 fn plan_with_flow() -> Value {
@@ -235,4 +236,68 @@ async fn an_improvement_that_adds_the_callout_but_loses_the_figure_is_discarded(
     assert_eq!(env.calls(), 3);
     assert!(has_figure(&env));
     assert!(!has_warning_callout(&env));
+}
+
+/// A valid diagnostic of the `main` branch (4 skills, medium and hard each)
+/// built on the photo fixture, which only lends its first source.
+fn diagnostic_doc() -> Value {
+    let base = lesson_doc();
+    let key = base["sources"][0]["key"].clone();
+    let mut blocks =
+        vec![json!({"id": "h1", "type": "heading", "level": 1, "text": "Dove sei partito"})];
+    for skill in ["stop", "tempo", "diaframma", "iso"] {
+        for difficulty in ["medium", "hard"] {
+            blocks.push(json!({
+                "id": format!("{skill}-{difficulty}"), "type": "open_answer",
+                "question": "Spiega cosa succede alla luce.", "required": true,
+                "purpose": "diagnostic", "difficulty": difficulty, "skill": skill,
+                "rubric": "Deve dire che la luce raddoppia o dimezza."
+            }));
+        }
+    }
+    blocks[1]["question"] = json!(format!(
+        "Spiega [^{}] e cosa succede alla luce.",
+        key.as_str().unwrap()
+    ));
+    json!({
+        "catalog_version": 1, "title": "Dove sei partito", "objective": "Capire il punto di partenza.",
+        "estimated_minutes": 5, "glossary": [], "sources": [base["sources"][0].clone()],
+        "blocks": blocks
+    })
+}
+
+#[tokio::test]
+async fn an_assessment_kind_is_never_improved_even_when_the_plan_wants_a_figure() {
+    // The planned figure is missing from the document, which would trigger an
+    // improvement in a normal lesson (above); an assessment holds only
+    // questions (sdui.md §11.4), so the first valid document is kept.
+    let plan = with_skill_keys(plan_with_flow(), &["stop", "stop", "tempo", "diaframma"]);
+    let mut env = LessonEnv::new(vec![
+        say(&plan.to_string()),
+        say(&diagnostic_doc().to_string()),
+        say(&doc_with_flow().to_string()),
+    ])
+    .await
+    .with_skills(&skill_tree())
+    .await;
+    env.lesson_kind = Some(crate::LessonKindInput::Diagnostic {
+        branch: domain::SkillKey::parse("main").unwrap(),
+    });
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(
+        env.calls(),
+        2,
+        "the planner and the document, no improvement"
+    );
+    assert!(
+        env.f
+            .llm
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|c| c.trace_label != "generator.improve")
+    );
+    assert!(!has_figure(&env));
 }

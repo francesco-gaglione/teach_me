@@ -520,10 +520,13 @@ impl Parser {
         out
     }
 
+    // The lower bounds here are the schema's (0 sources, 2 blocks): the
+    // assessment kinds need no more. The Validator applies the stricter 1 and 3
+    // to the other lessons, which only it can tell apart.
     fn sources(&mut self, o: &Obj) -> Vec<SourceEntry> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for (p, e) in self.objects(o, "", "sources", (1, 8), true) {
+        for (p, e) in self.objects(o, "", "sources", (0, 8), true) {
             self.known(e, &p, &["key", "resource_id", "title", "url"]);
             let key = self.ident(e, &p, "key", false);
             self.string(e, &p, "title", (1, 200), true);
@@ -599,7 +602,9 @@ impl Parser {
             self.schema(p, "Il campo 'blocks' deve essere un array.".into());
             return Vec::new();
         };
-        self.check_size(p, "blocks", list.len(), (3, 60));
+        // Upper bound only: the lower one depends on the lesson kind and is
+        // reported by the validator (`size_issues`).
+        self.check_size(p, "blocks", list.len(), (0, 60));
         list.iter()
             .enumerate()
             .map(|(i, b)| self.block(b, format!("{p}/{i}"), false))

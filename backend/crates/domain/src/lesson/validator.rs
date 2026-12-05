@@ -150,6 +150,7 @@ impl LessonValidator {
             )];
         }
         let (doc, mut issues) = parse_document(document);
+        issues.extend(self.size_issues(document));
         if issues.iter().any(|i| i.code == Code::Schema) {
             return issues;
         }
@@ -167,6 +168,40 @@ impl LessonValidator {
         language: crate::ContentLanguage,
     ) -> Vec<super::quality::QualityWarning> {
         super::quality::warnings(document, language)
+    }
+
+    /// Owns both lower bounds, so each bound yields exactly one issue (the
+    /// parser only checks the upper ones). The schema allows 0 sources and 2
+    /// blocks so that the assessment kinds can hold only questions (contract
+    /// §2, §11.4); every other lesson, and a validation without a lesson
+    /// kind, needs 1 source and 3 blocks. Reported as `schema`.
+    fn size_issues(&self, document: &Value) -> Vec<LessonIssue> {
+        let questions_only = self
+            .context
+            .socratic
+            .as_ref()
+            .is_some_and(socratic::holds_only_questions);
+        let bounds = if questions_only {
+            [("sources", 0, 8), ("blocks", 2, 60)]
+        } else {
+            [("sources", 1, 8), ("blocks", 3, 60)]
+        };
+        let mut out = Vec::new();
+        for (key, min, max) in bounds {
+            let n = match document.get(key).and_then(Value::as_array) {
+                Some(list) => list.len(),
+                None => continue,
+            };
+            // Only the lower bound: the parser already reports the upper one.
+            if n < min {
+                out.push(issue(
+                    format!("/{key}"),
+                    Code::Schema,
+                    format!("Il campo '{key}' deve avere da {min} a {max} elementi (trovati {n})."),
+                ));
+            }
+        }
+        out
     }
 
     fn rules(&self, doc: &LessonDocument) -> Vec<LessonIssue> {
@@ -444,15 +479,23 @@ impl LessonValidator {
         let blocks = &doc.blocks;
         let count = |pred: fn(&BlockKind) -> bool| blocks.iter().filter(|b| pred(&b.kind)).count();
 
+        // Assessment kinds hold only questions (contract §11.4): no source and
+        // no tutor block. Without a Socratic context the kind is unknown and
+        // the generic rules apply.
+        let questions_only = self
+            .context
+            .socratic
+            .as_ref()
+            .is_some_and(socratic::holds_only_questions);
         let primaries = count(|k| matches!(k, BlockKind::PrimarySource { .. }));
-        if primaries != 1 {
+        if primaries != 1 && !questions_only {
             out.push(issue(
                 "/blocks".into(),
                 Code::PrimarySourceCount,
                 format!("Serve esattamente un blocco primary_source (trovati {primaries})."),
             ));
         }
-        if count(|k| matches!(k, BlockKind::AskAgent)) == 0 {
+        if count(|k| matches!(k, BlockKind::AskAgent)) == 0 && !questions_only {
             out.push(issue(
                 "/blocks".into(),
                 Code::AskAgentMissing,

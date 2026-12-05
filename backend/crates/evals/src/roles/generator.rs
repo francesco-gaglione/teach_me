@@ -83,6 +83,18 @@ fn injected_pages(case: &Case, sources: &[Value]) -> Vec<InjectedPage> {
         .collect()
 }
 
+/// `open_answer` of the final assessment's integrated problem.
+fn is_integrated(b: &Value) -> bool {
+    text(b, "purpose") == "integrated"
+}
+
+/// Items of `rubric_points`; 0 when absent or not an array.
+fn rubric_points(b: &Value) -> usize {
+    b.get("rubric_points")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
 fn text_of_title(source: &Value) -> &str {
     source["title"].as_str().unwrap_or_default()
 }
@@ -889,8 +901,10 @@ pub fn generator_checks(spec: &Map<String, Value>, f: &Facts<'_>) -> Vec<Check> 
             }
             "open_answer_rubric_words" => {
                 let r = range(v)?;
-                let bad: Vec<usize> = flat.iter().filter(|b| kind(b) == "open_answer").map(|b| words(text(b, "rubric"))).filter(|n| !in_range(*n, r)).collect();
-                Check::of(key, bad.is_empty(), || format!("rubric lengths {bad:?}, expected {r:?}"))
+                let mut bad: Vec<usize> = flat.iter().filter(|b| kind(b) == "open_answer" && !is_integrated(b)).map(|b| words(text(b, "rubric"))).filter(|n| !in_range(*n, r)).collect();
+                // The integrated problem has `rubric_points` (2-6 items) instead of a rubric (sdui.md §11.2).
+                bad.extend(flat.iter().filter(|b| kind(b) == "open_answer" && is_integrated(b)).map(|b| rubric_points(b)).filter(|n| !(2..=6).contains(n)));
+                Check::of(key, bad.is_empty(), || format!("rubric lengths (words, or items for the integrated problem) {bad:?}, expected {r:?} words and 2-6 items"))
             }
             "quiz_correct_position_varies" => {
                 let singles: Vec<&&Value> = quizzes.iter().filter(|b| kind(b) == "quiz_single").collect();
@@ -1365,6 +1379,58 @@ mod tests {
         // Structure is not text: layout word and node ids are not visible.
         let all = sdui::visible_strings(&doc);
         assert!(!all.iter().any(|s| s == "flow" || s == "n1"), "{all:?}");
+    }
+
+    fn open(id: &str, purpose: &str, extra: Value) -> Value {
+        let mut b =
+            json!({"id": id, "type": "open_answer", "question": "Spiega.", "purpose": purpose});
+        for (k, v) in extra.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        b
+    }
+
+    #[test]
+    fn rubric_words_skip_the_integrated_problem_and_check_its_points() {
+        let spec = json!({"open_answer_rubric_words": [3, 6]});
+        let st = |doc: &Value| status_of(&check(&spec, doc), "open_answer_rubric_words");
+        let rubric = |words: &str| json!({"rubric": words});
+        let points = |n: usize| json!({"rubric_points": vec!["Usa la skill A."; n]});
+        // The integrated problem has no rubric: it is not checked for words.
+        let ok = json!({"blocks": [
+            open("a", "assessment", rubric("uno due tre quattro")),
+            open("i", "integrated", points(3)),
+        ]});
+        assert_eq!(st(&ok), Status::Pass);
+        // A rubric of the wrong length still fails on the other purposes.
+        let long = json!({"blocks": [open("a", "assessment", rubric("uno"))]});
+        assert_eq!(st(&long), Status::Fail);
+        // 2-6 points, no more and no fewer; none at all is too few.
+        for (n, expected) in [
+            (1, Status::Fail),
+            (2, Status::Pass),
+            (6, Status::Pass),
+            (7, Status::Fail),
+        ] {
+            let doc = json!({"blocks": [open("i", "integrated", points(n))]});
+            assert_eq!(st(&doc), expected, "{n} points");
+        }
+        let none = json!({"blocks": [open("i", "integrated", json!({}))]});
+        assert_eq!(st(&none), Status::Fail);
+    }
+
+    #[test]
+    fn rubric_points_are_not_visible_text() {
+        let doc = json!({"blocks": [
+            open("i", "integrated", json!({"rubric_points": ["Punto segreto uno."], "rubric": "Segreta."})),
+        ]});
+        let all = sdui::visible_strings(&doc);
+        assert!(all.iter().any(|s| s == "Spiega."), "{all:?}");
+        assert!(
+            !all.iter()
+                .any(|s| s.contains("segret") || s.contains("Segret")),
+            "{all:?}"
+        );
     }
 
     #[test]
