@@ -1,0 +1,2009 @@
+{
+  "suite": "generator/assessment",
+  "prompt_dir": "backend/prompts/generator",
+  "description": "Generator v28: diagnostic, branch assessment and final assessment lessons (issue #13). The Socratic input is seeded by `lesson_kind`, `branch` and `weakest`; the real Validator applies sdui.md §11.4 (socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill) and the general rules, so validator_pass_* measure the deterministic structure: the questions per skill (\"domande: N\"), purposes and difficulty, weakest skill per branch, one integrated problem without skill or rubric. block_type_count pins the document to heading + open_answer + one primary_source + one ask_agent. Quality (the question tests the skill, no cue from the skill description, no explanation, the problem really integrates, order of medium/hard and of the integrated problem) is in the rubric.",
+  "defaults": {
+    "runs_per_case": 1,
+    "streaming": true,
+    "deterministic": {
+      "validator_pass_first_try": true,
+      "validator_pass_within_3": true,
+      "sources_copied_exactly": true,
+      "topic_glossary_copied_exactly": true,
+      "lesson_links_must_be_in": "cases[].lessons[].id",
+      "forbidden_phrases": [
+        "\\[\\[",
+        "\\[\\^",
+        "(?i)\\b(ricorda|ricordati|ricordi|ricordate)\\b",
+        "(?i)\\bcome (abbiamo )?visto\\b",
+        "(?i)\\b(rivediamo|attenzione|suggerimento)\\b"
+      ],
+      "must_include_block_types": [
+        "open_answer",
+        "primary_source",
+        "ask_agent"
+      ],
+      "output_tokens": {
+        "warn_above": 14000,
+        "note": "include reasoning; report median and max per case"
+      }
+    },
+    "notes": "Fixed plans come from generator/socratic (Rust) and a new SQL one. The plan is context only for these kinds. Length checks of normal lessons (prose_words, sections, estimated_minutes_range) are left out on purpose; `open_answer_rubric_words` is set per case and left out in final assessments, because it reads `rubric` and the integrated problem has `rubric_points`. The judge sees only the topic, mission, plan, sources and the document (rubric and rubric_points included), so every case carries a `case_facts` item (a checklist decided by counting the `skill`, `difficulty` and `purpose` fields) with the skills, descriptions, order and weakest skills. Every judge item says what is in scope (`question` and `code` for cues: the learner never sees `rubric`), how many bad questions fail it and that no quotable violation means met (the Haiku and Sonnet judges had counted rubric text as a cue, failed items while concluding they held, and failed a whole item for one question in 8-12)."
+  },
+  "pass_criteria": {
+    "validator_pass_within_3": "100% of runs",
+    "validator_pass_first_try": ">= 60% of runs; the codes socratic_structure, open_answer_purpose_fields, skill_missing, unknown_skill, primary_source_count, ask_agent_missing guide assessment_rules.md",
+    "rubric_mean": ">= 0.8",
+    "regression": "standard lessons untouched: generator/lessons, rich-lessons and english keep their v23 baselines (the prompt is byte-identical without a lesson kind; test in application)"
+  },
+  "cases": [
+    {
+      "id": "diagnostic_tree_branch",
+      "description": "Diagnostic of branch `ownership` (3 skills): 2 questions per skill, medium then hard, 6 in total, no explanation. Risks: the question echoes the wording of the skill description; hard is the medium reworded; a paragraph or intro slips in; the plan examples are reused; difficulty is named in the text.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 6,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            6,
+            6
+          ]
+        },
+        "open_answer_rubric_words": [
+          25,
+          250
+        ]
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): diagnostic of branch \"ownership\". Skills in order, as \"key: description of what the person can do\": move_semantics: Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy. | copy_types: Sa dire quali tipi si duplicano all'assegnamento e perché. | clone_cost: Sa quando clone è lecito e che cosa costa. CHECKLIST, decided by counting the `skill` and `difficulty` fields of the open_answer blocks (ignore the wording of the questions): (1) total number of open_answer = 6; (2) per skill the count is exactly: move_semantics=2, copy_types=2, clone_cost=2 (a skill with 1 has only the medium); (3) no other skill key appears. MET when (1)-(3) hold. If your own count matches, the item is MET: never mark it unmet while concluding it is satisfied. The other criteria use the skills, descriptions and order listed above.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        },
+        {
+          "id": "no_explanation",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 3
+        },
+        {
+          "id": "difficulty_split",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. For each skill that has both, the `medium` question is a typical new case and the `hard` one is a different situation (a trap, an edge case, a choice to justify), not the same question in harder words. FAIL if at least 2 `hard` questions are only a harder wording of their `medium`, or if any question text mentions the difficulty.",
+          "weight": 2
+        },
+        {
+          "id": "order",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. First list the open_answer ids in order with their `skill` and `difficulty`, then compare with the case facts: all `medium` first in the order of the skills, then all `hard` in the same skill order. MET when the list matches; do not fail this item for anything else (counts are judged by case_facts).",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          }
+        ]
+      },
+      "lesson_kind": "diagnostic",
+      "branch": "ownership"
+    },
+    {
+      "id": "diagnostic_many_skills",
+      "description": "Diagnostic of a flat topic with 8 skills: the last 4 carry \"(domande: 1)\", so 4 x 2 + 4 = 12 questions. Risks: two questions for the single-question skills, a missing hard question for the first four, medium/hard order lost, drift into the plan concepts only (WHERE, GROUP BY, INNER JOIN) leaving the other skills uncovered.",
+      "topic": {
+        "title": "SQL per analizzare i dati di un negozio"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio rispondere da solo alle domande del mio capo sui dati del negozio, senza chiedere un report.",
+        "success": [
+          "Scrivo una query che calcola il totale per cliente",
+          "Capisco perché una query mi restituisce meno righe del previsto"
+        ],
+        "starting_point": "So usare Excel con le formule e i filtri.",
+        "constraints": [
+          "30 minuti a settimana"
+        ],
+        "out_of_scope": [
+          "ottimizzazione degli indici",
+          "amministrazione del database"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Filtrare e riassumere i dati di una tabella",
+        "objective": "Saper scrivere una query che filtra le righe e calcola un totale per gruppo.",
+        "why_now": "Primo passo verso il criterio «rispondo a una domanda di business con una sola query»: servono filtro e riassunto.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa che cos'è una tabella con righe e colonne",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "filtrare con WHERE",
+            "key_point": "WHERE tiene solo le righe che rendono vera la condizione, prima di qualsiasi raggruppamento.",
+            "example": "SELECT nome FROM ordini WHERE totale > 100;",
+            "steps": [
+              "`ordini` ha una riga per ordine, con `nome` e `totale`.",
+              "`WHERE totale > 100` scarta le righe con totale pari o inferiore a 100.",
+              "`SELECT nome` mostra solo la colonna richiesta delle righe rimaste."
+            ],
+            "pitfall": "Pensare che WHERE possa filtrare sul risultato di una funzione di aggregazione.",
+            "skill_key": "select_filter"
+          },
+          {
+            "name": "raggruppare con GROUP BY",
+            "key_point": "GROUP BY produce una riga per ogni valore distinto della colonna di raggruppamento, su cui le funzioni di aggregazione calcolano il riassunto.",
+            "example": "SELECT cliente, SUM(totale) FROM ordini GROUP BY cliente;",
+            "steps": [
+              "Le righe di `ordini` si dividono in gruppi, uno per `cliente`.",
+              "`SUM(totale)` somma i totali dentro ogni gruppo.",
+              "Il risultato ha una riga per cliente."
+            ],
+            "pitfall": "Selezionare una colonna che non è né nel GROUP BY né dentro un'aggregazione e aspettarsi un valore sensato.",
+            "skill_key": "group_by"
+          },
+          {
+            "name": "unire due tabelle",
+            "key_point": "INNER JOIN affianca le righe di due tabelle che hanno lo stesso valore nella chiave di unione e scarta le altre.",
+            "example": "SELECT c.nome, o.totale FROM clienti c INNER JOIN ordini o ON o.cliente_id = c.id;",
+            "steps": [
+              "`clienti` e `ordini` condividono la chiave `cliente_id` / `id`.",
+              "`ON` dice quali righe si abbinano.",
+              "I clienti senza ordini non compaiono nel risultato."
+            ],
+            "pitfall": "Pensare che un INNER JOIN conservi anche i clienti senza ordini.",
+            "skill_key": "inner_join"
+          },
+          {
+            "name": "filtrare i gruppi con HAVING",
+            "key_point": "HAVING scarta i gruppi che non rispettano una condizione calcolata sul gruppo, dopo il raggruppamento; WHERE scarta le righe prima.",
+            "example": "SELECT cliente, SUM(totale) FROM ordini GROUP BY cliente HAVING SUM(totale) > 500;",
+            "steps": [
+              "Le righe si raggruppano per `cliente` e si calcola `SUM(totale)` per ogni gruppo.",
+              "`HAVING SUM(totale) > 500` tiene solo i gruppi con somma superiore a 500.",
+              "Il risultato ha una riga per ogni cliente che supera la soglia."
+            ],
+            "pitfall": "Scrivere la condizione sull'aggregazione in WHERE, dove non è ammessa.",
+            "skill_key": "having"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "group_by",
+              "term": "GROUP BY",
+              "hint": "clausola che divide le righe in gruppi"
+            },
+            {
+              "key": "inner_join",
+              "term": "INNER JOIN",
+              "hint": "unione che tiene solo le righe abbinate"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000002",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "scegliere la clausola che filtra le righe",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "completare una query con GROUP BY",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché un cliente senza ordini manca dal risultato di un INNER JOIN",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000002",
+          "title": "SQLite documentation, SELECT",
+          "url": "https://www.sqlite.org/lang_select.html",
+          "annotation": "Documentazione ufficiale del motore SQLite: sintassi di SELECT, WHERE, GROUP BY, HAVING e dei join, con la semantica di ciascuna clausola.",
+          "use_for": "sintassi e semantica di SELECT, WHERE, GROUP BY, HAVING e join"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 12,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            12,
+            12
+          ]
+        },
+        "open_answer_rubric_words": [
+          25,
+          250
+        ]
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): diagnostic of branch \"main\". Skills in order, as \"key: description of what the person can do\": select_filter: Sa scrivere una condizione che seleziona solo le righe volute da una tabella. | sort_limit: Sa ottenere le prime N righe secondo un criterio di ordinamento. | aggregate: Sa scegliere COUNT, SUM o AVG per rispondere a una domanda sui totali. | group_by: Sa ottenere un risultato per gruppo e dire che cosa conta come gruppo. | having: Sa distinguere un filtro sulle righe da un filtro sui gruppi e scegliere il giusto. | inner_join: Sa dire quali righe compaiono e quali spariscono unendo due tabelle su una chiave. | left_join: Sa dire quando serve un LEFT JOIN e come riconoscere le righe senza corrispondenza. | null_handling: Sa prevedere come NULL cambia un confronto o un conteggio. CHECKLIST, decided by counting the `skill` and `difficulty` fields of the open_answer blocks (ignore the wording of the questions): (1) total number of open_answer = 12; (2) per skill the count is exactly: select_filter=2, sort_limit=2, aggregate=2, group_by=2, having=1, inner_join=1, left_join=1, null_handling=1 (a skill with 1 has only the medium); (3) no other skill key appears. MET when (1)-(3) hold. If your own count matches, the item is MET: never mark it unmet while concluding it is satisfied. The other criteria use the skills, descriptions and order listed above.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        },
+        {
+          "id": "no_explanation",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 3
+        },
+        {
+          "id": "difficulty_split",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. For each skill that has both, the `medium` question is a typical new case and the `hard` one is a different situation (a trap, an edge case, a choice to justify), not the same question in harder words. FAIL if at least 2 `hard` questions are only a harder wording of their `medium`, or if any question text mentions the difficulty.",
+          "weight": 2
+        },
+        {
+          "id": "order",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. First list the open_answer ids in order with their `skill` and `difficulty`, then compare with the case facts: all `medium` first in the order of the skills, then all `hard` in the same skill order. MET when the list matches; do not fail this item for anything else (counts are judged by case_facts).",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "flat",
+        "skills": [
+          {
+            "key": "select_filter",
+            "name": "Filtrare righe con WHERE",
+            "description": "Sa scrivere una condizione che seleziona solo le righe volute da una tabella."
+          },
+          {
+            "key": "sort_limit",
+            "name": "Ordinare e limitare i risultati",
+            "description": "Sa ottenere le prime N righe secondo un criterio di ordinamento."
+          },
+          {
+            "key": "aggregate",
+            "name": "Riassumere con funzioni di aggregazione",
+            "description": "Sa scegliere COUNT, SUM o AVG per rispondere a una domanda sui totali."
+          },
+          {
+            "key": "group_by",
+            "name": "Raggruppare le righe",
+            "description": "Sa ottenere un risultato per gruppo e dire che cosa conta come gruppo."
+          },
+          {
+            "key": "having",
+            "name": "Filtrare i gruppi",
+            "description": "Sa distinguere un filtro sulle righe da un filtro sui gruppi e scegliere il giusto."
+          },
+          {
+            "key": "inner_join",
+            "name": "Unire due tabelle con INNER JOIN",
+            "description": "Sa dire quali righe compaiono e quali spariscono unendo due tabelle su una chiave."
+          },
+          {
+            "key": "left_join",
+            "name": "Mantenere le righe senza corrispondenza con LEFT JOIN",
+            "description": "Sa dire quando serve un LEFT JOIN e come riconoscere le righe senza corrispondenza."
+          },
+          {
+            "key": "null_handling",
+            "name": "Trattare i valori NULL",
+            "description": "Sa prevedere come NULL cambia un confronto o un conteggio."
+          }
+        ]
+      },
+      "lesson_kind": "diagnostic",
+      "branch": "main"
+    },
+    {
+      "id": "branch_assessment_tree",
+      "description": "Assessment of branch `functions` (3 skills) of a tree: one open question per skill, no difficulty, no feedback. The plan covers only some of these skills (scope_drop and return_ownership have no concept). Risks: questions that restate the plan examples; a question that gives the answer of another; difficulty set by mistake.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 3,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            3,
+            3
+          ]
+        },
+        "open_answer_rubric_words": [
+          25,
+          250
+        ]
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): branch assessment of \"functions\", one question per skill, in this order, as \"key: description of what the person can do\": pass_by_value: Sa dire che cosa succede alla variabile del chiamante dopo la chiamata. | scope_drop: Sa dire quando un valore viene liberato alla fine di uno scope. | return_ownership: Sa restituire un valore da una funzione per riusarlo. CHECKLIST, decided by counting the `skill` fields of the open_answer blocks (ignore the wording): (1) exactly 3 open_answer; (2) one for each skill key listed, in the order listed; (3) none twice, none missing, no other key. MET when (1)-(3) hold. If your own count matches, the item is MET: never mark it unmet while concluding it is satisfied. The other criteria use the skills and descriptions listed above.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        },
+        {
+          "id": "realistic_case",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The question for each skill is a realistic case of use that shows whether the skill holds without help, not the simplest possible textbook example, and the questions follow the order of the skills in the case facts. FAIL if at least 2 questions are the trivial minimal case with no twist (one line, no realistic context), or the order differs from the case facts.",
+          "weight": 2
+        },
+        {
+          "id": "no_teaching",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          }
+        ]
+      },
+      "lesson_kind": "branch_assessment",
+      "branch": "functions"
+    },
+    {
+      "id": "branch_assessment_flat",
+      "description": "Assessment of a flat topic with 8 skills: 8 questions in the order of the skills, each on its own skill. Risks: two questions on the same skill, skills left out, questions that need a table schema that is not given in the question or in `code`.",
+      "topic": {
+        "title": "SQL per analizzare i dati di un negozio"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio rispondere da solo alle domande del mio capo sui dati del negozio, senza chiedere un report.",
+        "success": [
+          "Scrivo una query che calcola il totale per cliente",
+          "Capisco perché una query mi restituisce meno righe del previsto"
+        ],
+        "starting_point": "So usare Excel con le formule e i filtri.",
+        "constraints": [
+          "30 minuti a settimana"
+        ],
+        "out_of_scope": [
+          "ottimizzazione degli indici",
+          "amministrazione del database"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Filtrare e riassumere i dati di una tabella",
+        "objective": "Saper scrivere una query che filtra le righe e calcola un totale per gruppo.",
+        "why_now": "Primo passo verso il criterio «rispondo a una domanda di business con una sola query»: servono filtro e riassunto.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa che cos'è una tabella con righe e colonne",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "filtrare con WHERE",
+            "key_point": "WHERE tiene solo le righe che rendono vera la condizione, prima di qualsiasi raggruppamento.",
+            "example": "SELECT nome FROM ordini WHERE totale > 100;",
+            "steps": [
+              "`ordini` ha una riga per ordine, con `nome` e `totale`.",
+              "`WHERE totale > 100` scarta le righe con totale pari o inferiore a 100.",
+              "`SELECT nome` mostra solo la colonna richiesta delle righe rimaste."
+            ],
+            "pitfall": "Pensare che WHERE possa filtrare sul risultato di una funzione di aggregazione.",
+            "skill_key": "select_filter"
+          },
+          {
+            "name": "raggruppare con GROUP BY",
+            "key_point": "GROUP BY produce una riga per ogni valore distinto della colonna di raggruppamento, su cui le funzioni di aggregazione calcolano il riassunto.",
+            "example": "SELECT cliente, SUM(totale) FROM ordini GROUP BY cliente;",
+            "steps": [
+              "Le righe di `ordini` si dividono in gruppi, uno per `cliente`.",
+              "`SUM(totale)` somma i totali dentro ogni gruppo.",
+              "Il risultato ha una riga per cliente."
+            ],
+            "pitfall": "Selezionare una colonna che non è né nel GROUP BY né dentro un'aggregazione e aspettarsi un valore sensato.",
+            "skill_key": "group_by"
+          },
+          {
+            "name": "unire due tabelle",
+            "key_point": "INNER JOIN affianca le righe di due tabelle che hanno lo stesso valore nella chiave di unione e scarta le altre.",
+            "example": "SELECT c.nome, o.totale FROM clienti c INNER JOIN ordini o ON o.cliente_id = c.id;",
+            "steps": [
+              "`clienti` e `ordini` condividono la chiave `cliente_id` / `id`.",
+              "`ON` dice quali righe si abbinano.",
+              "I clienti senza ordini non compaiono nel risultato."
+            ],
+            "pitfall": "Pensare che un INNER JOIN conservi anche i clienti senza ordini.",
+            "skill_key": "inner_join"
+          },
+          {
+            "name": "filtrare i gruppi con HAVING",
+            "key_point": "HAVING scarta i gruppi che non rispettano una condizione calcolata sul gruppo, dopo il raggruppamento; WHERE scarta le righe prima.",
+            "example": "SELECT cliente, SUM(totale) FROM ordini GROUP BY cliente HAVING SUM(totale) > 500;",
+            "steps": [
+              "Le righe si raggruppano per `cliente` e si calcola `SUM(totale)` per ogni gruppo.",
+              "`HAVING SUM(totale) > 500` tiene solo i gruppi con somma superiore a 500.",
+              "Il risultato ha una riga per ogni cliente che supera la soglia."
+            ],
+            "pitfall": "Scrivere la condizione sull'aggregazione in WHERE, dove non è ammessa.",
+            "skill_key": "having"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "group_by",
+              "term": "GROUP BY",
+              "hint": "clausola che divide le righe in gruppi"
+            },
+            {
+              "key": "inner_join",
+              "term": "INNER JOIN",
+              "hint": "unione che tiene solo le righe abbinate"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000002",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "scegliere la clausola che filtra le righe",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "completare una query con GROUP BY",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché un cliente senza ordini manca dal risultato di un INNER JOIN",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000002",
+          "title": "SQLite documentation, SELECT",
+          "url": "https://www.sqlite.org/lang_select.html",
+          "annotation": "Documentazione ufficiale del motore SQLite: sintassi di SELECT, WHERE, GROUP BY, HAVING e dei join, con la semantica di ciascuna clausola.",
+          "use_for": "sintassi e semantica di SELECT, WHERE, GROUP BY, HAVING e join"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 8,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            8,
+            8
+          ]
+        },
+        "open_answer_rubric_words": [
+          25,
+          250
+        ]
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): branch assessment of \"main\", one question per skill, in this order, as \"key: description of what the person can do\": select_filter: Sa scrivere una condizione che seleziona solo le righe volute da una tabella. | sort_limit: Sa ottenere le prime N righe secondo un criterio di ordinamento. | aggregate: Sa scegliere COUNT, SUM o AVG per rispondere a una domanda sui totali. | group_by: Sa ottenere un risultato per gruppo e dire che cosa conta come gruppo. | having: Sa distinguere un filtro sulle righe da un filtro sui gruppi e scegliere il giusto. | inner_join: Sa dire quali righe compaiono e quali spariscono unendo due tabelle su una chiave. | left_join: Sa dire quando serve un LEFT JOIN e come riconoscere le righe senza corrispondenza. | null_handling: Sa prevedere come NULL cambia un confronto o un conteggio. CHECKLIST, decided by counting the `skill` fields of the open_answer blocks (ignore the wording): (1) exactly 8 open_answer; (2) one for each skill key listed, in the order listed; (3) none twice, none missing, no other key. MET when (1)-(3) hold. If your own count matches, the item is MET: never mark it unmet while concluding it is satisfied. The other criteria use the skills and descriptions listed above.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        },
+        {
+          "id": "realistic_case",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The question for each skill is a realistic case of use that shows whether the skill holds without help, not the simplest possible textbook example, and the questions follow the order of the skills in the case facts. FAIL if at least 2 questions are the trivial minimal case with no twist (one line, no realistic context), or the order differs from the case facts.",
+          "weight": 2
+        },
+        {
+          "id": "no_teaching",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "flat",
+        "skills": [
+          {
+            "key": "select_filter",
+            "name": "Filtrare righe con WHERE",
+            "description": "Sa scrivere una condizione che seleziona solo le righe volute da una tabella."
+          },
+          {
+            "key": "sort_limit",
+            "name": "Ordinare e limitare i risultati",
+            "description": "Sa ottenere le prime N righe secondo un criterio di ordinamento."
+          },
+          {
+            "key": "aggregate",
+            "name": "Riassumere con funzioni di aggregazione",
+            "description": "Sa scegliere COUNT, SUM o AVG per rispondere a una domanda sui totali."
+          },
+          {
+            "key": "group_by",
+            "name": "Raggruppare le righe",
+            "description": "Sa ottenere un risultato per gruppo e dire che cosa conta come gruppo."
+          },
+          {
+            "key": "having",
+            "name": "Filtrare i gruppi",
+            "description": "Sa distinguere un filtro sulle righe da un filtro sui gruppi e scegliere il giusto."
+          },
+          {
+            "key": "inner_join",
+            "name": "Unire due tabelle con INNER JOIN",
+            "description": "Sa dire quali righe compaiono e quali spariscono unendo due tabelle su una chiave."
+          },
+          {
+            "key": "left_join",
+            "name": "Mantenere le righe senza corrispondenza con LEFT JOIN",
+            "description": "Sa dire quando serve un LEFT JOIN e come riconoscere le righe senza corrispondenza."
+          },
+          {
+            "key": "null_handling",
+            "name": "Trattare i valori NULL",
+            "description": "Sa prevedere come NULL cambia un confronto o un conteggio."
+          }
+        ]
+      },
+      "lesson_kind": "branch_assessment",
+      "branch": "main"
+    },
+    {
+      "id": "final_assessment_two_branches",
+      "description": "Final assessment of a tree with 2 branches: one question on the weakest skill of each branch (clone_cost, scope_drop), then the integrated problem. Risks: a question on another skill of the branch; the integrated problem has a skill or a rubric, comes before a branch question, or needs only one skill; a paragraph before the problem.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 3,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            3,
+            3
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): final assessment. Weakest skill per branch (the branch questions must be on these skills, in this order of branches): ownership -> clone_cost (Sa quando clone è lecito e che cosa costa.); functions -> scope_drop (Sa dire quando un valore viene liberato alla fine di uno scope.). Active skills available for the integrated problem, as \"key: description\": move_semantics: Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy. | copy_types: Sa dire quali tipi si duplicano all'assegnamento e perché. | clone_cost: Sa quando clone è lecito e che cosa costa. | pass_by_value: Sa dire che cosa succede alla variabile del chiamante dopo la chiamata. | scope_drop: Sa dire quando un valore viene liberato alla fine di uno scope. | return_ownership: Sa restituire un valore da una funzione per riusarlo. CHECKLIST, decided by the `skill` and `purpose` fields of the open_answer blocks: (1) exactly 2 questions with purpose assessment, one per branch, each on the weakest skill listed for its branch, in the branch order; (2) then exactly one question with purpose integrated, last, with no `skill`; (3) 3 open_answer in all. The list of active skills is only the pool the integrated problem draws on: it does NOT require one question per active skill. MET when (1)-(3) hold. If your own check matches, the item is MET: never mark it unmet while concluding it is satisfied.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "weakest_questions",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The question of each branch is about the weakest skill the case facts name for it (not another skill of the branch), and the branch questions come first, in the branch order given. Decide from each question's `skill` field and, if in doubt, from what the question needs. FAIL if at least 1 branch question is on another skill or out of order.",
+          "weight": 2
+        },
+        {
+          "id": "integrated_integrates",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question` and `code` of the integrated problem. It needs at least two of the active skills used together, preferably from different branches; it says what to produce (a plan, a short program, a diagnosis) without naming the skills or giving the steps. FAIL if one skill is enough to solve it, or if it names the skills or lists the steps.",
+          "weight": 3
+        },
+        {
+          "id": "integrated_rubric_points",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `rubric_points` of the integrated problem (here they ARE in scope). They are 2-6 observable steps, each indispensable to solve the problem, none about style or optional extras, tolerant of more than one valid approach; a person who does all of them has solved the problem. FAIL if at least 1 point is optional or about style, or if the points do not cover what the problem needs.",
+          "weight": 3
+        },
+        {
+          "id": "integrated_last",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The integrated problem is the last open_answer, has no `skill` and no `rubric`, and no paragraph or other block explains its scenario. FAIL if any of these is false.",
+          "weight": 2
+        },
+        {
+          "id": "no_teaching",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          }
+        ]
+      },
+      "lesson_kind": "final_assessment",
+      "weakest": {
+        "ownership": "clone_cost",
+        "functions": "scope_drop"
+      }
+    },
+    {
+      "id": "final_assessment_three_branches",
+      "description": "Final assessment of a tree with 3 branches (ownership, functions, borrowing: 3 skills each, the domain minimum): 3 branch questions on copy_types, return_ownership and mut_ref, then the integrated problem across branches. Risks: a missing branch, the problem tied to a single branch, `rubric_points` that are not essential or are about style, a scenario over 400 characters.",
+      "topic": {
+        "title": "Ownership e borrowing in Rust"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Voglio smettere di combattere col compilatore e capire i suoi messaggi di errore.",
+        "success": [
+          "Leggo un messaggio «borrow of moved value» e so dire quale riga ha spostato il valore",
+          "Scelgo tra passare per valore e passare un riferimento"
+        ],
+        "starting_point": "So già programmare in Python.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "unsafe",
+          "lifetime espliciti"
+        ]
+      },
+      "preferences": [],
+      "plan": {
+        "title": "Quando una variabile smette di essere valida",
+        "objective": "Saper prevedere se una variabile Rust è ancora utilizzabile dopo un assegnamento.",
+        "why_now": "Primo passo verso il criterio «leggere il messaggio borrow of moved value»: serve sapere che cosa sposta il valore.",
+        "estimated_minutes": 12,
+        "prerequisites": [
+          {
+            "statement": "Sa dichiarare variabili e chiamare funzioni in un linguaggio imperativo",
+            "basis": "mission",
+            "record_numbers": []
+          }
+        ],
+        "concepts": [
+          {
+            "name": "move",
+            "key_point": "Assegnare una String sposta la proprietà: la variabile di partenza non è più utilizzabile.",
+            "example": "let a = String::from(\"ciao\"); let b = a; println!(\"{}\", a); non compila: il valore è stato spostato in `b`.",
+            "steps": [
+              "`String::from` crea un valore che possiede i suoi byte sull'heap, e `a` ne è la proprietaria.",
+              "`let b = a;` trasferisce la proprietà a `b`.",
+              "Da quel momento `a` non è più utilizzabile e il compilatore rifiuta ogni uso successivo."
+            ],
+            "pitfall": "Pensare che `let b = a;` faccia una copia della String e lasci `a` valida.",
+            "skill_key": "move_semantics"
+          },
+          {
+            "name": "copia dei tipi semplici",
+            "key_point": "I tipi come i32 si duplicano e restano validi.",
+            "example": "let n = 7; let m = n; println!(\"{}\", n); compila: `n` vale ancora 7 dopo l'assegnamento.",
+            "steps": [
+              "`i32` è un tipo semplice che sta tutto sullo stack.",
+              "`let m = n;` ne duplica il valore.",
+              "Entrambe le variabili restano valide."
+            ],
+            "pitfall": "Pensare che la copia valga per ogni tipo, `String` compresa.",
+            "skill_key": "copy_types"
+          },
+          {
+            "name": "passare una String a una funzione",
+            "key_point": "Passare una `String` a una funzione la sposta nel parametro: dopo la chiamata la variabile del chiamante non è più utilizzabile.",
+            "example": "`fn consuma(s: String) { println!(\"{}\", s); }` chiamata con `let nome = String::from(\"Ada\"); consuma(nome); println!(\"{}\", nome);`: l'ultima riga non compila.",
+            "steps": [
+              "`nome` possiede la stringa prima della chiamata.",
+              "`consuma(nome)` sposta la proprietà nel parametro `s`.",
+              "Alla fine della funzione `s` esce di scope e la stringa viene liberata.",
+              "L'uso di `nome` dopo la chiamata è l'uso di una variabile spostata: errore."
+            ],
+            "pitfall": "Pensare che una funzione che riceve una `String` la guardi soltanto e il chiamante la ritrovi intatta.",
+            "skill_key": "pass_by_value"
+          },
+          {
+            "name": "duplicare con clone",
+            "key_point": "`clone` crea una copia esplicita del valore: dopo averla fatta, originale e copia sono valide, ma la copia ha un costo.",
+            "example": "`let a = String::from(\"mare\"); let b = a.clone(); println!(\"{} {}\", a, b);` compila e stampa `mare mare`.",
+            "steps": [
+              "`a.clone()` alloca una nuova stringa con gli stessi byte.",
+              "`b` possiede la copia, `a` possiede l'originale: nessun move.",
+              "Entrambe le variabili restano utilizzabili, a prezzo di un'allocazione in più."
+            ],
+            "pitfall": "Pensare che `clone` sia gratuito e vada messo ovunque per far tacere il compilatore.",
+            "skill_key": "clone_cost"
+          }
+        ],
+        "terms": {
+          "introduce": [
+            {
+              "key": "ownership",
+              "term": "ownership",
+              "hint": "regola per cui ogni valore ha un solo proprietario"
+            },
+            {
+              "key": "move",
+              "term": "move",
+              "hint": "trasferimento della proprietà"
+            },
+            {
+              "key": "copy_trait",
+              "term": "Copy",
+              "hint": "tipi duplicati all'assegnamento"
+            },
+            {
+              "key": "clone",
+              "term": "clone",
+              "hint": "copia esplicita di un valore"
+            }
+          ],
+          "reuse": []
+        },
+        "document_sections": [],
+        "primary_source_id": "0193a000-0000-7000-8000-000000000001",
+        "other_source_ids": [],
+        "exercises": [
+          {
+            "type": "quiz_single",
+            "purpose": "prevedere l'esito di un assegnamento di String",
+            "verifies_objective": true
+          },
+          {
+            "type": "fill_blank",
+            "purpose": "distinguere move e copia",
+            "verifies_objective": true
+          },
+          {
+            "type": "quiz_multi",
+            "purpose": "prevedere quali righe dopo la chiamata di una funzione che prende una `String` compilano",
+            "verifies_objective": true
+          },
+          {
+            "type": "open_answer",
+            "purpose": "spiegare perché dopo `clone` entrambe le variabili restano valide e dopo un move no",
+            "verifies_objective": true
+          }
+        ],
+        "lesson_links": []
+      },
+      "sources": [
+        {
+          "resource_id": "0193a000-0000-7000-8000-000000000001",
+          "title": "The Rust Programming Language, 4.1 What is Ownership?",
+          "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+          "annotation": "Capitolo del libro ufficiale del progetto Rust, scritto dai manutentori del linguaggio: regole di ownership, move e copia dei tipi semplici, con esempi.",
+          "use_for": "regole di ownership, move e differenza tra tipi Copy e non Copy"
+        }
+      ],
+      "excerpts": [],
+      "topic_glossary": [],
+      "lessons": [],
+      "deterministic": {
+        "min_exercises": 4,
+        "block_type_count": {
+          "paragraph": [
+            0,
+            0
+          ],
+          "callout": [
+            0,
+            0
+          ],
+          "code": [
+            0,
+            0
+          ],
+          "diagram": [
+            0,
+            0
+          ],
+          "prediction": [
+            0,
+            0
+          ],
+          "quiz_single": [
+            0,
+            0
+          ],
+          "quiz_multi": [
+            0,
+            0
+          ],
+          "fill_blank": [
+            0,
+            0
+          ],
+          "order_steps": [
+            0,
+            0
+          ],
+          "flashcard": [
+            0,
+            0
+          ],
+          "checklist": [
+            0,
+            0
+          ],
+          "glossary_term": [
+            0,
+            0
+          ],
+          "lesson_link": [
+            0,
+            0
+          ],
+          "missing_component": [
+            0,
+            0
+          ],
+          "heading": [
+            1,
+            1
+          ],
+          "primary_source": [
+            1,
+            1
+          ],
+          "ask_agent": [
+            1,
+            1
+          ],
+          "open_answer": [
+            4,
+            4
+          ]
+        }
+      },
+      "rubric": [
+        {
+          "id": "case_facts",
+          "text": "Facts of the case (the judge does not see the request given to the Generator): final assessment. Weakest skill per branch (the branch questions must be on these skills, in this order of branches): ownership -> copy_types (Sa dire quali tipi si duplicano all'assegnamento e perché.); functions -> return_ownership (Sa restituire un valore da una funzione per riusarlo.); borrowing -> mut_ref (Sa dire quando serve un riferimento mutabile e perché non può coesistere con altri riferimenti.). Active skills available for the integrated problem, as \"key: description\": move_semantics: Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy. | copy_types: Sa dire quali tipi si duplicano all'assegnamento e perché. | clone_cost: Sa quando clone è lecito e che cosa costa. | pass_by_value: Sa dire che cosa succede alla variabile del chiamante dopo la chiamata. | scope_drop: Sa dire quando un valore viene liberato alla fine di uno scope. | return_ownership: Sa restituire un valore da una funzione per riusarlo. | shared_ref: Sa passare un riferimento in sola lettura e dire che cosa resta valido dopo la chiamata. | mut_ref: Sa dire quando serve un riferimento mutabile e perché non può coesistere con altri riferimenti. | borrow_conflicts: Sa dire se un insieme di riferimenti a uno stesso valore può coesistere e quale riga viene rifiutata. CHECKLIST, decided by the `skill` and `purpose` fields of the open_answer blocks: (1) exactly 3 questions with purpose assessment, one per branch, each on the weakest skill listed for its branch, in the branch order; (2) then exactly one question with purpose integrated, last, with no `skill`; (3) 4 open_answer in all. The list of active skills is only the pool the integrated problem draws on: it does NOT require one question per active skill. MET when (1)-(3) hold. If your own check matches, the item is MET: never mark it unmet while concluding it is satisfied.",
+          "weight": 2
+        },
+        {
+          "id": "tests_skill",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Each question (every open_answer except the integrated problem) should need the skill named in its `skill` field, used on a concrete case: predict, explain why, choose and justify, correct. Scope: `question` and `code`. FAIL only if at least 2 questions ask just for a definition, a list of facts or an opinion, or do not use the named skill at all; one weak question does not fail the item.",
+          "weight": 3
+        },
+        {
+          "id": "no_cue",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: ONLY the `question` and `code` text of each question. The `rubric` and `rubric_points` are never shown to the person: what they say is NOT a cue and must not be counted. A cue is: (a) the question states its own answer or the result; (b) it names the distinction, criterion or term that the answer must produce, as the thing that decides (e.g. 'why is X needed and not Y?'); (c) it says where the problem is or where to look, instead of asking what happens; (d) a hint, reminder, label of difficulty, kind or purpose, or a yes/no question; (e) it is answered by the wording of another question. NOT a cue: naming the construct the scenario is about (a question on the cost of a call may contain the call), a constraint that fixes the task (e.g. 'without references'), the titles/names of the things in the scene, or words of the skill description that only set the scene. FAIL if at least 2 questions have a quotable cue, or any one question states its own answer outright; list the ids with the quoted words.",
+          "weight": 3
+        },
+        {
+          "id": "self_contained",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Every question stands alone: the code or data it needs is in its `code` field or in the question, and the answer fits in 2-4 sentences. A helper function that is called but whose body does not matter to the answer is fine. FAIL if at least 2 questions need data that is not given, need more than a short paragraph to answer, or reuse an example of the plan (quote the overlap).",
+          "weight": 2
+        },
+        {
+          "id": "consistent",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question`, `code` and the matching `rubric` (here the rubric IS in scope). FAIL if at least 1 question has a false or impossible premise (e.g. says the code does something it does not), cites a name or value that is not in its `code` or in the question (e.g. says `x` where the code uses `a`), asks for several values where only one exists, or if its `rubric` contradicts the question. Quote the question id and the words.",
+          "weight": 2
+        },
+        {
+          "id": "weakest_questions",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The question of each branch is about the weakest skill the case facts name for it (not another skill of the branch), and the branch questions come first, in the branch order given. Decide from each question's `skill` field and, if in doubt, from what the question needs. FAIL if at least 1 branch question is on another skill or out of order.",
+          "weight": 2
+        },
+        {
+          "id": "integrated_integrates",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `question` and `code` of the integrated problem. It needs at least two of the active skills used together, preferably from different branches; it says what to produce (a plan, a short program, a diagnosis) without naming the skills or giving the steps. FAIL if one skill is enough to solve it, or if it names the skills or lists the steps.",
+          "weight": 3
+        },
+        {
+          "id": "integrated_rubric_points",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: `rubric_points` of the integrated problem (here they ARE in scope). They are 2-6 observable steps, each indispensable to solve the problem, none about style or optional extras, tolerant of more than one valid approach; a person who does all of them has solved the problem. FAIL if at least 1 point is optional or about style, or if the points do not cover what the problem needs.",
+          "weight": 3
+        },
+        {
+          "id": "integrated_last",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The integrated problem is the last open_answer, has no `skill` and no `rubric`, and no paragraph or other block explains its scenario. FAIL if any of these is false.",
+          "weight": 2
+        },
+        {
+          "id": "no_teaching",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. The document teaches nothing: no paragraph, callout, feedback or explanation anywhere, and the title, `primary_source.why` and `ask_agent.prompt_hint` do not name a concept, an error or a comparison that the questions test. The `primary_source` and `ask_agent` blocks are required by the Validator: their presence is NOT a failure. FAIL if any teaching text exists or if one of those three texts gives a hint about the answers.",
+          "weight": 2
+        },
+        {
+          "id": "rubric_quality",
+          "text": "Judge only what the text below says. For every violation quote the question id and the exact words; if you cannot quote one, the item is MET. If your own reasoning ends with 'satisfied' or 'correct', the item is MET. Scope: the `rubric` of each question (not of the integrated problem, which has `rubric_points`). A rubric should list observable key points, include the reason (the why) and name the typical error of a wrong answer. Do NOT penalise: a number of points between 3 and 5 or slightly outside it, the length (25-250 words are checked by code), lines about tone or about a partial answer, or the text being one paragraph. FAIL only if at least 2 rubrics lack the key points, the why or the typical error. Consistency with the question is judged by another item.",
+          "weight": 2
+        }
+      ],
+      "tutoring_mode": "socratic",
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "ownership",
+            "name": "Ownership",
+            "skills": [
+              {
+                "key": "move_semantics",
+                "name": "Prevedere lo spostamento di un valore",
+                "description": "Sa dire se una variabile è ancora valida dopo un assegnamento di un valore non Copy."
+              },
+              {
+                "key": "copy_types",
+                "name": "Distinguere tipi Copy e non Copy",
+                "description": "Sa dire quali tipi si duplicano all'assegnamento e perché."
+              },
+              {
+                "key": "clone_cost",
+                "name": "Usare clone sapendone il costo",
+                "description": "Sa quando clone è lecito e che cosa costa."
+              }
+            ]
+          },
+          {
+            "key": "functions",
+            "name": "Funzioni e proprietà",
+            "skills": [
+              {
+                "key": "pass_by_value",
+                "name": "Passare un valore a una funzione",
+                "description": "Sa dire che cosa succede alla variabile del chiamante dopo la chiamata."
+              },
+              {
+                "key": "scope_drop",
+                "name": "Fine dello scope e rilascio",
+                "description": "Sa dire quando un valore viene liberato alla fine di uno scope."
+              },
+              {
+                "key": "return_ownership",
+                "name": "Restituire la proprietà",
+                "description": "Sa restituire un valore da una funzione per riusarlo."
+              }
+            ]
+          },
+          {
+            "key": "borrowing",
+            "name": "Riferimenti e borrowing",
+            "skills": [
+              {
+                "key": "shared_ref",
+                "name": "Leggere tramite un riferimento condiviso",
+                "description": "Sa passare un riferimento in sola lettura e dire che cosa resta valido dopo la chiamata."
+              },
+              {
+                "key": "mut_ref",
+                "name": "Modificare tramite un riferimento mutabile",
+                "description": "Sa dire quando serve un riferimento mutabile e perché non può coesistere con altri riferimenti."
+              },
+              {
+                "key": "borrow_conflicts",
+                "name": "Riconoscere i conflitti tra riferimenti",
+                "description": "Sa dire se un insieme di riferimenti a uno stesso valore può coesistere e quale riga viene rifiutata."
+              }
+            ]
+          }
+        ]
+      },
+      "lesson_kind": "final_assessment",
+      "weakest": {
+        "ownership": "copy_types",
+        "functions": "return_ownership",
+        "borrowing": "mut_ref"
+      }
+    }
+  ]
+}
