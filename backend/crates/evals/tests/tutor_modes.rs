@@ -100,16 +100,16 @@ impl LlmProvider for Scripted {
 const SUITE: &str = r#"{
   "defaults": {"runs_per_case": 1},
   "cases": [{
-    "id": "diagnostic_next",
-    "mode": "diagnostic",
+    "id": "assessment_next",
+    "mode": "assessment",
     "topic": {"title": "Rust", "state": "ready"},
     "skill_map": ["- ownership: livello 1", "- borrowing: livello 0"],
     "summary": {"levels": {"ownership": 1}},
     "pending_slot": "s1",
     "slots": [
-      {"slot_id": "s1", "kind": "diagnostic", "difficulty": "medium", "skill": {"key": "ownership", "name": "Ownership", "description": "d"},
+      {"slot_id": "s1", "kind": "branch", "skill": {"key": "ownership", "name": "Ownership", "description": "d"},
        "question_text": "Che cosa succede al valore dopo il move?", "grade": {"verdict": "partial", "feedback": "Manca il perché."}},
-      {"slot_id": "s2", "kind": "diagnostic", "difficulty": "hard", "skill": {"key": "borrowing", "name": "Borrowing", "description": "d"},
+      {"slot_id": "s2", "kind": "branch", "skill": {"key": "borrowing", "name": "Borrowing", "description": "d"},
        "grade": {"verdict": "correct"}}
     ],
     "history": [
@@ -193,14 +193,14 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
     // Context: the mode text, the compact map and the pending slot.
     let context = &tutor[0].system.last().unwrap().text;
     assert!(
-        context.contains("## Modalità della sessione\ndiagnostic\n"),
+        context.contains("## Modalità della sessione\nassessment\n"),
         "{context}"
     );
     assert!(context.contains(
         "## Mappa delle abilità del ramo\n- ownership: livello 1\n- borrowing: livello 0"
     ));
     assert!(context.contains(
-        "## Domanda in attesa di risposta\nSlot: s1\nTipo: diagnostic\nAbilità: ownership\nDomanda posta: Che cosa succede al valore dopo il move?"
+        "## Domanda in attesa di risposta\nSlot: s1\nTipo: branch\nAbilità: ownership\nDomanda posta: Che cosa succede al valore dopo il move?"
     ));
     // The system block and the shared prefix are the ones of the other modes.
     assert_eq!(tutor[0].system[0].text, tutor[2].system[0].text);
@@ -208,11 +208,10 @@ async fn a_modes_case_gets_the_mode_context_and_scripted_slots() {
     // Scripted results: no outcome in diagnostic, then the next slot.
     let graded = text_of(tutor[1], "t0").unwrap();
     assert_eq!(graded["verdict"], "partial");
-    assert_eq!(graded["reveal"], false);
-    assert_eq!(graded["feedback"], Value::Null);
+    assert_eq!(graded["reveal"], true);
+    assert_eq!(graded["feedback"], "Manca il perché.");
     let next = text_of(tutor[2], "t0").unwrap();
     assert_eq!(next["slot_id"], "s2");
-    assert_eq!(next["difficulty"], "hard");
     assert_eq!(next["remaining"], 0);
 
     // The order check ran and passed; tools.json has the v5 tools (issue #16),

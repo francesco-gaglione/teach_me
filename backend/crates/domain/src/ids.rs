@@ -45,6 +45,8 @@ id_type!(ComponentRequestId);
 id_type!(DocumentId);
 id_type!(ClipId);
 id_type!(EvidenceId);
+id_type!(TutorSessionId);
+id_type!(SlotId);
 
 impl UserId {
     /// The user the migration creates for the data that existed before there

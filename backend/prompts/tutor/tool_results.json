@@ -1,5 +1,5 @@
 {
-  "version": "tutor-tool-results-v4",
+  "version": "tutor-tool-results-v5",
   "note": "Testi dei tool_result restituiti al modello. Segnaposto {{nome}} sostituiti dal backend. 'is_error' indica il flag del Part::ToolResult. Italiano, imperativi brevi: sono istruzioni per il modello, mai mostrate alla persona.",
   "results": {
     "save_mission_draft": {
@@ -75,6 +75,14 @@
         "is_error": true,
         "text": "Non ammesso in questo turno: hai già usato uno strumento di mission e un messaggio mostra una sola card. Non è stato avviato nulla. Chiudi il turno senza altro testo; se la persona vuole la lezione, la chiederà dopo aver deciso sulla mission."
       },
+      "not_next_step": {
+        "is_error": true,
+        "text": "Lezione NON avviata: ora il prossimo passo del percorso di questo argomento non è una lezione. Non è stato avviato nulla. Dillo alla persona in una frase, senza promettere altro e senza descrivere quale sarà il passo, e non richiamare lo strumento in questo turno."
+      },
+      "skills_not_confirmed": {
+        "is_error": true,
+        "text": "Lezione NON avviata: le abilità di questo argomento non sono ancora confermate, quindi non si può preparare una lezione. Dillo alla persona in una frase, senza promettere tempi, e non richiamare lo strumento in questo turno."
+      },
       "validation_error": {
         "is_error": true,
         "text": "Lezione NON avviata: request_lesson non accetta argomenti.\n{{problems}}\nRichiamalo senza argomenti (la lezione la sceglie il sistema). Non parlare di errori alla persona."
@@ -129,11 +137,11 @@
       },
       "not_next_step": {
         "is_error": true,
-        "text": "Non ammesso: ora il percorso non prevede questa sessione. Non è successo nulla. Dillo alla persona in una frase, senza promettere altro, e non richiamare lo strumento."
+        "text": "Non ammesso: ora il percorso non prevede questo passo. Non è successo nulla. Dillo alla persona in una frase, senza promettere altro, e non richiamare lo strumento."
       },
       "skills_not_confirmed": {
         "is_error": true,
-        "text": "Non ammesso: le abilità di questo argomento non sono ancora confermate, quindi non ci sono domande da fare. Dillo alla persona in una frase e non richiamare lo strumento."
+        "text": "Non ammesso: le abilità di questo argomento non sono ancora confermate, quindi non c'è ancora nulla da avviare. Non è successo nulla. Dillo alla persona in una frase e non richiamare lo strumento."
       }
     },
     "problems": {

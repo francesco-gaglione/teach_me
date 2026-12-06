@@ -1,6 +1,8 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.14** (2026-12-06).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.16** (2026-12-06).
+> **v1.16:** the evidence row of a surprise-check answer given in chat takes as `id` the id of the learner's answer message in the chat (§6); diagnosis in chat (§7.4): the lesson plan order, the 2n − 12 medium-only rule in chat (no hard stop at 12 questions), the first and repeated diagnosis rule, `estimated` cleared by the placement, the medium-only placement when the follow-up is `void`, and `level_changed_at` with the placement applied at the end of the session; evidence of chat slots (surprise and diagnostic) dated by the answer message's `created_at`, also when graded late (§6); "first diagnosis" defined as no earlier diagnosis that placed the skill (§7.4).
+> **v1.15:** `start` with `via = chat` implemented for `diagnostic` and for `recheck` (surprise session); `branch_assessment` and `final_assessment` with `via = chat` keep `501 not_implemented` until issue #40 (§10). `start` checks `409 session_active` and the `branch_key` of a `recheck` step (§10).
 > **v1.14:** an open socratic `kind = lesson` lesson with `branch_key = null` (rows before the lesson kind existed) belongs to a branch when all its skills (`skill_keys`, or the skills cited by its exercises when empty) belong to that one branch; otherwise it matches no lesson step (§9).
 > **v1.13:** first placement of a skill with no earlier diagnostic evidence (§7.4): a non-estimated skill takes `max(level, placement)` and `max(peak_level, placement)`; repeated diagnosis unchanged.
 > **v1.12:** `estimated` cleared by a promotion (§7.1) or a placement (§7.4), kept by a demotion (§7.3); branch `passed` (§4) and final assessment `passed` / `cooldown` (§3) from the assessment lessons; `start` answers `501 not_implemented` only for `via = chat` (§10).
@@ -120,7 +122,7 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - **No evidence** for `flashcard`, `checklist`, `prediction`, and for the integrated problem (it has no skill; its outcome lives only in the result of the final assessment, §7.8).
 - **`recall = guided`** if the answer comes after a re-prompt (`attempt_number` ≥ 2), or if the same session already contained an explanation of that skill (the explanation at the fourth error in a lesson, or an explanation by the Tutor in chat). Otherwise `unprompted`. Answers from surprise checks, branch assessments and final assessments are always `unprompted`, even when the same session contains an explanation of the skill.
 - **When lesson attempts write evidence (v1.6):** one evidence row per graded attempt, identified by `attempt_id`, written when the attempt gets its verdict: synchronous grading, a re-sent `pending` attempt, or the `grading` step of `lesson_completion`. A `pending` attempt writes nothing until it is graded, and an attempt never writes a second row. The evidence row's `created_at` is the attempt's `answered_at` (when the learner answered), clamped so it is never before the lesson's `created_at` and never after the time the row is written; a row written later (a retry, the completion sweep) keeps that time. Reason: answers given offline on different days keep their days for "a day apart" (§7.1), and a client clock cannot date an answer before its lesson existed or in the future. `source = follow_up` for an `open_answer` attempt with `attempt_number` ≥ 2 in a socratic lesson; `source = exercise` otherwise (closed exercises included, also on their second attempt, which is `guided`). Evidence is written in both modes, against the skill named by the exercise's `skill` field if it is an `active` skill of the Topic, whether the decomposition is confirmed or still `proposed`; an exercise without `skill`, or whose key matches no active skill, writes no evidence. Attempts on `surprise_check`, `diagnostic`, `branch_assessment` and `final_assessment` blocks follow their own rules (§7.4, §7.7, §7.8).
-- A surprise-check answer given in chat counts once per answer: its evidence row takes the id of the learner's chat answer.
+- A surprise-check answer given in chat counts once per answer: its evidence row `id` is the `id` of the learner's answer message in the chat (`chat.md` §6.2, `answer_message_id`). Its `created_at`, like that of a diagnostic answer given in chat, is the `created_at` of the learner's answer message, not the grading time, also when graded late (`chat.md` §6.2).
 - **`exercise_class`:** `closed` for `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`; `open` for `open_answer` and for answers in chat.
 - **`probe`:** `edge_case` and `teach_back` are the two proofs needed for level 5 (§7.2). They are produced by `open_answer` exercises with that `probe`, and by surprise checks.
 
@@ -150,16 +152,20 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - **Placement in chat** (adaptive, the Tutor chooses the next question):
   - medium question right → hard question: right **3**, wrong **2**;
   - medium question wrong → easy question: right **1**, wrong **0**.
+- In chat the plan is the lesson plan: medium first, then hard if right, easy if wrong. The same 2n − 12 rule of the lesson form applies: the last 2n − 12 skills get only the medium question. For n ≥ 12 every skill gets exactly one medium question, so a chat diagnostic may exceed 12 questions: the "12 questions" figure is not a hard stop in chat.
 - **Placement as a lesson** (fixed set: one medium and one hard question per skill):
   - both right **3**; only one right **2**; none right **0**.
 - `partial` counts as wrong for placement.
 - **First placement**: the skill has no diagnostic evidence from an earlier diagnosis. A skill with no answered question is not placed.
   - Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate). Unchanged.
   - Skill with `estimated = false`: `level = max(level, placement)` and `peak_level = max(peak_level, placement)`. A fresh skill takes its placement; a skill that already has progress is never lowered.
-- A placement, in chat or as a lesson, sets `estimated = false` on the skills it places.
+- In chat, an earlier diagnosis is one that placed the skill: a finished chat diagnostic session that placed it, or a completed lesson diagnostic.
+- A placement, in chat or as a lesson, sets `estimated = false` on the skills it places. In chat, a skill still `pending` at the end of the session keeps `estimated = true` until it is placed late.
 - **Repeated diagnosis** (any placement that is not the first one): `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
+- In chat, if the follow-up slot is `void`, the skill is placed on the medium question alone, as for a pending medium question (`chat.md` §6.5).
+- In chat, `level_changed_at` = `created_at` of the earliest passing diagnostic evidence of the session, which is also the diagnostic evidence that counts as the first check (otherwise the `created_at` of the last answer), set only when the level moves. Diagnostic evidence is written during the session without moving the level (`level_before == level_after`); the placement is applied at the end of the session. At the end the branch moves from `not_started` or `diagnosing` to `learning`.
 - `pass` evidences of the diagnosis count as **one** evidence toward the level after the placement.
-- A repeated diagnosis never raises a level by itself: two diagnostic evidences never form an independent pair; a diagnostic evidence can pair only with a later non-diagnostic one. The placement's `level_changed_at` equals the `created_at` of the diagnostic evidence that counts as the first check.
+- A repeated diagnosis never raises a level by itself: two diagnostic evidences never form an independent pair; a diagnostic evidence can pair only with a later non-diagnostic one.
 - Lesson form: 2 questions per skill, at most **12 questions per branch**. With more than 6 skills in a branch, the **2n − 12** skills with the highest `position` (n = number of skills in the branch) get only the medium question (7 skills → 2, 10 skills → 8); for them the placement is medium right → **2**, wrong → **0**.
 - Diagnosis is mandatory as the first step of every branch in socratic mode. It can be repeated, under the rule above. No explanation before the diagnosis is finished.
 
@@ -281,11 +287,14 @@ Checks of `start`, in this order; the first one that fails gives the answer:
 3. standard mode: a `kind` other than `final_assessment`, or a final assessment locked or in cooldown → `409 assessment_locked`;
 4. socratic mode: `kind` or `via` not offered by the next step → `409 not_next_step`;
 5. the step already has a `lesson_id` or `job_id` (§9) → `409 conflict`;
-6. temporary: `501 not_implemented` for `via = chat` (rule below);
-7. success: `202` (lesson) or `201` (chat).
+6. temporary: `501 not_implemented` in the cases of the rule below;
+7. `via = chat`: `409 session_active` if an open exam session exists (`diagnostic`, `assessment`, or a surprise session for a `recheck`, `chat.md` §6.1), before `via` is saved;
+8. success: `202` (lesson) or `201` (chat).
 
+- A refused start, at any of the checks above, writes nothing.
+- For a `recheck` step, `branch_key` in the body is the branch of the skill to recheck (§9).
 - In standard mode `start` accepts only `final_assessment`, when it is unlocked; otherwise `409 assessment_locked`.
-- **Temporary: `501 not_implemented`.** Until the diagnostic and assessment lessons and the Tutor sessions are wired, `start` with `via = chat` that passes all the checks above answers `501 not_implemented`, instead of the `201` chat result of the table. `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`). This rule is temporary and is removed when the Tutor flow is implemented.
+- **Temporary: `501 not_implemented`.** Until the remaining flows are wired, `start` that passes all the checks above answers `501 not_implemented`, instead of the `202` or `201` result of the table, in these cases: (a) `via = chat` with `kind` `branch_assessment` or `final_assessment`, until issue #40; (b) a `recheck` without `via = chat` (a recheck is a chat-only step). `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`); `via = chat` for `diagnostic` and for `recheck` (surprise session, `chat.md` §6.1) answers `201` with the `TutorSession`. The rule is temporary and is removed when those flows are implemented.
 
 ## 11. Errors
 

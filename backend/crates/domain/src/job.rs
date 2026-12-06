@@ -77,6 +77,9 @@ pub enum JobKind {
     /// Decompose a topic that existed before skills, assign its records and
     /// cards to the skills and estimate the levels (`skills.md` §7.5).
     SkillBackfill,
+    /// Grade again the chat answers a closed Tutor session left `pending`
+    /// (`chat.md` §6.5). One job per topic: it visits every closed session.
+    TutorGrading,
 }
 
 impl JobKind {
@@ -95,6 +98,7 @@ impl JobKind {
             Self::DocumentImport => "document_import",
             Self::SkillDecomposition => "skill_decomposition",
             Self::SkillBackfill => "skill_backfill",
+            Self::TutorGrading => "tutor_grading",
         }
     }
 }
@@ -114,6 +118,7 @@ impl FromStr for JobKind {
             "document_import" => Ok(Self::DocumentImport),
             "skill_decomposition" => Ok(Self::SkillDecomposition),
             "skill_backfill" => Ok(Self::SkillBackfill),
+            "tutor_grading" => Ok(Self::TutorGrading),
             other => Err(UnknownJobValue(other.to_owned())),
         }
     }

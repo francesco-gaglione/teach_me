@@ -57,6 +57,9 @@ impl IdGenerator for SeqIds {
     }
 }
 
+/// A change another request makes to the store, scripted by a test.
+pub type StoreHook = Box<dyn FnOnce(&mut Store) + Send>;
+
 /// Folders and topics share one store so cascade and counts behave like SQL.
 #[derive(Default)]
 pub struct Store {
@@ -100,6 +103,20 @@ pub struct Store {
     pub stale_evidence_writes: u32,
     /// How many next evidence `undo_review` calls fail (storage outage).
     pub fail_evidence_undos: u32,
+    /// Tutor sessions and their slots, with the user they belong to.
+    pub tutor_sessions: Vec<(UserId, domain::TutorSession)>,
+    pub tutor_slots: Vec<(UserId, domain::Slot)>,
+    /// Makes the next `create_slot` calls fail (storage outage).
+    pub fail_slot_writes: u32,
+    /// A session another request creates first: the next `create_session`
+    /// stores it instead of the caller's and answers `Conflict`.
+    pub race_winner: Option<domain::TutorSession>,
+    /// The next `slots` read abandons the open sessions first: another
+    /// request closed them between this caller's read and its write.
+    pub abandon_on_slots_reads: u32,
+    /// Runs once at the start of the next `update_session`: another request's
+    /// write landing between this caller's reads and its own write.
+    pub before_session_update: Option<StoreHook>,
 }
 
 /// A stored document with its pages.
@@ -1016,6 +1033,289 @@ fn move_topic(
             Ok(())
         }
         None => Err(RepositoryError::Conflict),
+    }
+}
+
+#[async_trait]
+impl domain::TutorSessionRepository for MemRepo {
+    async fn create_session(
+        &self,
+        user: UserId,
+        session: &domain::TutorSession,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, session.topic_id) {
+            return Err(RepositoryError::MissingParent);
+        }
+        if let Some(winner) = s.race_winner.take() {
+            s.tutor_sessions.push((user, winner));
+            return Err(RepositoryError::Conflict);
+        }
+        if s.tutor_sessions
+            .iter()
+            .any(|(_, x)| x.topic_id == session.topic_id && x.is_open())
+            && session.is_open()
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        s.tutor_sessions.push((user, session.clone()));
+        Ok(())
+    }
+
+    async fn get_session(
+        &self,
+        user: UserId,
+        id: domain::TutorSessionId,
+    ) -> Result<Option<domain::TutorSession>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        Ok(s.tutor_sessions
+            .iter()
+            .find(|(u, x)| *u == user && x.id == id)
+            .map(|(_, x)| x.clone()))
+    }
+
+    async fn open_session(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Option<domain::TutorSession>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        Ok(s.tutor_sessions
+            .iter()
+            .find(|(u, x)| *u == user && x.topic_id == topic && x.is_open())
+            .map(|(_, x)| x.clone()))
+    }
+
+    async fn update_session(
+        &self,
+        user: UserId,
+        session: &domain::TutorSession,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if let Some(hook) = s.before_session_update.take() {
+            hook(&mut s);
+        }
+        let row = s
+            .tutor_sessions
+            .iter_mut()
+            .find(|(u, x)| *u == user && x.id == session.id)
+            .ok_or(RepositoryError::NotFound)?;
+        // Same conditions as the SQL adapter.
+        let from_ok = if session.status == domain::TutorSessionStatus::Active {
+            row.1.status == domain::TutorSessionStatus::Preparing
+        } else {
+            row.1.is_open()
+        };
+        if !from_ok {
+            return Err(RepositoryError::Conflict);
+        }
+        row.1.status = session.status;
+        row.1.result.clone_from(&session.result);
+        row.1.finished_at = session.finished_at;
+        Ok(())
+    }
+
+    async fn update_finished_result(
+        &self,
+        user: UserId,
+        id: domain::TutorSessionId,
+        result: &domain::SessionResult,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let row = s
+            .tutor_sessions
+            .iter_mut()
+            .find(|(u, x)| *u == user && x.id == id)
+            .ok_or(RepositoryError::NotFound)?;
+        if row.1.status != domain::TutorSessionStatus::Finished
+            || !(row.1.for_recheck || row.1.mode == domain::TutorMode::Diagnostic)
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        row.1.result = Some(result.clone());
+        Ok(())
+    }
+
+    async fn touch_session(
+        &self,
+        user: UserId,
+        id: domain::TutorSessionId,
+        at: OffsetDateTime,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let row = s
+            .tutor_sessions
+            .iter_mut()
+            .find(|(u, x)| *u == user && x.id == id)
+            .ok_or(RepositoryError::NotFound)?;
+        if !row.1.is_open() {
+            return Err(RepositoryError::Conflict);
+        }
+        row.1.last_message_at = at;
+        Ok(())
+    }
+
+    async fn idle_sessions(
+        &self,
+        idle_before: OffsetDateTime,
+    ) -> Result<Vec<(UserId, domain::TutorSession)>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        let mut found: Vec<_> = s
+            .tutor_sessions
+            .iter()
+            .filter(|(_, x)| x.is_open() && x.last_message_at < idle_before)
+            .cloned()
+            .collect();
+        found.sort_by_key(|(_, x)| x.last_message_at);
+        Ok(found)
+    }
+
+    async fn sessions_to_settle(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        graded_since: OffsetDateTime,
+    ) -> Result<Vec<domain::TutorSession>, RepositoryError> {
+        use domain::{SlotKind, SlotStatus, TutorSessionStatus};
+        let s = self.0.lock().unwrap();
+        let mut found: Vec<_> = s
+            .tutor_sessions
+            .iter()
+            .filter(|(u, x)| {
+                *u == user
+                    && x.topic_id == topic
+                    && matches!(
+                        x.status,
+                        TutorSessionStatus::Finished | TutorSessionStatus::Abandoned
+                    )
+            })
+            .filter(|(_, x)| {
+                let mut slots = s.tutor_slots.iter().filter(|(_, l)| l.session_id == x.id);
+                slots.any(|(_, l)| l.status == SlotStatus::Pending)
+                    || s.tutor_slots.iter().any(|(_, l)| {
+                        l.session_id == x.id
+                            && l.status == SlotStatus::Graded
+                            && l.graded_at.is_some_and(|at| at >= graded_since)
+                            && matches!(l.plan.kind, SlotKind::Diagnostic | SlotKind::Surprise)
+                    })
+                    || (x.status == TutorSessionStatus::Finished
+                        && s.tutor_slots.iter().any(|(_, l)| {
+                            l.session_id == x.id
+                                && l.status == SlotStatus::Void
+                                && matches!(l.plan.kind, SlotKind::Diagnostic | SlotKind::Surprise)
+                        }))
+            })
+            .map(|(_, x)| x.clone())
+            .collect();
+        found.sort_by_key(|x| (x.created_at, x.id.as_uuid()));
+        Ok(found)
+    }
+
+    async fn topics_with_pending_slots(&self) -> Result<Vec<TopicId>, RepositoryError> {
+        use domain::{SlotStatus, TutorSessionStatus};
+        let s = self.0.lock().unwrap();
+        let mut found: Vec<TopicId> = s
+            .tutor_sessions
+            .iter()
+            .filter(|(_, x)| {
+                matches!(
+                    x.status,
+                    TutorSessionStatus::Finished | TutorSessionStatus::Abandoned
+                ) && s.tutor_slots.iter().any(|(_, l)| {
+                    l.session_id == x.id
+                        && l.status == SlotStatus::Pending
+                        && l.plan.skill_key.is_some()
+                })
+            })
+            .map(|(_, x)| x.topic_id)
+            .collect();
+        found.sort_by_key(domain::TopicId::as_uuid);
+        found.dedup();
+        Ok(found)
+    }
+
+    async fn create_slot(&self, user: UserId, slot: &domain::Slot) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.fail_slot_writes > 0 {
+            s.fail_slot_writes -= 1;
+            return Err(RepositoryError::Storage("slot write failed".into()));
+        }
+        if !s
+            .tutor_sessions
+            .iter()
+            .any(|(u, x)| *u == user && x.id == slot.session_id)
+        {
+            return Err(RepositoryError::MissingParent);
+        }
+        let same = |x: &domain::Slot| x.session_id == slot.session_id;
+        if s.tutor_slots
+            .iter()
+            .any(|(_, x)| same(x) && x.position == slot.position)
+        {
+            return Err(RepositoryError::Duplicate);
+        }
+        if s.tutor_slots
+            .iter()
+            .any(|(_, x)| same(x) && x.status == domain::SlotStatus::Open)
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        s.tutor_slots.push((user, slot.clone()));
+        Ok(())
+    }
+
+    async fn open_slot(
+        &self,
+        user: UserId,
+        session: domain::TutorSessionId,
+    ) -> Result<Option<domain::Slot>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        Ok(s.tutor_slots
+            .iter()
+            .find(|(u, x)| {
+                *u == user && x.session_id == session && x.status == domain::SlotStatus::Open
+            })
+            .map(|(_, x)| x.clone()))
+    }
+
+    async fn slots(
+        &self,
+        user: UserId,
+        session: domain::TutorSessionId,
+    ) -> Result<Vec<domain::Slot>, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.abandon_on_slots_reads > 0 {
+            s.abandon_on_slots_reads -= 1;
+            for (_, x) in s.tutor_sessions.iter_mut().filter(|(_, x)| x.is_open()) {
+                x.status = domain::TutorSessionStatus::Abandoned;
+                x.finished_at = Some(x.last_message_at);
+            }
+        }
+        let mut found: Vec<_> = s
+            .tutor_slots
+            .iter()
+            .filter(|(u, x)| *u == user && x.session_id == session)
+            .map(|(_, x)| x.clone())
+            .collect();
+        found.sort_by_key(|x| x.position);
+        Ok(found)
+    }
+
+    async fn update_slot(&self, user: UserId, slot: &domain::Slot) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let row = s
+            .tutor_slots
+            .iter_mut()
+            .find(|(u, x)| *u == user && x.id == slot.id)
+            .ok_or(RepositoryError::NotFound)?;
+        if !matches!(
+            row.1.status,
+            domain::SlotStatus::Open | domain::SlotStatus::Pending
+        ) {
+            return Err(RepositoryError::Conflict);
+        }
+        row.1 = slot.clone();
+        Ok(())
     }
 }
 
@@ -2903,6 +3203,23 @@ impl TokenIssuer for FakeTokens {
     fn temporary_password(&self) -> Secret {
         Secret::generated("temporary-password-0001")
     }
+}
+
+/// A job service over the in-memory repository, for the services that queue
+/// jobs as a side effect (the owner has a key).
+pub fn job_service(
+    repo: &Arc<MemRepo>,
+    events: Arc<dyn domain::TopicEventPublisher>,
+    clock: Arc<dyn domain::Clock>,
+) -> Arc<crate::JobService> {
+    Arc::new(crate::JobService::new(
+        repo.clone(),
+        repo.clone(),
+        events,
+        clock,
+        Arc::new(SeqIds::default()),
+        owner_keys(),
+    ))
 }
 
 /// Keys for the tests that call the model: the owner has one.

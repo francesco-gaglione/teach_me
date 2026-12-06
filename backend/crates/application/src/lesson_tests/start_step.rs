@@ -8,7 +8,9 @@ use domain::{
 
 use super::*;
 use crate::review_tests::FakeReviews;
-use crate::{NextStepService, StartOutcome, StepStarter};
+use crate::{
+    NextStepService, SkillEvidence, StartOutcome, StepStarter, SurpriseChecks, TutorSessionService,
+};
 
 const USER: UserId = UserId::OWNER;
 
@@ -16,6 +18,7 @@ struct Start {
     env: LessonEnv,
     starter: StepStarter,
     steps: Arc<NextStepService>,
+    sessions: Arc<TutorSessionService>,
 }
 
 fn key(s: &str) -> SkillKey {
@@ -51,11 +54,34 @@ async fn start_with(scripts: Vec<Vec<Step>>) -> Start {
         repo.clone(),
         env.f.clock.clone(),
     ));
+    let recorder = Arc::new(SkillEvidence::new(
+        repo.clone(),
+        repo.clone(),
+        env.f.clock.clone(),
+        Arc::new(SeqIds::default()),
+    ));
+    let sessions = Arc::new(TutorSessionService::new(
+        repo.clone(),
+        repo.clone(),
+        repo.clone(),
+        repo.clone(),
+        Arc::new(SurpriseChecks::new(
+            repo.clone(),
+            repo.clone(),
+            recorder,
+            env.f.clock.clone(),
+        )),
+        env.f.events.clone(),
+        env.f.clock.clone(),
+        Arc::new(SeqIds::default()),
+        crate::fakes::job_service(&repo, env.f.events.clone(), env.f.clock.clone()),
+    ));
     let starter = StepStarter::new(
         steps.clone(),
         Arc::new(env.lessons()),
         repo.clone(),
         repo.clone(),
+        sessions.clone(),
         env.f.clock.clone(),
     );
     let mut env = env;
@@ -72,6 +98,7 @@ async fn start_with(scripts: Vec<Vec<Step>>) -> Start {
         env,
         starter,
         steps,
+        sessions,
     };
     let at = datetime!(2026-11-29 10:00:00 UTC);
     let tree = super::generation::skill_tree();
@@ -326,46 +353,202 @@ async fn check_5_a_step_with_a_lesson_to_open_is_a_conflict() {
 }
 
 #[tokio::test]
-async fn check_6_chat_is_not_implemented_for_every_kind() {
-    // A fresh topic per case: a start that succeeds leaves a job behind.
-    for (kind, status) in [
-        (NextStepKind::Diagnostic, BranchStatus::NotStarted),
-        (
+async fn check_6_assessments_in_chat_and_a_recheck_as_a_lesson_are_not_implemented() {
+    // In chat the diagnostic and the recheck open a session (below); the
+    // assessments stay 501 until issue #40.
+    let s = start().await;
+    s.levels(4).await;
+    s.set_branch(BranchStatus::AssessmentReady).await;
+    let e = s
+        .refusal(action(
             NextStepKind::BranchAssessment,
-            BranchStatus::AssessmentReady,
-        ),
-    ] {
-        let s = start().await;
-        s.levels(if kind == NextStepKind::Diagnostic {
-            0
-        } else {
-            4
-        })
+            Some("main"),
+            Some(CheckVia::Chat),
+        ))
         .await;
-        s.set_branch(status).await;
-        let e = s
-            .refusal(action(kind, Some("main"), Some(CheckVia::Chat)))
-            .await;
-        assert!(matches!(e, AppError::NotImplemented), "{kind:?}: {e:?}");
-        assert_eq!(s.jobs_of_generation(), 0);
-        assert_eq!(s.last_via(), None);
-    }
-    // A recheck is a chat-only step, whatever `via` says.
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+    assert_eq!(s.jobs_of_generation(), 0);
+    assert_eq!(s.last_via(), None);
+    // A recheck is a chat-only step: with no `via` (a lesson) it is 501.
     let s = start().await;
     s.set_recheck_due().await;
     let step = s.steps.next(USER, s.env.f.topic).await.unwrap();
     assert_eq!(step.kind, NextStepKind::Recheck);
-    for via in [None, Some(CheckVia::Chat)] {
-        let e = s
-            .refusal(RequestedAction {
-                kind: NextStepKind::Recheck,
-                branch_key: step.branch_key.clone(),
-                via,
-            })
-            .await;
-        assert!(matches!(e, AppError::NotImplemented), "{e:?}");
-    }
+    let e = s
+        .refusal(RequestedAction {
+            kind: NextStepKind::Recheck,
+            branch_key: step.branch_key.clone(),
+            via: None,
+        })
+        .await;
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
     assert_eq!(s.jobs_of_generation(), 0);
+    assert_eq!(s.last_via(), None);
+    assert_eq!(s.stored_sessions().len(), 0);
+}
+
+#[tokio::test]
+async fn assessments_in_chat_stay_not_implemented_until_issue_40() {
+    let s = start().await;
+    s.levels(4).await;
+    s.set_branch(BranchStatus::Learning).await;
+    let e = s
+        .refusal(action(
+            NextStepKind::BranchAssessment,
+            Some("main"),
+            Some(CheckVia::Chat),
+        ))
+        .await;
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+    s.set_branch(BranchStatus::Passed).await;
+    let e = s
+        .refusal(action(
+            NextStepKind::FinalAssessment,
+            None,
+            Some(CheckVia::Chat),
+        ))
+        .await;
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+    assert_eq!(s.last_via(), None);
+    assert_eq!(s.stored_sessions().len(), 0);
+}
+
+// ------------------------------------------------------- chat sessions
+
+fn diagnostic_chat() -> RequestedAction {
+    action(NextStepKind::Diagnostic, Some("main"), Some(CheckVia::Chat))
+}
+
+impl Start {
+    fn stored_sessions(&self) -> Vec<domain::TutorSession> {
+        let s = self.env.f.repo.0.lock().unwrap();
+        s.tutor_sessions.iter().map(|(_, x)| x.clone()).collect()
+    }
+
+    fn stored_slots(&self) -> Vec<domain::Slot> {
+        let s = self.env.f.repo.0.lock().unwrap();
+        s.tutor_slots.iter().map(|(_, x)| x.clone()).collect()
+    }
+
+    /// Makes the first skill's recheck due: the step becomes a `recheck`.
+    async fn due_recheck(&self) -> SkillKey {
+        let branches = self
+            .env
+            .f
+            .repo
+            .branches(USER, self.env.f.topic)
+            .await
+            .unwrap();
+        let mut skill = branches.into_iter().flat_map(|b| b.skills).next().unwrap();
+        skill.recheck_due_at =
+            Some(domain::Clock::now(self.env.f.clock.as_ref()) - time::Duration::hours(1));
+        self.env
+            .f
+            .repo
+            .update_skill(USER, self.env.f.topic, &skill)
+            .await
+            .unwrap();
+        skill.key
+    }
+}
+
+fn recheck_chat() -> RequestedAction {
+    RequestedAction {
+        kind: NextStepKind::Recheck,
+        // The step carries the branch of the skill.
+        branch_key: Some(key("main")),
+        via: Some(CheckVia::Chat),
+    }
+}
+
+#[tokio::test]
+async fn a_diagnostic_in_chat_opens_a_diagnostic_session_for_the_branch() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let StartOutcome::Chat(session) = s.go(diagnostic_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_eq!(session.mode, domain::TutorMode::Diagnostic);
+    assert_eq!(session.branch_key, Some(key("main")));
+    assert_eq!(session.opened_from, domain::OpenedFrom::NextStep);
+    assert_eq!(session.status, domain::TutorSessionStatus::Active);
+    assert_eq!(s.stored_sessions(), vec![session]);
+    assert_eq!(s.last_via(), Some(CheckVia::Chat));
+    assert_eq!(s.jobs_of_generation(), 0);
+}
+
+#[tokio::test]
+async fn a_recheck_in_chat_opens_a_surprise_session_with_its_slot_on_the_skill() {
+    let s = start().await;
+    let skill = s.due_recheck().await;
+    let StartOutcome::Chat(session) = s.go(recheck_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_eq!(session.mode, domain::TutorMode::Surprise);
+    assert!(session.for_recheck);
+    assert_eq!(s.last_via(), Some(CheckVia::Chat));
+    let slots = s.stored_slots();
+    assert_eq!(slots.len(), 1);
+    let slot = &slots[0];
+    assert_eq!(slot.session_id, session.id);
+    assert_eq!(slot.plan.kind, domain::SlotKind::Surprise);
+    assert_eq!(slot.plan.skill_key, Some(skill));
+    assert_eq!(slot.status, domain::SlotStatus::Open);
+    assert_eq!(slot.question_text, None);
+    assert!(slot.plan.rubric.as_deref().is_some_and(|r| !r.is_empty()));
+}
+
+#[tokio::test]
+async fn an_open_exam_session_refuses_the_start_and_changes_nothing() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    s.go(diagnostic_chat()).await.unwrap();
+    // The same start again, and a recheck that would become the step.
+    let e = s.refusal(diagnostic_chat()).await;
+    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
+    assert_eq!(s.stored_sessions().len(), 1);
+    s.due_recheck().await;
+    let e = s.refusal(recheck_chat()).await;
+    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
+    assert_eq!(s.stored_sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_start_does_not_save_the_via() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    s.go(diagnostic_chat()).await.unwrap();
+    s.env
+        .f
+        .repo
+        .update_last_check_via(USER, s.env.f.topic, CheckVia::Lesson)
+        .await
+        .unwrap();
+    let e = s.refusal(diagnostic_chat()).await;
+    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
+    assert_eq!(s.last_via(), Some(CheckVia::Lesson));
+}
+
+#[tokio::test]
+async fn a_start_finishes_an_open_free_session_and_voids_nothing_it_did_not_ask() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let free = s
+        .sessions
+        .open(USER, s.env.f.topic, domain::OpenedFrom::AskAgent)
+        .await
+        .unwrap()
+        .session;
+    let StartOutcome::Chat(session) = s.go(diagnostic_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    let stored = s.stored_sessions();
+    assert_eq!(stored.len(), 2);
+    let old = stored.iter().find(|x| x.id == free.id).unwrap();
+    assert_eq!(old.status, domain::TutorSessionStatus::Finished);
+    assert!(old.finished_at.is_some());
+    assert_eq!(old.result.as_ref().unwrap().passed, None);
+    assert_eq!(session.status, domain::TutorSessionStatus::Active);
 }
 
 #[tokio::test]
@@ -417,7 +600,9 @@ async fn the_checks_run_in_the_order_of_the_contract() {
 #[tokio::test]
 async fn a_lesson_start_queues_the_generation_job_and_saves_the_via() {
     let s = start().await;
-    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
     assert_eq!(job.kind, JobKind::LessonGeneration);
     assert_eq!(job.topic_id, s.env.f.topic);
     assert_eq!(job.status, JobStatus::Queued);
@@ -516,7 +701,9 @@ async fn each_kind_queues_a_generation_job_with_its_kind_and_the_steps_branch() 
             let s = start().await;
             s.levels(level).await;
             s.set_branch(status).await;
-            let StartOutcome::Lesson(job) = s.go(action(step, sent, via)).await.unwrap();
+            let StartOutcome::Lesson(job) = s.go(action(step, sent, via)).await.unwrap() else {
+                panic!("a lesson start must answer with a job");
+            };
             assert_eq!(job.status, JobStatus::Queued);
             assert_eq!(s.queued_job().id, job.id);
             assert_eq!(
@@ -543,7 +730,10 @@ async fn a_standard_final_assessment_is_a_final_assessment_job_with_no_branch() 
                 Some(CheckVia::Lesson),
             ))
             .await
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("a lesson start must answer with a job");
+        };
         assert_eq!(
             Start::spec_of(&job),
             (domain::LessonKind::FinalAssessment, None),
@@ -560,7 +750,9 @@ async fn a_started_lesson_is_generated_as_a_socratic_one_and_stored_with_its_bra
         say(&socratic_doc(Some("stop")).to_string()),
     ])
     .await;
-    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
     assert!(s.env.runner().run_next().await.unwrap());
     let job = s.env.job(job.id);
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
@@ -599,7 +791,9 @@ async fn a_socratic_lesson_that_breaks_the_socratic_rules_fails_validation() {
         say(&bad),
     ])
     .await;
-    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
     assert!(s.env.runner().run_next().await.unwrap());
     let job = s.env.job(job.id);
     assert_eq!(job.status, JobStatus::Failed);
@@ -646,7 +840,9 @@ async fn the_surprise_check_is_picked_for_the_job_and_checked_by_the_validator()
     ])
     .await;
     s.levels(2).await;
-    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
     assert!(s.env.runner().run_next().await.unwrap());
     let job = s.env.job(job.id);
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
@@ -716,7 +912,9 @@ async fn a_surprise_skill_missing_from_the_tree_means_no_surprise_check_and_the_
         .expect("the picker finds a candidate");
     assert!(picked.skill_key.as_str().starts_with('g'), "{picked:?}");
     s.env.surprise = Some(checks);
-    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
     assert!(s.env.runner().run_next().await.unwrap());
     let job = s.env.job(job.id);
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
@@ -738,7 +936,10 @@ async fn a_diagnostic_reaches_the_generator_with_its_kind_and_is_stored_with_it(
     let StartOutcome::Lesson(job) = s
         .go(action(NextStepKind::Diagnostic, Some("main"), None))
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("a lesson start must answer with a job");
+    };
     assert!(s.env.runner().run_next().await.unwrap());
     let job = s.env.job(job.id);
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);

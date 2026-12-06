@@ -1,7 +1,7 @@
 //! Prompts embedded at compile time from `backend/prompts/` (owned by
 //! `llm-engineer`). Nothing is read at run time.
 
-use domain::ContentLanguage;
+use domain::{ContentLanguage, TutorMode};
 
 /// A role's prompts: the static system text, the per-topic template and the
 /// version written to the logs of every call.
@@ -13,7 +13,33 @@ pub struct TutorPrompts {
     pub tools: &'static str,
     /// JSON with the texts returned to the model as tool results.
     pub tool_results: &'static str,
+    /// The text of each session mode (`modes/*.md`), appended to the context
+    /// of a turn that has an open session.
+    pub modes: TutorModePrompts,
     pub version: &'static str,
+}
+
+/// One text per Tutor session mode (`chat.md` §6.4).
+#[derive(Debug, Clone, Copy)]
+pub struct TutorModePrompts {
+    pub interview: &'static str,
+    pub free: &'static str,
+    pub diagnostic: &'static str,
+    pub assessment: &'static str,
+    pub surprise: &'static str,
+}
+
+impl TutorModePrompts {
+    #[must_use]
+    pub const fn text(&self, mode: TutorMode) -> &'static str {
+        match mode {
+            TutorMode::Interview => self.interview,
+            TutorMode::Free => self.free,
+            TutorMode::Diagnostic => self.diagnostic,
+            TutorMode::Assessment => self.assessment,
+            TutorMode::Surprise => self.surprise,
+        }
+    }
 }
 
 impl TutorPrompts {
@@ -25,6 +51,13 @@ impl TutorPrompts {
             context_template: include_str!("../../../prompts/tutor/context.md"),
             tools: include_str!("../../../prompts/tutor/tools.json"),
             tool_results: include_str!("../../../prompts/tutor/tool_results.json"),
+            modes: TutorModePrompts {
+                interview: include_str!("../../../prompts/tutor/modes/interview.md"),
+                free: include_str!("../../../prompts/tutor/modes/free.md"),
+                diagnostic: include_str!("../../../prompts/tutor/modes/diagnostic.md"),
+                assessment: include_str!("../../../prompts/tutor/modes/assessment.md"),
+                surprise: include_str!("../../../prompts/tutor/modes/surprise.md"),
+            },
             version: include_str!("../../../prompts/tutor/VERSION"),
         }
     }

@@ -29,6 +29,7 @@ pub mod skills;
 pub mod socratic_seed;
 pub mod tutor;
 pub mod tutor_modes;
+pub mod tutor_session;
 
 /// What a role's run needs from the outside.
 pub struct Env {

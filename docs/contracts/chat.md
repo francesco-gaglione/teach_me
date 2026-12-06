@@ -1,6 +1,8 @@
 # Contratto: Chat con il Tutor ed eventi SSE
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.5** (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.7** (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> **v1.7:** end of a `recheck` surprise session when its slot is settled, with `pending_count` and the later `session_updated` (§6.1); repeated `grade_answer` returns the stored verdict and feedback, with no new evidence (§6.3); `summary` of `next_question` with `done: true` for surprise sessions (§6.3); internal slot fields and the claim rule (§6.2); `probe` wire names in `next_question` (§6.3); explicit empty result (§6.1); diagnostic `summary` of `next_question` with `done: true` (§6.3); `remaining` as an upper bound and one diagnostic slot per `next_question` call (§6.3); `reveal` false and `feedback` null on `grade_answer`, also on a replay (§6.3); result updated after the session is finished when a pending slot is graded (§6.1); retries of pending slots: `grade_answer` grades the turn's own answer first, then the older pending slots with the time left of the same 20-second budget, and `next_question` retries pending slots first, and `tutor_grading` is queued at session close with the attempt, void, budget and evidence rules, and the void of an answer longer than the chat message limit (§6.5); chat slot evidence (surprise and diagnostic) dated by the `created_at` of the learner's answer message, also when graded late (§6.2, `skills.md` §6); `request_lesson` refusals in socratic mode use the request_lesson-specific texts of `tool_results.json`, while the exam tools keep the common ones (§6.3). Known gap (issue #40): the slots of a finished session that is neither a `recheck` surprise nor `diagnostic` (assessment) do not get their `pending_count` updated yet. Known gap: if the turn in which `next_question` answered `done: true` for a diagnostic session fails and the person retries it, the session is already finished, so the retried turn runs without a session and the Tutor does not see the summary again; the stored placement and result are correct (§6.5).
+> **v1.6:** surprise mode in chat by the 48-hour rule of `skills.md` §7.7, with no stored field (§6.1); `diagnostic` and `surprise` slots in chat graded in `strict` mode with a rubric composed by the backend (§6.2); Tutor tool rules and `request_lesson` in socratic mode (§6.3); branch and final assessments in chat moved to issue #40 (§6); `session_id` null rule (§1); `interview` on a confirmed mission, `branch_key` of sessions, `opened_from = next_step` refused, finishing of the other open session, abandon rules and lazy idle abandon (§6.1).
 > **v1.5:** the slot of kind `integrated` carries `rubric_points` (2–6 strings, 1–200 characters, backend-only, passed to the Grader) instead of `rubric` (§6.2; `sdui.md` §11.4, `lessons.md` §6.4). Other kinds unchanged.
 > **v1.4:** Tutor sessions, modes and tools (new §6); `session_id` on `ChatMessage` (§1); `session_updated` event (§3).
 > **v1.3:** nuova parte `lesson_request` (lezione richiesta in chat, `lessons.md` §12).
@@ -29,7 +31,7 @@
 
 | Campo | Tipo | Note |
 |---|---|---|
-| `session_id` | string \| `null` | (v1.4) The `TutorSession` (§6) the message belongs to. `null` only for messages created before v1.4; every new message belongs to a session. |
+| `session_id` | string \| `null` | (v1.4) The `TutorSession` (§6) the message belongs to. `null` when the message was sent while the Topic had no open Tutor session (messages before v1.4, or an app that does not open sessions); otherwise the id of the Topic's open session at that turn. |
 | `role` | enum | `user` · `assistant`. (I messaggi di sistema e i tool call interni non sono esposti.) |
 | `status` | enum | `streaming` (risposta in generazione) · `complete` · `failed`. I messaggi `user` sono sempre `complete` |
 | `parts` | array | Contenuto ordinato. In v1 c'è solo `{"type": "text", "text": ...}`; si aggiungono parti native (es. `mission_proposal`; dalla v1.3 `lesson_request`, `lessons.md` §12; dalla v1.2 il suo snapshot della mission può avere `starting_point`, assente nei messaggi più vecchi: `mission.md` §8). L'app **ignora le parti di tipo sconosciuto** (le salta, non crasha). Un messaggio `streaming` contiene il testo accumulato fino a quel momento |
@@ -121,7 +123,9 @@ Il testo del Tutor usa il sottoinsieme di markdown definito in `docs/design/scre
 
 ## 6. Tutor sessions, modes and tools (v1.4)
 
-> Normative home of the Tutor modes and of the tools `tutor-tools-v5`. The source for `backend` and `prompts/tutor/tools.json`. Socratic mode: ADR 0022. Paths omit the `/api/v1` prefix.
+> Normative home of the Tutor modes and of the tools `tutor-tools-v7`. The source for `backend` and `prompts/tutor/tools.json`. Socratic mode: ADR 0022. Paths omit the `/api/v1` prefix.
+
+Branch and final assessments in chat (`assessment_preparation`, slots `branch`/`final_skill`/`integrated`): not wired yet, issue #40.
 
 ### 6.1 `TutorSession`
 
@@ -136,18 +140,21 @@ Il testo del Tutor usa il sottoinsieme di markdown definito in `docs/design/scre
 | `result` | `null` \| `{passed: bool\|null, level_changes: [{skill_key, from, to}], pending_count: int}` |
 
 - One chat per Topic is kept, with one turn at a time. `ChatMessage` gets `session_id` (§1). At most one session with `status` `active` or `preparing` per Topic. A `preparing` session is waiting for its `assessment_preparation` job (`jobs.md` §1): it becomes `active` when the job succeeds; if the job fails it is retried like any job (`jobs.md` §3) and the session stays `preparing`. A `preparing` session can be abandoned with `abandon`, like an active one.
+- `branch_key`: a `diagnostic` session carries the `branch_key` of the branch being diagnosed; a surprise session for a `recheck` carries no `branch_key`.
 
 Endpoints:
 - `POST /topics/{id}/tutor-sessions`, body `{"opened_from"}`. If an open exam session exists (`diagnostic`, `assessment`, or a surprise session started for a `recheck` next step (`skills.md` §9)), it answers `200` with that session, to resume it. Otherwise it creates the session and answers `201`, with the mode chosen by the backend:
-  - `interview` if the Topic has no mission;
-  - `surprise` if `opened_from = topic`, the Topic is socratic, `Topic.last_chat_surprise_at` (internal) is empty or older than 48 hours, and a candidate exists. After its single question the session continues in `free`;
+  - `interview` if the Topic has no **confirmed** mission;
+  - `surprise` if `opened_from = topic`, the Topic is socratic, no `surprise_check` evidence with `session_kind = chat` in the last 48 hours (`skills.md` §7.7), derived from the evidence with no stored field, and a candidate exists. After its slot is settled (End of a session, below) the session continues in `free` and stays `active`;
   - `free` in the other cases, always with `ask_agent` and `talk_to_tutor`.
 - `GET /topics/{id}/tutor-sessions/current` → `200 TutorSession` \| `404`.
-- `POST /topics/{id}/tutor-sessions/{session_id}/abandon` → `200 TutorSession`.
+- `POST /topics/{id}/tutor-sessions/{session_id}/abandon` → `200 TutorSession`. A session already `finished` or `abandoned` → `409 conflict`; a session id of another Topic or user → `404`. `finished_at` is also set when a session is abandoned (the abandon time).
+- `POST /topics/{id}/tutor-sessions` with `opened_from = next_step` → `422 validation_failed` (only `next-step/start` opens those sessions).
+- Creating a new session finishes the Topic's other open non-exam session (`interview`, `free`, and `surprise` not for a `recheck`) with the empty result `{passed: null, level_changes: [], pending_count: 0}`; its unanswered open slot becomes `void`; its `pending` slots stay `pending` and are graded by `tutor_grading` as at the end of any session.
 - Sessions `diagnostic` and `assessment`, and surprise sessions for a `recheck` next step, are created only by `POST /topics/{id}/next-step/start` (`skills.md` §10), which answers `409 session_active` if one already exists (`skills.md` §11).
 
 End of a session:
-- `finished` when `next_question` answers `done: true`. `abandoned` after 24 hours without messages, or with `abandon`.
+- `finished` when `next_question` answers `done: true`. A surprise session started for a `recheck` next step finishes when `grade_answer` settles its slot (graded or pending): the Tutor does not call `next_question` after a surprise answer. If the slot is `pending`, `result.pending_count` is `1` and the result is updated (`level_changes`, `pending_count`) when the slot is graded later, with `session_updated`. A diagnostic session finished with a `pending` slot has its result's `level_changes` and `pending_count` updated the same way when that slot is graded later. A plain surprise session continues in `free` after its slot is settled and stays `active`. `abandoned` after 24 hours without messages, or with `abandon`. The 24-hour idle abandon is applied lazily, when the Topic's session is read, opened, or a message is sent: there is no background sweep.
 - Abandoning does not cancel the evidence already recorded.
 - An abandoned diagnosis does not apply the placement: the next step stays the same.
 - An abandoned assessment is not passed, but does not start the cooldown if it had no wrong answers.
@@ -156,19 +163,35 @@ End of a session:
 
 `slot_id`, `session_id`, `kind` (`diagnostic` \| `branch` \| `final_skill` \| `integrated` \| `surprise`), `skill_key` (`null` for `integrated`), `difficulty`, `probe`, `prepared_text`, `rubric` (kinds other than `integrated`), `rubric_points` (kind `integrated` only: 2–6 strings, each 1–200 characters, backend-only, passed to the Grader; `sdui.md` §11.4, `lessons.md` §6.4), `question_text`, `status` (`open` \| `pending` \| `graded` \| `void`), `verdict`.
 
-### 6.3 Tools `tutor-tools-v5`
+For kinds `diagnostic` and `surprise` in chat, the `rubric` is composed by the backend from the skill's `description` and from what the slot's `probe` checks (no LLM call to prepare it); the Grader grades them in its `strict` mode with the `question_text` sent by the Tutor. Kinds `branch`, `final_skill` and `integrated` in chat (assessments) are moved to issue #40.
+
+Internal slot fields also: `position`; `asked_at` (first hand-out by `next_question`; an answer counts only if written after it); `answer_message_id`; `feedback` (stored with the verdict); `retry_count`; `graded_at`. A slot is claimed by the first grading that stores its verdict; only that grading writes the evidence (`skills.md` §6). For chat slots of kinds `surprise` and `diagnostic`, the evidence is dated by the `created_at` of the learner's answer message (`answer_message_id`, written by the server), not by the grading time, also when the slot is graded late.
+
+### 6.3 Tools `tutor-tools-v7`
 
 - `next_question {}` → `{slot_id, kind, skill: {key, name, description} | null, difficulty, probe, prepared_text, remaining, done, summary}`.
   - `difficulty` is non-null only for `diagnostic`; `prepared_text` only for `integrated`; `summary` only with `done: true`.
+  - `probe` takes the wire names `standard` | `edge_case` | `teach_back`.
+  - With `done: true`, `slot_id` is `null`. `summary` for a surprise session is `{"graded": int, "pending": int}`; the `summary` of a diagnostic session is `{"levels": {skill_key: int}, "under_evaluation": [skill_key]}`: `levels` are the stored levels after placement; `under_evaluation` lists the skills whose slots are still `pending`.
   - Idempotent while the slot is `open`.
+- `remaining` is the number of questions after the open one: an upper bound (a skill's follow-up question always counts).
+- Diagnostic slots are created one per `next_question` call.
 - `grade_answer {slot_id, question_text}` (`question_text` 1–1200) → `{verdict: correct|partial|incorrect|pending, reveal, follow_up_allowed, feedback}`.
   - The answer is the person's last message; the attempt is a side effect.
   - `reveal = false` in `diagnostic`; `true` in `assessment` and `surprise`. `follow_up_allowed` is always `false`. `feedback` is `null` if `reveal = false`.
+  - A repeated call for the same answer (retry of a failed turn) returns the stored `verdict` and `feedback`, without grading again and without recording new evidence. In `diagnostic`, `reveal` is `false` and `feedback` is `null` on a replay too. The Grader feedback is stored on the slot.
 - `request_lesson`: schema unchanged (`mission.md` §6).
 
 Refusal codes (normative here; their text is in `prompts/tutor/tool_results.json`): `not_allowed_in_mode`, `not_next_step`, `skills_not_confirmed`, `slot_not_open`, `one_per_turn`.
 
 - At most one `next_question` and one `grade_answer` per turn. The existing rule stays: `request_lesson` and the mission tools are never in the same turn (`mission.md` §6, `lessons.md` §12).
+
+**Tool rules (v1.6):**
+- Every tool of `tools.json` is offered in every mode (the tool list is part of the cached prompt prefix and stays stable); the backend enforces §6.4 by answering `not_allowed_in_mode`.
+- `one_per_turn` is spent only by a call that passes the mode check and the input validation; a call refused with `invalid_input_shape`/validation problems or `not_allowed_in_mode` does not spend it.
+- Successful results of `next_question` and `grade_answer` are the contract JSON above; refusals and errors use the texts of `prompts/tutor/tool_results.json` (`is_error: true`).
+- The pending question shown in the Tutor context is rendered once at the start of each turn; it is not refreshed between tool rounds of the same turn (the tool results already carry the new slot).
+- `request_lesson` in socratic mode applies the same checks as `POST /topics/{id}/lessons` (`lessons.md` §3): `skills_not_confirmed` when the decomposition is not confirmed, `not_next_step` when the next step is not `lesson`; nothing is queued. Its refusals use the request_lesson-specific texts of `prompts/tutor/tool_results.json` (keys `request_lesson.skills_not_confirmed` and `request_lesson.not_next_step`); the internal case "no active skill" (all confirmed skills retired) also maps to `not_next_step`. The exam tools (`next_question`, `grade_answer`) keep the common texts. Standard mode unchanged.
 
 ### 6.4 Modes and allowed tools
 
@@ -179,10 +202,17 @@ Refusal codes (normative here; their text is in `prompts/tutor/tool_results.json
 ### 6.5 Pending answers
 
 - A `grade_answer` taking more than 20 seconds leaves the slot `pending`, and the Tutor continues.
-- The backend retries at each following `next_question` and `grade_answer`; at the end of the session it queues `tutor_grading` (`jobs.md` §1).
+- The backend retries pending slots: `grade_answer` grades the turn's own answer first, then retries the older pending slots of the session with the time left of the same 20-second budget; `next_question` retries the pending slots first. When the session closes with pending slots that have a skill, it queues `tutor_grading` (`jobs.md` §1); pending slots without a skill are not covered yet (issue #40).
 - Diagnosis: if the medium-difficulty question (difficulty = medium) is `pending`, `next_question` moves to another skill and returns to it once graded. If it is still `pending` at the end of the branch, the skill is placed on the medium-difficulty question alone, once it is graded (correct → 2, wrong → 0), and `summary` reports it as under evaluation.
 - Assessment: `result.passed` stays `null` while `pending_count > 0`.
-- If `tutor_grading` fails after its retries, the slot becomes `void` (no evidence). An assessment with a `void` slot is not passed and does not start the cooldown.
+- Known gap (issue #40): the slots of a finished session that is neither a `recheck` surprise nor `diagnostic` (assessment) do not get their `pending_count` updated yet.
+- Known gap: if the turn in which `next_question` answered `done: true` for a diagnostic session fails and the person retries it, the session is already finished, so the retried turn runs without a session and the Tutor does not see the summary again; the stored placement and result are correct.
+- `tutor_grading` (one active job per Topic, visiting every closed session of the Topic that has work): each pending slot gets up to 3 real grading attempts per job run, 30 s apart, each with its own 90 s Grader deadline. After the third failure the slot becomes `void`, `pending_count` is recomputed and `session_updated` is emitted. A `void` diagnostic follow-up places the skill on the medium-difficulty question alone; a `void` medium-difficulty question leaves the skill unplaced (estimated).
+- A slot whose answer message no longer exists is `void` at once.
+- A pending slot whose answer is longer than the chat message limit (§2, `Invio di un messaggio`) becomes `void` at once.
+- A missing or rejected LLM key or spent provider credit is not an attempt and does not increment `retry_count`: the slots stay `pending` and the job fails with the matching code (`jobs.md` §2), to be retried by the owner. An exhausted daily budget is checked only when the runner starts the `tutor_grading` job (`llm_budget_exceeded`, `jobs.md` §2); a job already `running` is not stopped by it.
+- `tutor_grading` also restores the evidence missing for graded slots.
+- An assessment with a `void` slot is not passed and does not start the cooldown.
 
 ### 6.6 Tutor errors
 

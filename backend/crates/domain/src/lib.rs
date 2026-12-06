@@ -19,6 +19,7 @@ pub mod lesson;
 pub mod mission;
 pub mod next_step;
 pub mod pagination;
+pub mod placement;
 pub mod ports;
 pub mod preference;
 pub mod resource;
@@ -26,6 +27,7 @@ pub mod secret;
 pub mod skill;
 pub mod surprise;
 pub mod topic;
+pub mod tutor_session;
 pub mod user;
 pub mod validation;
 
@@ -63,7 +65,7 @@ pub use folder::{Folder, FolderCursor, FolderName, FolderSummary, NewFolder};
 pub use ids::{
     AttemptId, ClipId, ComponentRequestId, DocumentId, EvidenceId, FolderId, GlossaryTermId, JobId,
     LearningRecordId, LessonId, MessageId, PreferenceId, ResourceId, ReviewCardId, ReviewLogId,
-    SessionId, TopicId, UserId, parse_uuid,
+    SessionId, SlotId, TopicId, TutorSessionId, UserId, parse_uuid,
 };
 pub use job::{
     Job, JobCursor, JobError, JobErrorCode, JobKind, JobProgress, JobResult, JobRuleError,
@@ -107,6 +109,10 @@ pub use next_step::{
     final_availability, next_step,
 };
 pub use pagination::{Page, PageRequest};
+pub use placement::{
+    DIAGNOSTIC_PROBE, Placement, next_question as next_diagnostic_question, placed_levels,
+    placement as diagnostic_placement, questions_left as diagnostic_questions_left,
+};
 pub use ports::llm;
 pub use ports::{
     AttemptEvidence, AttemptRepository, AudioQueue, ChatRepository, ClipRepository, ClipStore,
@@ -117,7 +123,7 @@ pub use ports::{
     ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
     SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
     SpeechSynthesizer, StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher,
-    TopicRepository, UserRepository,
+    TopicRepository, TutorSessionRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{
@@ -133,6 +139,12 @@ pub use surprise::{SURPRISE_GAP, chat_surprise_due, surprise_candidate, surprise
 pub use topic::{
     CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicMode,
     TopicRuleError, TopicState, TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,
+};
+pub use tutor_session::{
+    AssessmentKind, Difficulty, LevelChange, OpenedFrom, RUBRIC_MAX_CHARS, RUBRIC_POINT_MAX_CHARS,
+    RUBRIC_POINTS_MAX, RUBRIC_POINTS_MIN, SESSION_IDLE_LIMIT, SessionResult, Slot, SlotKind,
+    SlotPlan, SlotStatus, SlotVerdict, TutorMode, TutorRuleError, TutorSession, TutorSessionStatus,
+    UnknownTutorValue,
 };
 pub use user::{
     DisplayName, NewUser, Password, SealedSecret, Session, StoredPasswordHash, TokenDigest, User,

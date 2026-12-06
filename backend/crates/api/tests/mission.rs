@@ -1103,7 +1103,8 @@ async fn the_tutor_requests_a_lesson_and_the_message_points_to_the_job() {
     ])
     .await;
     let topic = app.topic().await;
-    sqlx::query("UPDATE topics SET state = 'ready' WHERE id = ?")
+    // Standard mode: a socratic topic needs a confirmed skill map first.
+    sqlx::query("UPDATE topics SET state = 'ready', tutoring_mode = 'standard' WHERE id = ?")
         .bind(&topic)
         .execute(&app.pool)
         .await

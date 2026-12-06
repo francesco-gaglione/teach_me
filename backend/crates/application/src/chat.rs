@@ -10,9 +10,9 @@ use domain::llm::{
 use domain::{
     ChatCursor, ChatErrorCode, ChatMessage, ChatRepository, ChatRuleError, Clock, ContentLanguage,
     DocumentRepository, IdGenerator, LessonId, LessonRepository, MessageError, MessageId,
-    MessageText, Mission, MissionRepository, Page, PageRequest, Preference, PreferenceRepository,
-    RepositoryError, Secret, Topic, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId,
-    TopicRepository, UserId, has_active_turn,
+    MessageRole, MessageText, Mission, MissionRepository, Page, PageRequest, Preference,
+    PreferenceRepository, RepositoryError, Secret, Topic, TopicEvent, TopicEventPayload,
+    TopicEventPublisher, TopicId, TopicRepository, UserId, has_active_turn,
 };
 use time::OffsetDateTime;
 use tokio::time::Instant;
@@ -23,13 +23,17 @@ use crate::context::{
     assemble_tutor_request,
 };
 use crate::error::{AppError, ConflictReason};
+use crate::exam_tools::ExamTools;
 use crate::lessons::LessonService;
 use crate::llm_keys::{LlmKeys, with_key};
+use crate::next_step::NextStepService;
 use crate::paging::paginate;
 use crate::prompts::TutorPrompts;
 use crate::time_util::now_millis;
+use crate::tutor_mode::ModeSections;
+use crate::tutor_sessions::TutorSessionService;
 use crate::tutor_tools::{
-    Proposal, ToolAbort, ToolCall, ToolKit, TurnState, TutorTools, loggable_tool_name,
+    Proposal, ToolAbort, ToolCall, ToolKit, TurnSession, TurnState, TutorTools, loggable_tool_name,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +95,8 @@ struct Inner {
     /// Needed only to check the `lesson_id` of a message.
     lessons: Option<Arc<dyn LessonRepository>>,
     documents: Option<Arc<dyn DocumentRepository>>,
+    /// Without it messages belong to no session.
+    sessions: Option<Arc<TutorSessionService>>,
 }
 
 impl ChatService {
@@ -137,6 +143,7 @@ impl ChatService {
                 keys,
                 lessons: None,
                 documents: None,
+                sessions: None,
             }),
         }
     }
@@ -161,12 +168,46 @@ impl ChatService {
         self
     }
 
+    /// Lets `request_lesson` apply the learning path of socratic topics, as
+    /// `POST /topics/{id}/lessons` does.
+    #[must_use]
+    pub fn with_next_step(mut self, next_step: Arc<NextStepService>) -> Self {
+        let wired = Arc::get_mut(&mut self.inner).map(|inner| inner.tools.set_next_step(next_step));
+        debug_assert!(
+            wired.is_some(),
+            "with_next_step must be called before the service is shared"
+        );
+        self
+    }
+
+    /// The implementation of `next_question` and `grade_answer`.
+    #[must_use]
+    pub fn with_exam_tools(mut self, exam: Arc<dyn ExamTools>) -> Self {
+        let wired = Arc::get_mut(&mut self.inner).map(|inner| inner.tools.set_exam_tools(exam));
+        debug_assert!(
+            wired.is_some(),
+            "with_exam_tools must be called before the service is shared"
+        );
+        self
+    }
+
     /// Lets the Tutor see the topic's uploaded documents.
     #[must_use]
     pub fn with_documents(mut self, documents: Arc<dyn DocumentRepository>) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.documents = Some(documents);
         }
+        self
+    }
+
+    /// Lets messages belong to the topic's open Tutor session.
+    #[must_use]
+    pub fn with_sessions(mut self, sessions: Arc<TutorSessionService>) -> Self {
+        let wired = Arc::get_mut(&mut self.inner).map(|inner| inner.sessions = Some(sessions));
+        debug_assert!(
+            wired.is_some(),
+            "with_sessions must be called before the service is shared"
+        );
         self
     }
 
@@ -216,6 +257,8 @@ impl ChatService {
         lesson_id: Option<LessonId>,
     ) -> Result<SentTurn, AppError> {
         let inner = &self.inner;
+        // `user` is shadowed below by the message.
+        let owner = user;
         let mut topic = inner.require_topic(user, topic_id).await?;
         let text = MessageText::parse(text.unwrap_or_default()).map_err(AppError::validation)?;
         let note = match lesson_id {
@@ -249,10 +292,20 @@ impl ChatService {
             return Err(AppError::Conflict(ConflictReason::TurnInProgress));
         }
 
+        // An idle session is abandoned here, so a message after 24 h is not
+        // added to it. No open session: the message belongs to none.
+        let session = match &inner.sessions {
+            Some(sessions) => sessions.live_session(owner, topic_id).await?,
+            None => None,
+        };
         let now = now_millis(inner.clock.as_ref());
-        let user = ChatMessage::user(MessageId::new(inner.ids.new_id()), topic_id, text, now);
-        let assistant =
+        let mut user = ChatMessage::user(MessageId::new(inner.ids.new_id()), topic_id, text, now);
+        let mut assistant =
             ChatMessage::assistant_streaming(MessageId::new(inner.ids.new_id()), topic_id, now);
+        if let Some(session) = &session {
+            user = user.in_session(session.id);
+            assistant = assistant.in_session(session.id);
+        }
         inner
             .messages
             .insert_turn(&user, &assistant)
@@ -262,6 +315,11 @@ impl ChatService {
                 RepositoryError::MissingParent | RepositoryError::NotFound => AppError::NotFound,
                 other => other.into(),
             })?;
+        // After the turn is stored, and never failing: an early return from
+        // here would leave a `streaming` reply with no worker.
+        if let (Some(sessions), Some(session)) = (&inner.sessions, &session) {
+            sessions.touch(owner, session.id).await;
+        }
         let (mut user, mut assistant) = (user, assistant);
         inner.announce(&mut user, now).await;
         inner.announce(&mut assistant, now).await;
@@ -571,6 +629,62 @@ impl Inner {
         }
     }
 
+    /// A document list that cannot be read is not worth failing the reply.
+    async fn load_documents(&self, topic: &Topic) -> Vec<domain::DocumentView> {
+        match &self.documents {
+            Some(repo) => repo.list(topic.id).await.unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "cannot load the documents for the Tutor");
+                Vec::new()
+            }),
+            None => Vec::new(),
+        }
+    }
+
+    /// The open session the message belongs to, if it is still open: a retry
+    /// can come after the session was abandoned, and then no session rules
+    /// apply. Gives the sections for the context and what the tools need.
+    async fn session_of_turn(
+        &self,
+        topic: &Topic,
+        message: &ChatMessage,
+        history: &[ChatMessage],
+    ) -> Result<(Option<ModeSections>, Option<TurnSession>), Outcome> {
+        let (Some(sessions), Some(id)) = (&self.sessions, message.session_id) else {
+            return Ok((None, None));
+        };
+        // The person's message of this turn: the answer, if there is a question.
+        let person = history.iter().find(|m| m.role == MessageRole::User);
+        let view = sessions
+            .turn_view(topic.user_id, id, person.map(|m| m.id))
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "cannot load the Tutor session of the turn");
+                internal_failure(topic.language)
+            })?;
+        let Some(view) = view else {
+            return Ok((None, None));
+        };
+        // A surprise question is created with the session, before it is
+        // asked: it counts as asked when `next_question` handed it out before
+        // this message was written. A message at or before that instant is not
+        // an answer: it is what the person wrote while the question was being
+        // prepared, or a retry of the turn that prepared it.
+        let asked = view
+            .open_slot
+            .as_ref()
+            .and_then(|s| s.asked_at)
+            .zip(person)
+            .is_some_and(|(at, m)| at < m.created_at);
+        let sections = view.sections(asked);
+        let answer = person.map(|m| m.id);
+        let turn_session = TurnSession {
+            session: view.session,
+            mode: view.mode,
+            answer,
+        };
+        Ok((Some(sections), Some(turn_session)))
+    }
+
     /// Mission, draft and preferences as they are when the turn starts. They
     /// are not refreshed inside the tool loop: the tool results already tell
     /// the model what changed, and a stable context keeps the prompt cache.
@@ -622,13 +736,12 @@ impl Inner {
             Ok(c) => c,
             Err(outcome) => return outcome,
         };
-        // A document list that cannot be read is not worth failing the reply.
-        let documents = match &self.documents {
-            Some(repo) => repo.list(topic.id).await.unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "cannot load the documents for the Tutor");
-                Vec::new()
-            }),
-            None => Vec::new(),
+        let documents = self.load_documents(topic).await;
+        // Read once, like the rest of the context: the sections are not
+        // refreshed between tool rounds (`chat.md` §6.3).
+        let (sections, turn_session) = match self.session_of_turn(topic, message, &history).await {
+            Ok(s) => s,
+            Err(outcome) => return outcome,
         };
         let context = TutorContext {
             confirmed: confirmed.as_ref(),
@@ -636,6 +749,7 @@ impl Inner {
             preferences_newest_first: &preferences,
             lesson,
             documents: &documents,
+            session: sections.as_ref(),
         };
         let tools = if self.llm.capabilities(LlmRole::Tutor).tools {
             self.tools.definitions()
@@ -644,11 +758,8 @@ impl Inner {
         };
 
         let mut carried: Vec<LlmMessage> = Vec::new();
-        let mut turn = TurnState {
-            started_at: message.created_at,
-            mission_tool_done: false,
-            lesson_requested: false,
-        };
+        let mut turn = TurnState::new(message.created_at);
+        turn.session = turn_session;
         let mut iterations = 0;
         let mut last_flush = Instant::now();
         loop {

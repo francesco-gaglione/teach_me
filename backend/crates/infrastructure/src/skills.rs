@@ -582,7 +582,7 @@ const fn class_str(c: ExerciseClass) -> &'static str {
     }
 }
 
-const fn probe_str(p: Probe) -> &'static str {
+pub(crate) const fn probe_str(p: Probe) -> &'static str {
     match p {
         Probe::Standard => "standard",
         Probe::EdgeCase => "edge_case",

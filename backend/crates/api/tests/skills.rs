@@ -868,12 +868,9 @@ async fn start_refuses_what_is_not_the_next_step_and_what_is_not_built_yet() {
         let r = f.start(body).await;
         assert_error(&r, StatusCode::CONFLICT, "not_next_step");
     }
-    // A diagnostic that is the step: the chat is not built yet, the lesson is.
+    // A diagnostic that is the step: as a lesson it queues a job; in chat it
+    // opens a session (tests/tutor_sessions.rs).
     f.branch_status(domain::BranchStatus::NotStarted).await;
-    let r = f
-        .start(json!({"kind": "diagnostic", "branch_key": "main", "via": "chat"}))
-        .await;
-    assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
     let r = f
         .start(json!({"kind": "diagnostic", "branch_key": "main", "via": "lesson"}))
         .await;

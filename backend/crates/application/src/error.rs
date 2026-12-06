@@ -125,6 +125,10 @@ pub enum ConflictReason {
     AssessmentLocked,
     /// The next step already has a lesson to open or a job to follow.
     StepInProgress,
+    /// An exam session (diagnostic, assessment, recheck surprise) is open.
+    SessionActive,
+    /// The session is already finished or abandoned.
+    SessionClosed,
 }
 
 impl AppError {

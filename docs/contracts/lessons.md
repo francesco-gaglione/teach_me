@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.16** (2026-12-06).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.17** (2026-12-06).
+> **v1.17:** in socratic mode the Tutor's `request_lesson` tool applies the same checks as `POST /topics/{id}/lessons` (`skills_not_confirmed`, `not_next_step`) and answers with refusal texts instead of HTTP errors (§3, `chat.md` §6.3). Additive change.
 > **v1.16:** a `kind = lesson` lesson generated for a lesson step carries the step's `branch_key`, and generation trains only skills of that branch: the Planner receives the branch (§4).
 > **v1.15:** `LearningRecord.skill_key` is checked by the backend: `null` or the key of an `active` skill of the Topic; when the cited exercises have a `skill`, one of their skills (§2, §6.3).
 > **v1.14:** `assessment_result` is `null` until the `assessing` step succeeds, then `{status: passed|failed, failed_skill_keys, integrated_passed}` (no `pending`) (§2, §6); an unanswered assessment question counts as failed, and only the first attempt of each block counts (§6).
@@ -207,6 +208,8 @@ Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiorn
 `POST /topics/{id}/lessons` non ha corpo (un corpo vuoto o `{}` è accettato). Il job `lesson_generation` corrente è il primo con quel `kind` di `GET /topics/{id}/jobs` (`jobs.md` §3); il retry di un job fallito è quello di `jobs.md`.
 
 (v1.10) In socratic mode, `POST /topics/{id}/lessons` answers `409 skills_not_confirmed` if the decomposition is not confirmed, and `409 not_next_step` if the next step is not `lesson` (`api-conventions.md` §7; `skills.md` §10). It remains for `kind = lesson`. The kinds `diagnostic`, `branch_assessment` and `final_assessment` are created only by `POST /topics/{id}/next-step/start` with `via = lesson` (`skills.md` §10).
+
+(v1.17) In socratic mode, the Tutor's `request_lesson` tool applies the same checks (`skills_not_confirmed`, `not_next_step`) and answers with refusal texts instead of HTTP errors; nothing is queued (`chat.md` §6.3).
 
 ### 3.1 `LessonView`
 

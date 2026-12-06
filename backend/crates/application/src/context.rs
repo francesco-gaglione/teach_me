@@ -9,6 +9,7 @@ use domain::{
 
 use crate::document_context::documents_index;
 use crate::prompts::{DocumentsSection, TemplateError, TutorPrompts, render_with_documents};
+use crate::tutor_mode::{ModeSections, append_mode_sections};
 
 /// How many stored messages the caller should fetch (newest first) to let the
 /// assembler decide whether older ones were left out. One more than is used.
@@ -64,6 +65,10 @@ pub struct TutorContext<'a> {
     /// The topic's uploaded documents, so the Tutor can ask which parts to
     /// study. Only the ready ones are shown.
     pub documents: &'a [DocumentView],
+    /// The sections of the turn's open session (`chat.md` §6.4), rendered once
+    /// when the turn starts. `None`: the request is the one of a turn without
+    /// a session.
+    pub session: Option<&'a ModeSections>,
 }
 
 /// Which lesson a chat turn is about.
@@ -158,6 +163,25 @@ pub(crate) fn render_preferences_section(newest_first: &[Preference]) -> String 
     lines.join("\n")
 }
 
+/// What `tutor/context.md` has no placeholder for, appended in code: the
+/// lesson the question comes from, then the sections of the session.
+fn append_turn_sections(prompts: &TutorPrompts, context: String, ctx: &TutorContext<'_>) -> String {
+    // One line per fact, titles flattened (they are data, not instructions).
+    let context = match ctx.lesson {
+        Some(l) => format!(
+            "{context}\n\n## Lezione da cui nasce la domanda\nLezione {}: \"{}\"\nObiettivo: {}",
+            l.number,
+            one_line(&l.title),
+            one_line(&l.objective)
+        ),
+        None => context,
+    };
+    match ctx.session {
+        Some(sections) => append_mode_sections(prompts, &context, sections),
+        None => context,
+    }
+}
+
 /// Builds the request for answering the conversation as it stands.
 ///
 /// `history_newest_first` is what the repository returned. Left out: messages
@@ -249,17 +273,7 @@ pub fn assemble_tutor_request(
         &DocumentsSection(index.as_deref()),
     )?;
 
-    // Appended in code: `tutor/context.md` has no placeholder for it. One
-    // line per fact, titles flattened (they are data, not instructions).
-    let context = match mission.lesson {
-        Some(l) => format!(
-            "{context}\n\n## Lezione da cui nasce la domanda\nLezione {}: \"{}\"\nObiettivo: {}",
-            l.number,
-            one_line(&l.title),
-            one_line(&l.objective)
-        ),
-        None => context,
-    };
+    let context = append_turn_sections(prompts, context, mission);
 
     let mut request = LlmRequest::new(LlmRole::Tutor, "tutor.chat");
     request.system = vec![
@@ -405,6 +419,52 @@ mod tests {
         assert!(a.system[1].text.contains("\"Rust\""));
         assert!(a.system[1].text.contains("Stato: new"));
         assert!(b.system[1].text.contains("Stato: interviewing"));
+    }
+
+    /// The layout of a turn with no session, as it was before the sessions
+    /// existed (`git show HEAD:.../context.rs`): the rendered template, then
+    /// the lesson note when there is one, and nothing else.
+    #[test]
+    fn a_turn_without_a_session_keeps_the_layout_it_had_before_sessions() {
+        let prompts = TutorPrompts {
+            system: "SYS",
+            context_template: "T={{topic_title}}|{{topic_state}}|{{history_note}}|{{content_language}}|{{mission_section}}|{{documents_section}}|{{preferences_section}}",
+            ..TutorPrompts::embedded()
+        };
+        let history = newest_first(vec![user(1, "ciao")]);
+        let render = |lesson: Option<&LessonNote>| {
+            let ctx = TutorContext {
+                lesson,
+                ..TutorContext::default()
+            };
+            assemble_tutor_request(
+                &prompts,
+                &topic("Rust", TopicState::Interviewing),
+                &ctx,
+                &history,
+                BIG,
+            )
+            .unwrap()
+            .system[1]
+                .text
+                .clone()
+        };
+        let plain = render(None);
+        assert_eq!(
+            plain,
+            "T=Rust|interviewing||italiano|Nessuna mission confermata e nessuna bozza.|Nessuno.|Nessuna."
+        );
+        let note = LessonNote {
+            number: 3,
+            title: "Ownership\nbasics".to_owned(),
+            objective: "Spiegare il move".to_owned(),
+        };
+        assert_eq!(
+            render(Some(&note)),
+            format!(
+                "{plain}\n\n## Lezione da cui nasce la domanda\nLezione 3: \"Ownership basics\"\nObiettivo: Spiegare il move"
+            )
+        );
     }
 
     #[test]

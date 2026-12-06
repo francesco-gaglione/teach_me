@@ -23,6 +23,7 @@ use crate::mission::MissionDto;
 use crate::preferences::PreferenceDto;
 use crate::state::AppState;
 use crate::topics::TopicDto;
+use crate::tutor_sessions::TutorSessionDto;
 
 const LAST_EVENT_ID: HeaderName = HeaderName::from_static("last-event-id");
 
@@ -85,6 +86,10 @@ fn frame(id: Option<u64>, event: &TopicEvent) -> Event {
                 "scope": scope.as_str(),
                 "topic_id": scope.topic_id().map(|t| t.to_string()),
             }),
+        ),
+        TopicEventPayload::SessionUpdated(s) => (
+            "session_updated",
+            json!({ "session": TutorSessionDto::from(s) }),
         ),
         TopicEventPayload::SkillsProposed => ("skills_proposed", json!({})),
         TopicEventPayload::SkillsUpdated => ("skills_updated", json!({})),

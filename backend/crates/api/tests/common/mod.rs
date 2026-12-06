@@ -77,6 +77,12 @@ pub struct ScriptedLlm {
 }
 
 impl ScriptedLlm {
+    /// Queues one more reply script, for tests whose later steps depend on
+    /// what earlier turns produced (an id the backend minted).
+    pub fn push(&self, script: Vec<Step>) {
+        self.scripts.lock().unwrap().push_back(script);
+    }
+
     pub fn with(scripts: Vec<Vec<Step>>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),

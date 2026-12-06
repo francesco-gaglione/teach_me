@@ -10,9 +10,11 @@ pub mod chat;
 pub mod completion;
 pub mod component_requests;
 pub mod context;
+pub mod diagnostic;
 pub mod document_context;
 pub mod documents;
 pub mod error;
+pub mod exam_tools;
 pub mod folders;
 pub mod generation;
 pub mod grader;
@@ -42,11 +44,15 @@ pub mod skill_evidence;
 pub mod skill_job;
 mod skill_version;
 pub mod skills;
+pub mod slot_grading;
 pub mod socratic_input;
 pub mod strokes;
 pub mod structured;
 pub mod surprise;
 pub mod topics;
+pub mod tutor_grading;
+pub mod tutor_mode;
+pub mod tutor_sessions;
 pub mod tutor_tools;
 pub mod users;
 pub mod web_fetch;
@@ -56,7 +62,11 @@ mod time_util;
 #[cfg(test)]
 mod chat_tests;
 #[cfg(test)]
+mod diagnostic_tests;
+#[cfg(test)]
 pub(crate) mod document_tests;
+#[cfg(test)]
+mod exam_tools_tests;
 #[cfg(test)]
 mod fakes;
 #[cfg(test)]
@@ -90,6 +100,12 @@ mod surprise_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tutor_grading_tests;
+#[cfg(test)]
+mod tutor_mode_tests;
+#[cfg(test)]
+mod tutor_session_tests;
+#[cfg(test)]
 mod users_tests;
 
 pub use attempts::AttemptService;
@@ -104,15 +120,20 @@ pub use budget::LlmBudget;
 pub use chat::{ChatService, ChatSettings, MessagePage, SentTurn};
 pub use completion::RunLessonCompletion;
 pub use component_requests::ComponentRequestService;
+pub use diagnostic::{Completed, DiagnosticPlacement};
 pub use document_context::DocumentSource;
 pub use documents::{DocumentService, ImportDocument, NewUpload};
 pub use error::{AppError, ConflictReason};
+pub use exam_tools::{
+    ExamCall, ExamOutcome, ExamRefusal, ExamResult, ExamTools, GradeAnswerInput, SessionExamTools,
+    UnavailableExamTools,
+};
 pub use folders::FolderService;
 pub use generation::{GenerateLesson, LessonSettings};
-pub use grader::{EarlierAttempt, Grader, GraderMode, GraderOutput};
+pub use grader::{EarlierAttempt, Grader, GraderMode, GraderOutput, QuestionToGrade};
 pub use highlights::HighlightService;
 pub use jobs::{
-    Heartbeat, JobContext, JobFailure, JobHandler, JobRunner, JobService, JobSettings,
+    Heartbeat, JobContext, JobFailure, JobHandler, JobRunner, JobService, JobSettings, JobSweep,
     RUNNER_HEARTBEAT, Recovery,
 };
 pub use lesson_plan::{PlanDocument, PlanFacts, ValidPlan, validate_plan};
@@ -124,7 +145,7 @@ pub use next_step_start::{StartOutcome, StepStarter};
 pub use paging::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, clamp_limit};
 pub use plan_skills::{active_skill_keys, skills_section as planner_skills_section};
 pub use preferences::PreferenceService;
-pub use prompts::{LessonPrompts, ResearcherPrompts, RolePrompts, TutorPrompts};
+pub use prompts::{LessonPrompts, ResearcherPrompts, RolePrompts, TutorModePrompts, TutorPrompts};
 pub use research::{ResearchSettings, ResourceService, ResourcesView, RunResearch};
 pub use retry::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 pub use review_migration::{MigrateReviewModel, MigrationReport};
@@ -141,10 +162,17 @@ pub use skills::{
     BranchView, FIRST_VERSION, FinalAssessmentStatus, MapStatus, SkillMapView, SkillService,
     SkillView,
 };
+pub use slot_grading::{BudgetGate, Settled, SlotGrading};
 pub use socratic_input::{LessonKindError, LessonKindInput, SocraticInput, SurpriseCheck};
 pub use strokes::StrokeService;
 pub use surprise::{SurpriseChecks, SurpriseChoice, SurpriseOutcome, SurpriseSession};
 pub use topics::{RawLevel, TopicService, UpdateTopic};
+pub use tutor_grading::{RunTutorGrading, TutorGradingSettings, TutorGradingSweep};
+pub use tutor_mode::{
+    ModeSections, SessionTurn, append_mode_sections, effective_mode, mode_allows,
+    render_pending_slot, render_skill_map,
+};
+pub use tutor_sessions::{OpenedSession, TutorSessionService, is_exam_session, surprise_rubric};
 pub use users::{
     AccountService, AuthService, Authenticated, CreateUser, CreatedUser, LoggedIn, LoginLimiter,
     NewAccount, PasswordSet, UserAdmin,
