@@ -105,4 +105,46 @@
     </plurals>
     <string name="chat_lesson_back">Torna alla lezione</string>
     <string name="chat_prefilled_announce">Domanda precompilata nel campo messaggio. Modificala e inviala quando vuoi.</string>
+
+    <!-- Exam sessions (chat design 14) -->
+    <string name="exam_chip_diagnosis">Diagnosi in corso</string>
+    <string name="exam_chip_branch">Verifica del ramo in corso</string>
+    <string name="exam_chip_final">Verifica finale in corso</string>
+    <string name="exam_chip_branch_preparing">Preparo la verifica del ramo</string>
+    <string name="exam_chip_final_preparing">Preparo la verifica finale</string>
+    <string name="exam_abandon">Abbandona</string>
+    <string name="exam_abandon_loading">Abbandono…</string>
+    <string name="exam_abandon_description_diagnosis">Abbandona la diagnosi</string>
+    <string name="exam_abandon_description_assessment">Abbandona la verifica</string>
+    <string name="exam_preparing_title_final">Preparo la verifica finale</string>
+    <string name="exam_preparing_title_branch">Preparo la verifica del ramo</string>
+    <string name="exam_preparing_body">Ci vuole un momento. Potrai scrivere appena è pronta.</string>
+    <string name="exam_reason_preparing">La verifica si sta preparando. Potrai scrivere appena è pronta.</string>
+    <string name="exam_failed_title">Preparazione non riuscita</string>
+    <string name="exam_failed_body">Non sono riuscito a preparare la verifica. Non hai perso niente: puoi riprovare o abbandonarla.</string>
+    <string name="exam_retry">Riprova</string>
+    <string name="exam_retry_loading">Riprovo…</string>
+    <string name="exam_hint_title">Quando vuoi, cominciamo</string>
+    <string name="exam_hint_body_diagnosis">Scrivi un messaggio, anche solo «Sono pronto»: il Tutor farà la prima domanda dopo il tuo.</string>
+    <string name="exam_hint_body_assessment">Scrivi un messaggio, anche solo «Sono pronto»: il Tutor farà la prima domanda dopo il tuo. Rispondi con parole tue.</string>
+    <string name="exam_composer_hint_first">Scrivi per cominciare…</string>
+    <string name="exam_dialog_title_diagnosis">Abbandonare la diagnosi?</string>
+    <string name="exam_dialog_title_assessment">Abbandonare la verifica?</string>
+    <string name="exam_dialog_body_diagnosis">Le risposte già date restano registrate. La diagnosi però non viene applicata: il passo successivo resta quello di adesso.</string>
+    <string name="exam_dialog_body_assessment">Le risposte già date restano registrate. La verifica però non risulta superata. Se hai già sbagliato qualche risposta, prima di riprovarla può servire un\'attesa.</string>
+    <string name="exam_dialog_body_assessment_preparing">La verifica non risulta superata.</string>
+    <string name="exam_dialog_keep_diagnosis">Continua la diagnosi</string>
+    <string name="exam_dialog_keep_assessment">Continua la verifica</string>
+    <string name="exam_dialog_confirm_diagnosis">Abbandona la diagnosi</string>
+    <string name="exam_dialog_confirm_assessment">Abbandona la verifica</string>
+    <string name="exam_dialog_error_title">Non sono riuscito ad abbandonare.</string>
+    <string name="exam_dialog_error_body">Controlla la connessione e riprova.</string>
+    <string name="exam_toast_already_ended">La sessione era già conclusa.</string>
+    <string name="exam_toast_retry_failed">Non sono riuscito a riprovare. Controlla la connessione.</string>
+    <string name="exam_ready_announce">La verifica è pronta. Scrivi per cominciare.</string>
+    <string name="exam_ended_finished_diagnosis">La diagnosi è terminata.</string>
+    <string name="exam_ended_finished_assessment">La verifica è terminata.</string>
+    <string name="exam_ended_abandoned_diagnosis">Hai abbandonato la diagnosi.</string>
+    <string name="exam_ended_abandoned_assessment">Hai abbandonato la verifica.</string>
+    <string name="exam_ended_closed">La sessione è stata chiusa.</string>
 </resources>

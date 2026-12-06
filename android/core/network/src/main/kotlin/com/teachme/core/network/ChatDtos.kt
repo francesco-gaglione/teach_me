@@ -37,6 +37,7 @@ internal data class ChatMessageDto(
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("last_event_id") val lastEventId: Long? = null,
+    @SerialName("session_id") val sessionId: String? = null,
 )
 
 @Serializable
@@ -112,6 +113,7 @@ internal fun ChatMessageDto.toModelOrNull(): ChatMessage? {
         createdAt = parseInstant(createdAt),
         updatedAt = parseInstant(updatedAt),
         lastEventId = lastEventId,
+        sessionId = sessionId,
     )
 }
 
@@ -177,6 +179,10 @@ internal fun decodeChatEvent(
             "job_updated" ->
                 ChatEvent.JobUpdated(
                     ApiJson.decodeFromJsonElement(JobDto.serializer(), payload.getValue("job")).toModel(),
+                )
+            "session_updated" ->
+                ChatEvent.SessionUpdated(
+                    ApiJson.decodeFromJsonElement(TutorSessionDto.serializer(), payload.getValue("session")).toModel(),
                 )
             "resync_required" -> ChatEvent.ResyncRequired
             else -> null

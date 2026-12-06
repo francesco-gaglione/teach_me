@@ -58,6 +58,9 @@ enum class LlmKeyContext {
     LessonGenerationJob,
     LessonCompletionJob,
 
+    /** The `assessment_preparation` job of an exam in the chat failed with a key code (chat.md design 14.3). */
+    AssessmentPreparationJob,
+
     /** Proactive suggestions: nothing was tried (`info`, not `warning`). */
     HomeHint,
     ChatHint,
@@ -73,7 +76,8 @@ enum class LlmKeyContext {
                 this == ChatReplyPartial ||
                 this == ResearchJob ||
                 this == LessonGenerationJob ||
-                this == LessonCompletionJob
+                this == LessonCompletionJob ||
+                this == AssessmentPreparationJob
 }
 
 /** How the notice looks (llm-key.md section 2, "Fasi"). */
@@ -351,6 +355,8 @@ internal fun noticeTexts(
             failure(variant, title, R.string.llmkey_fail_generate_action, R.string.llmkey_fail_generate_reassure)
         LlmKeyContext.LessonCompletionJob ->
             failure(variant, title, R.string.llmkey_fail_complete_action, R.string.llmkey_fail_complete_reassure)
+        LlmKeyContext.AssessmentPreparationJob ->
+            failure(variant, title, R.string.llmkey_fail_assessment_action, R.string.llmkey_fail_assessment_reassure)
     }
 }
 

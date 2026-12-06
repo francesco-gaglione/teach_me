@@ -92,8 +92,10 @@ sealed interface StartedStep {
         val job: TopicJob,
     ) : StartedStep
 
-    /** `201`: a Tutor session was opened; the app only needs to go to the chat. */
-    data object Chat : StartedStep
+    /** `201`: a Tutor session was opened (or resumed); the chat shows it. */
+    data class Chat(
+        val session: TutorSession,
+    ) : StartedStep
 }
 
 /**

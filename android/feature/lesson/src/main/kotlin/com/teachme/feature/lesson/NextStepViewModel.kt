@@ -24,6 +24,7 @@ import com.teachme.core.model.SkillsRepository
 import com.teachme.core.model.StartedStep
 import com.teachme.core.model.StepVia
 import com.teachme.core.model.TopicJob
+import com.teachme.core.model.TutorSession
 import com.teachme.core.model.budgetResetAt
 import com.teachme.core.model.toLoadError
 import dagger.assisted.Assisted
@@ -89,8 +90,10 @@ sealed interface NextStepEffect {
     /** `409 conflict`: the step already has a job; the lessons are read again so that its panel shows. */
     data object FollowJob : NextStepEffect
 
-    /** `201`: the Tutor session is open; the chat tab shows it. */
-    data object OpenChat : NextStepEffect
+    /** `201`: the Tutor [session] is open; the chat tab shows it, handed over as is (no second POST). */
+    data class OpenChat(
+        val session: TutorSession,
+    ) : NextStepEffect
 
     /** `202`: the lesson job started, to be handed to the lessons state so that the preparing panel shows. */
     data class LessonStarted(
@@ -218,7 +221,7 @@ class NextStepViewModel
             _state.update { it.copy(starting = null, keyNotice = null, budgetResetAt = null) }
             when (started) {
                 is StartedStep.Lesson -> effectChannel.trySend(NextStepEffect.LessonStarted(started.job))
-                StartedStep.Chat -> effectChannel.trySend(NextStepEffect.OpenChat)
+                is StartedStep.Chat -> effectChannel.trySend(NextStepEffect.OpenChat(started.session))
             }
             refresh()
         }

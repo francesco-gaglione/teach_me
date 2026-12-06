@@ -50,6 +50,8 @@ data class ChatMessage(
     val updatedAt: Instant,
     /** Id of the last SSE event already reflected in this message (contract section 1); null on old data. */
     val lastEventId: Long? = null,
+    /** The Tutor session the message belongs to (chat.md section 1); null on messages outside a session. */
+    val sessionId: String? = null,
 ) {
     val isStreaming: Boolean get() = status == ChatMessageStatus.Streaming
 
@@ -111,6 +113,11 @@ sealed interface ChatEvent {
     ) : ChatEvent
 
     data object ResyncRequired : ChatEvent
+
+    /** The Tutor session changed (chat.md section 3, v1.4). */
+    data class SessionUpdated(
+        val session: TutorSession,
+    ) : ChatEvent
 
     /** A new mission draft was saved (mission.md section 5). */
     data class MissionProposed(

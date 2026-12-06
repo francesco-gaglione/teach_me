@@ -132,6 +132,9 @@ internal fun ChatContent(
     visitLesson: ChatLessonContext? = null,
     onBackToLesson: (() -> Unit)? = null,
     lessonRequestCard: LessonRequestCardSlot? = null,
+    /** Dialog and announcements of an exam session (chat.md 14); the strip and the slot come from [ChatUiState.exam]. */
+    examUi: ExamChatUi = ExamChatUi(),
+    examActions: ExamChatActions = ExamChatActions(),
 ) {
     val widthClass = currentWindowWidthClass()
     var jumpToProposal by remember { mutableIntStateOf(0) }
@@ -146,8 +149,35 @@ internal fun ChatContent(
             )
         val listState = rememberLazyListState()
         val ready = state.load == ChatLoad.Ready
+        val exam = state.exam.takeIf { ready }
+        val abandonFocus = remember { FocusRequester() }
+        // chat.md 14.2: pinned above the list; where the header scrolls (short windows) the strip scrolls with it.
+        val strip: @Composable () -> Unit = {
+            ExamSessionStrip(
+                exam,
+                examActions.onAbandon,
+                abandonFocus,
+                Modifier.padding(start = geometry.columnStart).width(geometry.columnWidth),
+            )
+        }
+        val listHeader: (@Composable () -> Unit)? =
+            if (headerScrolls) {
+                {
+                    header()
+                    strip()
+                }
+            } else {
+                null
+            }
+        // The button comes back focused when the dialog closes and the exam goes on (chat.md 14.7).
+        var dialogWasOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(examUi.dialogOpen) {
+            if (dialogWasOpen && !examUi.dialogOpen && exam != null) runCatching { abandonFocus.requestFocus() }
+            dialogWasOpen = examUi.dialogOpen
+        }
         Column(Modifier.fillMaxSize()) {
             if (!headerScrolls || !ready) header()
+            if (!headerScrolls) strip()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val load = state.load) {
                     is ChatLoad.Failed -> LoadErrorState(load.error, onRetryLoad, onOpenSettings)
@@ -162,7 +192,7 @@ internal fun ChatContent(
                             geometry,
                             listState,
                             scrollToBottomSignal,
-                            header.takeIf { headerScrolls },
+                            listHeader,
                             copy,
                             onRetryMessage,
                             onReconnectNow,
@@ -175,6 +205,8 @@ internal fun ChatContent(
                             mission = mission,
                             jumpToProposalSignal = jumpToProposal,
                             lessonRequestCard = lessonRequestCard,
+                            examNotice =
+                                exam?.takeIf { it.hasNotice }?.let { e -> { SessionNotice(e, examActions.onRetry) } },
                         )
                 }
                 if (geometry.showContextPane) {
@@ -211,13 +243,24 @@ internal fun ChatContent(
                         onDismissSendError,
                         onOpenSettings,
                         focusRequester = composerFocus,
-                        hint = composerHint ?: stringResource(R.string.chat_composer_hint),
+                        hint =
+                            composerHint ?: stringResource(
+                                if (exam?.showFirstTurnHint == true) {
+                                    R.string.exam_composer_hint_first
+                                } else {
+                                    R.string.chat_composer_hint
+                                },
+                            ),
                         suspendedReason =
-                            if (mission.confirm is ConfirmState.Confirming) {
-                                stringResource(R.string.chat_reason_confirming)
-                            } else {
-                                null
+                            when {
+                                mission.confirm is ConfirmState.Confirming ->
+                                    stringResource(
+                                        R.string.chat_reason_confirming,
+                                    )
+                                exam?.composerDisabled == true -> stringResource(R.string.exam_reason_preparing)
+                                else -> null
                             },
+                        readOnly = exam?.composerDisabled == true,
                         onFocusChange = onComposerFocusChange,
                         contextChip =
                             lessonContext?.let { context -> { LessonContextChip(context, onRemoveLessonContext) } },
@@ -226,6 +269,10 @@ internal fun ChatContent(
             }
         }
         state.announcement?.let { Announcer(it, topicTitle) }
+        examUi.announcement?.let { ExamAnnouncer(it) }
+        if (examUi.dialogOpen && exam != null) {
+            AbandonExamDialog(exam, examUi.dialogError, examActions.onConfirmAbandon, examActions.onDismissDialog)
+        }
     }
 }
 
@@ -272,6 +319,8 @@ private fun MessageList(
     mission: MissionChatContext,
     jumpToProposalSignal: Int,
     lessonRequestCard: LessonRequestCardSlot?,
+    /** The slot at the end of the list for an exam session (chat.md 14.3), or null. */
+    examNotice: (@Composable () -> Unit)? = null,
 ) {
     val rows = remember(state.messages) { buildChatRows(state.messages) }
     val announcers = remember(state.messages) { state.messages.lessonRequestAnnouncers() }
@@ -325,6 +374,11 @@ private fun MessageList(
         } else if (!wasAtBottom) {
             pill = true
         }
+    }
+
+    // 3a. The exam slot appeared or went away: someone at the bottom stays at the bottom (chat.md 14.3).
+    LaunchedEffect(examNotice != null) {
+        if (initialDone && wasAtBottom) listState.scrollToBottom()
     }
 
     // 3b. "Vai alla proposta" (context pane): bring the card of the open draft into view.
@@ -417,7 +471,7 @@ private fun MessageList(
                     )
                 }
             }
-            if (rows.isEmpty()) {
+            if (rows.isEmpty() && examNotice == null) {
                 item(key = "empty") {
                     ChatEmptyState(
                         topicTitle,
@@ -440,6 +494,17 @@ private fun MessageList(
                         lessonRequestCard,
                         announcers,
                     )
+                }
+            }
+            if (examNotice != null) {
+                item(key = "session-notice") {
+                    Box(
+                        Modifier
+                            .padding(
+                                start = geometry.columnStart,
+                                top = if (rows.isEmpty()) SESSION_NOTICE_TOP_GAP else SESSION_NOTICE_GAP,
+                            ).width(geometry.columnWidth),
+                    ) { examNotice() }
                 }
             }
         }

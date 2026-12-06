@@ -2,14 +2,18 @@ package com.teachme.core.network
 
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
+import com.teachme.core.model.AssessmentKind
 import com.teachme.core.model.BackendSettings
 import com.teachme.core.model.ChatEvent
 import com.teachme.core.model.ChatMessageStatus
 import com.teachme.core.model.ChatRole
 import com.teachme.core.model.ChatStreamSignal
 import com.teachme.core.model.MessagePart
+import com.teachme.core.model.SessionLevelChange
 import com.teachme.core.model.SettingsRepository
 import com.teachme.core.model.TopicState
+import com.teachme.core.model.TutorSessionMode
+import com.teachme.core.model.TutorSessionStatus
 import com.teachme.core.model.UnreachableReason
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -285,6 +289,56 @@ class KtorChatApiTest {
             val updated = events[0].event as ChatEvent.TopicUpdated
             assertEquals(TopicState.Interviewing, updated.topic.state)
             assertEquals(ChatEvent.ResyncRequired, events[1].event)
+        }
+
+    @Test
+    fun `stream decodes session_updated with the result and unknown enums`() =
+        runBlocking {
+            val session =
+                """{"id":"S1","topic_id":"$topicId","created_at":"2026-11-08T14:36:01.129Z","finished_at":"2026-11-08T15:00:00Z",
+                |"mode":"assessment","assessment_kind":"branch","branch_key":"basics","opened_from":"next_step","status":"finished",
+                |"result":{"passed":false,"level_changes":[{"skill_key":"a","from":3,"to":2}],"pending_count":1}}
+                """.trimMargin()
+                    .replace("\n", "")
+            val future =
+                """{"id":"S2","topic_id":"$topicId","created_at":"2026-11-08T14:36:01Z",""" +
+                    """"mode":"quiz","status":"paused","opened_from":"x"}"""
+            val body =
+                frame(1, "session_updated", """{"session":$session}""") +
+                    frame(2, "session_updated", """{"session":$future}""")
+            val api = api { respond(ByteReadChannel(body), HttpStatusCode.OK, sse) }
+            val events = api.openEvents(topicId, null).toList().filterIsInstance<ChatStreamSignal.Event>()
+            val s = (events[0].event as ChatEvent.SessionUpdated).session
+            assertEquals(TutorSessionMode.Assessment, s.mode)
+            assertEquals(AssessmentKind.Branch, s.assessmentKind)
+            assertEquals(TutorSessionStatus.Finished, s.status)
+            assertEquals(false, s.result?.passed)
+            assertEquals(SessionLevelChange("a", 3, 2), s.result?.levelChanges?.single())
+            assertEquals(1, s.result?.pendingCount)
+            assertTrue(s.finishedAt != null)
+            assertTrue(!s.isOpenExam)
+            val f = (events[1].event as ChatEvent.SessionUpdated).session
+            assertEquals(TutorSessionMode.Unknown, f.mode)
+            assertEquals(TutorSessionStatus.Unknown, f.status)
+            assertNull(f.result)
+            assertTrue(!f.isOpenExam)
+        }
+
+    @Test
+    fun `a message carries its session id, absent means null`() =
+        runBlocking {
+            val withId = messageJson("m1").replace("\"role\"", "\"session_id\":\"S1\",\"role\"")
+            val api =
+                api {
+                    respond(
+                        """{"items":[$withId,${messageJson("m2")}],"next_cursor":null}""",
+                        HttpStatusCode.OK,
+                        json,
+                    )
+                }
+            val items = (api.listMessages(topicId) as ApiResult.Success).value.items
+            assertEquals("S1", items[0].sessionId)
+            assertNull(items[1].sessionId)
         }
 
     @Test

@@ -78,6 +78,17 @@ fun ChatPane(
     var draft by rememberTextFieldValue()
     val focus = remember { FocusRequester() }
     var scrollSignal by remember { mutableIntStateOf(0) }
+    var abandonOpen by rememberSaveable { mutableStateOf(false) }
+    var abandonError by remember { mutableStateOf(false) }
+    var examAnnouncement by remember { mutableStateOf<ExamAnnouncement?>(null) }
+    var examAnnouncementId by remember { mutableIntStateOf(0) }
+    // The dialog belongs to the exam it was opened for: it never survives it.
+    LaunchedEffect(state.exam == null) {
+        if (state.exam == null) {
+            abandonOpen = false
+            abandonError = false
+        }
+    }
 
     // The stream's lifecycle (onStart/onStop) belongs to the Topic screen: this pane leaves the composition
     // when the Mission tab is shown, and the stream must go on.
@@ -150,6 +161,33 @@ fun ChatPane(
                     }
                 ChatEffect.RetryFailedToast ->
                     scope.launch { toast.show(resources.getString(R.string.chat_toast_retry_failed)) }
+                is ChatEffect.ExamEnded -> {
+                    abandonOpen = false
+                    abandonError = false
+                    examAnnouncement =
+                        ExamAnnouncement(
+                            ++examAnnouncementId,
+                            resources.getString(examEndedRes(effect.kind, effect.reason)),
+                        )
+                    // The focused "Abbandona" is gone: a physical keyboard goes on typing in the composer (chat.md 14.7).
+                    if (effect.reason == ExamEndReason.AbandonedByUser &&
+                        resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS
+                    ) {
+                        withFrameNanos { }
+                        runCatching { focus.requestFocus() }
+                    }
+                }
+                is ChatEffect.ExamReady ->
+                    examAnnouncement =
+                        ExamAnnouncement(++examAnnouncementId, resources.getString(R.string.exam_ready_announce))
+                ChatEffect.ExamAbandonFailed -> abandonError = true
+                ChatEffect.ExamAlreadyEnded -> {
+                    abandonOpen = false
+                    abandonError = false
+                    scope.launch { toast.show(resources.getString(R.string.exam_toast_already_ended)) }
+                }
+                ChatEffect.ExamRetryFailedToast ->
+                    scope.launch { toast.show(resources.getString(R.string.exam_toast_retry_failed)) }
             }
         }
     }
@@ -198,6 +236,23 @@ fun ChatPane(
                 composerHint = null
             }
         },
+        examUi = ExamChatUi(abandonOpen, abandonError, examAnnouncement),
+        examActions =
+            ExamChatActions(
+                onAbandon = {
+                    abandonError = false
+                    abandonOpen = true
+                },
+                onConfirmAbandon = {
+                    abandonError = false
+                    viewModel.abandonExam()
+                },
+                onDismissDialog = {
+                    abandonOpen = false
+                    abandonError = false
+                },
+                onRetry = viewModel::retryPreparation,
+            ),
         modifier = modifier,
         onSuggestionPicked = {
             focus.requestFocus()
