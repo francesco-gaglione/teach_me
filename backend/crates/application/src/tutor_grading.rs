@@ -192,14 +192,13 @@ impl RunTutorGrading {
                         .await
                         .map_err(|e| internal("repair the evidence", &e))?;
                 }
-                SlotStatus::Void
-                    if stale
-                        && matches!(slot.plan.kind, SlotKind::Diagnostic | SlotKind::Surprise) =>
-                {
+                SlotStatus::Void if stale => {
                     self.after_void(user, topic, &slot).await?;
                 }
-                SlotStatus::Pending if slot.plan.skill_key.is_none() => {
-                    // The integrated problem is graded where issue #40 says.
+                SlotStatus::Pending
+                    if slot.plan.skill_key.is_none() && slot.plan.kind != SlotKind::Integrated =>
+                {
+                    // Nothing can grade it: only `integrated` has no skill.
                     tracing::warn!(slot = %slot.id, "tutor grading: a pending slot with no skill is left as it is");
                 }
                 SlotStatus::Pending => {
@@ -305,6 +304,9 @@ impl RunTutorGrading {
         let hooks = async {
             self.service
                 .settle_recheck(user, slot.session_id, None)
+                .await?;
+            self.service
+                .settle_assessment(user, slot.session_id)
                 .await?;
             if slot.plan.kind == SlotKind::Diagnostic {
                 self.diagnostic.settle_late(user, topic, slot).await?;

@@ -7,9 +7,12 @@
 //! # Seeding format (shared by the cases that run here)
 //!
 //! - `mode`: the session's mode. `interview`, `free`, `surprise` and
-//!   `diagnostic` run here; `assessment` still runs on the scripted path
-//!   (`tutor_modes`) until issue #40. When it moves, add it to
-//!   [`PRODUCTION_MODES`]: nothing else changes in the format.
+//!   `diagnostic` and `assessment` run here.
+//! - assessment: the skill slots (`kind` other than `integrated`) become the
+//!   session's plan, in order; production makes each slot at `next_question`,
+//!   and the first exists (asked) only with `pending_slot`. An `integrated`
+//!   slot (last, never pending) makes it a final assessment whose problem is
+//!   its `prepared_text` (optional `rubric_points`, 2-6).
 //! - `skill_map`: lines `- <key>: livello <N>`. They are stored as the skills (and
 //!   levels) of one branch, so the map the Tutor reads is rendered by production.
 //! - `slots`: in the order the session meets them. Each has a `slot_id` that is
@@ -46,9 +49,9 @@ use domain::llm::{
     LlmRole, StopReason, Usage, collect_response,
 };
 use domain::{
-    BranchStatus, OpenedFrom, Probe, Skill, SkillBranch, SkillKey, SkillLevel, SkillRepository,
-    SkillStatus, Slot, SlotId, SlotKind, SlotPlan, TutorMode, TutorSession, TutorSessionId,
-    TutorSessionRepository, UserId,
+    AssessmentKind, BranchStatus, IntegratedProblem, OpenedFrom, Probe, Skill, SkillBranch,
+    SkillKey, SkillLevel, SkillRepository, SkillStatus, Slot, SlotId, SlotKind, SlotPlan,
+    TutorMode, TutorSession, TutorSessionId, TutorSessionRepository, UserId,
 };
 use infrastructure::{SqliteSkillRepository, SqliteTutorSessionRepository};
 use serde_json::{Value, json};
@@ -59,7 +62,8 @@ use crate::seed::App;
 use crate::suite::Case;
 
 /// The modes whose cases run on `chat.send` with a real session.
-pub const PRODUCTION_MODES: [&str; 4] = ["interview", "free", "surprise", "diagnostic"];
+pub const PRODUCTION_MODES: [&str; 5] =
+    ["interview", "free", "surprise", "diagnostic", "assessment"];
 
 /// How long before the answer the question counts as asked: well clear of the
 /// millisecond precision of the stored times.
@@ -187,10 +191,80 @@ pub struct SessionSeed {
     mode: TutorMode,
     skills: Vec<SeedSkill>,
     labels: Vec<String>,
-    /// The skill and probe of the first slot, when the session has one from the start.
-    first: Option<(String, Probe)>,
+    /// The kind, skill and probe of the first slot, when the session has one from the start.
+    first: Option<(SlotKind, String, Probe)>,
     asked: bool,
     grades: Vec<ScriptedGrade>,
+    /// The plan of an assessment session; `None` for the other modes.
+    assessment: Option<AssessmentSeed>,
+}
+
+/// What an assessment session is made of: the skill slots production hands
+/// out one per `next_question` and, for a final one, its integrated problem.
+#[derive(Debug)]
+struct AssessmentSeed {
+    plan: Vec<String>,
+    problem: Option<IntegratedProblem>,
+}
+
+/// Placeholders for a case that gives no `rubric_points`: the Tutor never
+/// sees them and the Grader of a case is scripted, but production needs 2-6.
+const DEFAULT_POINTS: [&str; 2] = ["Finds the problem", "Delivers a fix"];
+
+impl AssessmentSeed {
+    /// `slots` is the case's list: a branch assessment has skill slots only;
+    /// a final one may have an `integrated` slot (its `prepared_text`).
+    fn of(slots: &[&Value], pending: bool) -> anyhow::Result<Self> {
+        let kind = |s: &Value| s["kind"].as_str().unwrap_or_default().to_owned();
+        let integrated: Vec<&&Value> = slots.iter().filter(|s| kind(s) == "integrated").collect();
+        if integrated.len() > 1 {
+            bail!("an assessment has one `integrated` slot at most");
+        }
+        let final_kind = !integrated.is_empty() || slots.iter().any(|s| kind(s) == "final_skill");
+        if final_kind && slots.iter().any(|s| kind(s) == "branch") {
+            bail!("a `branch` slot cannot be in a final assessment");
+        }
+        if let Some(last) = slots.iter().position(|s| kind(s) == "integrated")
+            && last + 1 != slots.len()
+        {
+            bail!("the `integrated` slot comes after the skill slots");
+        }
+        if pending && slots.first().is_some_and(|s| kind(s) == "integrated") {
+            bail!("the `integrated` slot cannot be the pending one: production hands it out");
+        }
+        let problem = integrated
+            .first()
+            .map(|s| {
+                let text = s["prepared_text"]
+                    .as_str()
+                    .context("an integrated slot needs `prepared_text`")?
+                    .to_owned();
+                let points = match s.get("rubric_points").and_then(Value::as_array) {
+                    Some(points) => points
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    None => DEFAULT_POINTS.map(str::to_owned).to_vec(),
+                };
+                anyhow::Ok(IntegratedProblem { text, points })
+            })
+            .transpose()?;
+        if final_kind && problem.is_none() {
+            bail!("a final assessment case needs an `integrated` slot: the problem of its session");
+        }
+        let plan = slots
+            .iter()
+            .filter(|s| kind(s) != "integrated")
+            .map(|s| {
+                s["skill"]["key"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .context("an assessment skill slot needs a `skill` with a `key`")
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(Self { plan, problem })
+    }
 }
 
 fn skill_map_lines(case: &Case) -> Vec<String> {
@@ -284,14 +358,34 @@ impl SessionSeed {
                 }),
             }
         }
+        let has_pending = case.get("pending_slot").is_some();
+        let assessment = (mode == TutorMode::Assessment)
+            .then(|| AssessmentSeed::of(&slots, has_pending))
+            .transpose()?;
         let first = match (mode, slots.first()) {
             (TutorMode::Surprise, Some(slot)) => {
                 let key = slot["skill"]["key"]
                     .as_str()
                     .context("a surprise slot needs a `skill` with a `key`")?;
-                Some((key.to_owned(), probe_of(slot["probe"].as_str())))
+                Some((
+                    SlotKind::Surprise,
+                    key.to_owned(),
+                    probe_of(slot["probe"].as_str()),
+                ))
             }
             (TutorMode::Surprise, None) => bail!("a surprise case needs a slot"),
+            // The slot the person is answering exists already; production makes
+            // the others, one per `next_question`.
+            (TutorMode::Assessment, Some(slot)) if has_pending => {
+                let key = slot["skill"]["key"]
+                    .as_str()
+                    .context("an assessment slot needs a `skill` with a `key`")?;
+                let kind = match assessment.as_ref() {
+                    Some(a) if a.problem.is_some() => SlotKind::FinalSkill,
+                    _ => SlotKind::Branch,
+                };
+                Some((kind, key.to_owned(), Probe::Standard))
+            }
             _ => None,
         };
         let labels = slots
@@ -334,6 +428,7 @@ impl SessionSeed {
             first,
             asked,
             grades,
+            assessment,
         }))
     }
 
@@ -402,6 +497,32 @@ impl SessionSeed {
                 OpenedFrom::Topic,
                 now,
             )
+        } else if let Some(a) = &self.assessment {
+            let plan = a
+                .plan
+                .iter()
+                .map(|k| SkillKey::parse(k).map_err(|e| anyhow!("{k}: {e:?}")))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            // As `start_branch_assessment` and `start_final_assessment` build it.
+            let (kind, branch) = if a.problem.is_some() {
+                (AssessmentKind::Final, None)
+            } else {
+                (
+                    AssessmentKind::Branch,
+                    Some(SkillKey::parse("main").map_err(|e| anyhow!("{e:?}"))?),
+                )
+            };
+            TutorSession::assessment(
+                id,
+                app.topic,
+                kind,
+                branch,
+                OpenedFrom::NextStep,
+                a.problem.is_some(),
+                now,
+            )
+            .and_then(|s| s.with_plan(plan))
+            .map_err(|e| anyhow!("{e}"))?
         } else {
             TutorSession::new(id, app.topic, self.mode, OpenedFrom::Topic, now)
                 .map_err(|e| anyhow!("{e}"))?
@@ -409,14 +530,21 @@ impl SessionSeed {
         repo.create_session(UserId::OWNER, &session)
             .await
             .map_err(|e| anyhow!("session: {e:?}"))?;
-        if let Some((key, probe)) = &self.first {
+        // The job of a final assessment is done: its problem is stored and the
+        // session is active, as `finish_preparation` leaves it.
+        if let Some(problem) = self.assessment.as_ref().and_then(|a| a.problem.as_ref()) {
+            repo.activate_with_problem(UserId::OWNER, session.id, problem)
+                .await
+                .map_err(|e| anyhow!("problem: {e:?}"))?;
+        }
+        if let Some((kind, key, probe)) = &self.first {
             let description = self
                 .skills
                 .iter()
                 .find(|s| &s.key == key)
                 .map_or_else(String::new, |s| s.description.clone());
             let plan = SlotPlan {
-                kind: SlotKind::Surprise,
+                kind: *kind,
                 skill_key: Some(SkillKey::parse(key).map_err(|e| anyhow!("{e:?}"))?),
                 difficulty: None,
                 probe: *probe,
@@ -577,13 +705,11 @@ mod tests {
 
     #[test]
     fn only_the_production_modes_are_seeded_here() {
-        for mode in ["interview", "free", "surprise", "diagnostic"] {
+        for mode in PRODUCTION_MODES {
             assert!(is_production(&case(json!({"mode": mode}))));
         }
-        for raw in [json!({"mode": "assessment"}), json!({})] {
-            assert!(!is_production(&case(raw.clone())));
-            assert!(SessionSeed::of(&case(raw)).unwrap().is_none());
-        }
+        assert!(!is_production(&case(json!({}))));
+        assert!(SessionSeed::of(&case(json!({}))).unwrap().is_none());
     }
 
     #[test]
@@ -639,5 +765,60 @@ mod tests {
         let labels = Labels(vec![("0194-aa".to_owned(), "s1".to_owned())]);
         let out = labels.apply(&json!({"slot_id": "0194-aa", "n": [1, "x 0194-aa y"]}));
         assert_eq!(out, json!({"slot_id": "s1", "n": [1, "x s1 y"]}));
+    }
+
+    fn assessment(slots: &Value, pending: Option<&str>) -> anyhow::Result<Option<SessionSeed>> {
+        let mut raw = json!({"mode": "assessment", "slots": slots});
+        if let Some(p) = pending {
+            raw["pending_slot"] = json!(p);
+        }
+        SessionSeed::of(&case(raw))
+    }
+
+    fn slot(id: &str, kind: &str, key: &str) -> Value {
+        json!({"slot_id": id, "kind": kind, "skill": {"key": key}, "grade": {"verdict": "correct"}})
+    }
+
+    #[test]
+    fn a_branch_assessment_plans_its_skills_and_asks_the_first_slot_if_pending() {
+        let slots = json!([
+            slot("a1", "branch", "borrowing"),
+            slot("a2", "branch", "lifetimes")
+        ]);
+        let seed = assessment(&slots, Some("a1")).unwrap().unwrap();
+        let a = seed.assessment.as_ref().unwrap();
+        assert_eq!(a.plan, ["borrowing", "lifetimes"]);
+        assert!(a.problem.is_none());
+        assert!(matches!(seed.first, Some((SlotKind::Branch, ref k, _)) if k == "borrowing"));
+        // Without a pending slot production makes every slot.
+        assert!(assessment(&slots, None).unwrap().unwrap().first.is_none());
+    }
+
+    #[test]
+    fn a_final_assessment_keeps_its_problem_for_the_session_and_no_slot() {
+        let slots = json!([{"slot_id": "f1", "kind": "integrated", "skill": null,
+            "prepared_text": "Fix it.", "grade": {"verdict": "pending"}}]);
+        let seed = assessment(&slots, None).unwrap().unwrap();
+        let a = seed.assessment.as_ref().unwrap();
+        assert_eq!(a.plan.len(), 0);
+        let problem = a.problem.as_ref().unwrap();
+        assert_eq!(problem.text, "Fix it.");
+        assert!((2..=6).contains(&problem.points.len()));
+        assert!(seed.first.is_none());
+    }
+
+    #[test]
+    fn inconsistent_assessment_cases_are_refused() {
+        let integrated = json!({"slot_id": "f1", "kind": "integrated", "skill": null,
+            "prepared_text": "x", "grade": {"verdict": "pending"}});
+        // The problem comes after the skills, and cannot be the pending slot.
+        let before = json!([integrated.clone(), slot("f2", "final_skill", "k")]);
+        assert!(assessment(&before, None).is_err());
+        assert!(assessment(&json!([integrated.clone()]), Some("f1")).is_err());
+        // A branch slot does not belong to a final assessment.
+        let mixed = json!([slot("a1", "branch", "k"), integrated]);
+        assert!(assessment(&mixed, None).is_err());
+        // A final assessment without a problem has nothing to ask last.
+        assert!(assessment(&json!([slot("f1", "final_skill", "k")]), None).is_err());
     }
 }

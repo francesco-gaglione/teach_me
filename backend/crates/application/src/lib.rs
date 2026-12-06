@@ -1,5 +1,6 @@
 //! Application layer: use cases orchestrating domain ports.
 
+pub mod assessment_preparation;
 pub mod attempts;
 pub mod audio;
 pub mod audio_cleanup;
@@ -60,6 +61,10 @@ pub mod web_fetch;
 mod time_util;
 
 #[cfg(test)]
+mod assessment_chat_tests;
+#[cfg(test)]
+mod assessment_preparation_tests;
+#[cfg(test)]
 mod chat_tests;
 #[cfg(test)]
 mod diagnostic_tests;
@@ -108,6 +113,9 @@ mod tutor_session_tests;
 #[cfg(test)]
 mod users_tests;
 
+pub use assessment_preparation::{
+    AssessmentPreparer, PreparationError, PreparationInput, RunAssessmentPreparation,
+};
 pub use attempts::AttemptService;
 pub use audio::{AudioError, CleanupReport, ClipCache};
 pub use audio_cleanup::AudioCleaner;
@@ -172,7 +180,10 @@ pub use tutor_mode::{
     ModeSections, SessionTurn, append_mode_sections, effective_mode, mode_allows,
     render_pending_slot, render_skill_map,
 };
-pub use tutor_sessions::{OpenedSession, TutorSessionService, is_exam_session, surprise_rubric};
+pub use tutor_sessions::{
+    OpenedSession, TutorSessionService, branch_assessment_plan, final_assessment_plan,
+    is_exam_session, surprise_rubric,
+};
 pub use users::{
     AccountService, AuthService, Authenticated, CreateUser, CreatedUser, LoggedIn, LoginLimiter,
     NewAccount, PasswordSet, UserAdmin,

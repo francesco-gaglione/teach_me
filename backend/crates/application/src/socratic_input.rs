@@ -145,10 +145,7 @@ impl LessonKindInput {
                 branch().map(|branch| Self::BranchAssessment { branch })
             }
             LessonKind::FinalAssessment => Some(Self::FinalAssessment {
-                weakest: branches
-                    .iter()
-                    .filter_map(|b| Some((b.key.clone(), b.weakest_active_skill()?.key.clone())))
-                    .collect(),
+                weakest: domain::weakest_per_branch(branches),
             }),
         }
     }

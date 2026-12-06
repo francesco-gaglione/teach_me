@@ -486,24 +486,74 @@ async fn a_start_in_chat_finishes_a_free_session_it_finds() {
     assert_error(&f.abandon(id).await, StatusCode::CONFLICT, "conflict");
 }
 
-#[tokio::test]
-async fn assessments_in_chat_stay_501_until_issue_40() {
-    let f = Fixture::new().await;
-    f.learning().await;
+/// Every skill at level 4 (the target), so an assessment is unlocked.
+async fn at_target(f: &Fixture) {
     f.each_skill(|s| {
         s.level = domain::SkillLevel::new(4).unwrap();
         s.peak_level = s.level;
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_branch_assessment_in_chat_answers_201_active_and_a_final_one_preparing() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    at_target(&f).await;
     let r = f
         .start(json!({"kind": "branch_assessment", "branch_key": "main", "via": "chat"}))
         .await;
-    assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["via"], "chat");
+    let session = &r.body["session"];
+    assert_shape(session);
+    assert_eq!(session["mode"], "assessment");
+    assert_eq!(session["assessment_kind"], "branch");
+    assert_eq!(session["branch_key"], "main");
+    assert_eq!(session["status"], "active");
+    assert_eq!(f.current().await.body["id"], session["id"]);
+    // The exam session is open: a second start is refused.
+    let again = f
+        .start(json!({"kind": "branch_assessment", "branch_key": "main", "via": "chat"}))
+        .await;
+    assert_error(&again, StatusCode::CONFLICT, "session_active");
+}
+
+#[tokio::test]
+async fn a_final_assessment_in_chat_answers_201_preparing() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    at_target(&f).await;
     f.branch_status(BranchStatus::Passed).await;
     let r = f
         .start(json!({"kind": "final_assessment", "via": "chat"}))
         .await;
-    assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["session"]["assessment_kind"], "final");
+    assert_eq!(r.body["session"]["status"], "preparing");
+    let jobs = f.call(Method::GET, &f.path("/jobs"), None).await;
+    assert!(
+        jobs.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|j| j["kind"] == "assessment_preparation"),
+        "{}",
+        jobs.body
+    );
+}
+
+#[tokio::test]
+async fn a_locked_assessment_in_chat_is_assessment_locked() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    for body in [
+        json!({"kind": "branch_assessment", "branch_key": "main", "via": "chat"}),
+        json!({"kind": "final_assessment", "via": "chat"}),
+    ] {
+        let r = f.start(body).await;
+        assert_error(&r, StatusCode::CONFLICT, "assessment_locked");
+    }
     assert_error(&f.current().await, StatusCode::NOT_FOUND, "not_found");
 }
 
@@ -1215,4 +1265,130 @@ async fn a_diagnostic_in_chat_runs_over_sse_places_the_skills_and_moves_the_next
     assert_error(&f.current().await, StatusCode::NOT_FOUND, "not_found");
     let step = f.call(Method::GET, &f.path("/next-step"), None).await;
     assert_ne!(step.body["kind"], "diagnostic", "{}", step.body);
+}
+
+// ------------------------------------------- assessments in chat, on the stream
+
+/// The reply of a turn and the `session_updated` events that came with it.
+async fn reply_and_sessions(stream: &mut Stream) -> (String, Vec<Value>) {
+    let (mut text, mut sessions) = (String::new(), Vec::new());
+    loop {
+        let (event, data) = stream.next_frame().await;
+        match event.as_str() {
+            "message_delta" => text.push_str(data["payload"]["text"].as_str().unwrap_or_default()),
+            "session_updated" => sessions.push(data["payload"]["session"].clone()),
+            "message_completed" => return (text, sessions),
+            "message_failed" => panic!("the turn failed: {data}"),
+            _ => {}
+        }
+    }
+}
+
+/// The Tutor asks for the next slot and says it: returns what `next_question`
+/// gave the model and the sessions announced during the turn.
+async fn ask_slot(f: &Fixture, stream: &mut Stream, n: u32) -> (Value, Vec<Value>) {
+    f.h.llm.push(vec![Step::Tool {
+        id: Box::leak(format!("q{n}").into_boxed_str()),
+        name: "next_question",
+        input: json!({}),
+    }]);
+    f.h.llm.push(vec![Step::Delta("Una domanda.")]);
+    let sent = f.send("Avanti").await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{}", sent.body);
+    let (text, sessions) = reply_and_sessions(stream).await;
+    assert_eq!(text, "Una domanda.");
+    (tool_json(f).last().unwrap().clone(), sessions)
+}
+
+#[tokio::test]
+async fn a_branch_assessment_streams_its_slots_and_its_end() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    at_target(&f).await;
+    let mut stream = Stream::open(&f).await;
+    let started = f
+        .start(json!({"kind": "branch_assessment", "branch_key": "main", "via": "chat"}))
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+    let created = stream.next_session().await;
+    assert_eq!(created["payload"]["session"], started.body["session"]);
+    assert_eq!(created["payload"]["session"]["status"], "active");
+
+    // First slot: presented, answered, graded.
+    let (slot, sessions) = ask_slot(&f, &mut stream, 1).await;
+    assert!(sessions.is_empty(), "asking a slot changes no session");
+    assert_eq!(slot["kind"], "branch", "{slot}");
+    assert_eq!(slot["skill"]["key"], "a");
+    assert_eq!(slot["done"], false);
+    f.h.set_time(common::harness::T0 + time::Duration::minutes(1));
+    f.h.llm.push(vec![Step::Tool {
+        id: "g1",
+        name: "grade_answer",
+        input: json!({"slot_id": slot["slot_id"], "question_text": "Una domanda."}),
+    }]);
+    f.h.llm.push(grader_says("correct"));
+    f.h.llm.push(vec![Step::Delta("Esatto.")]);
+    f.send("Risposta").await;
+    assert_eq!(streamed_reply(&mut stream).await, "Esatto.");
+    assert_eq!(tool_json(&f).last().unwrap()["verdict"], "correct");
+    assert_eq!(f.current().await.body["status"], "active");
+
+    // The remaining slots, then the Tutor is told the plan is over: the
+    // session finishes and the stream says so.
+    let mut n = 1;
+    let finished;
+    loop {
+        n += 1;
+        let (next, sessions) = ask_slot(&f, &mut stream, n).await;
+        if next["done"] == true {
+            finished = sessions.last().cloned();
+            break;
+        }
+        f.h.set_time(common::harness::T0 + time::Duration::minutes(i64::from(n)));
+        f.h.llm.push(vec![Step::Tool {
+            id: Box::leak(format!("g{n}").into_boxed_str()),
+            name: "grade_answer",
+            input: json!({"slot_id": next["slot_id"], "question_text": "Una domanda."}),
+        }]);
+        f.h.llm.push(grader_says("correct"));
+        f.h.llm.push(vec![Step::Delta("Esatto.")]);
+        f.send("Risposta").await;
+        streamed_reply(&mut stream).await;
+        assert!(n < 10, "the plan never ends");
+    }
+    let session = finished.expect("the end of the plan announces the session");
+    assert_eq!(session["status"], "finished", "{session}");
+    assert_eq!(session["result"]["passed"], true, "{session}");
+    assert_eq!(session["result"]["pending_count"], 0);
+}
+
+#[tokio::test]
+async fn a_final_assessment_streams_the_session_becoming_active_after_its_preparation() {
+    let f = Fixture::with_scripts(vec![vec![Step::Delta(
+        r#"{"prepared_text": "Fix the loop that edits the list while reading it.", "rubric_points": ["Finds the bug", "Delivers a fix"]}"#,
+    )]])
+    .await;
+    f.learning().await;
+    at_target(&f).await;
+    f.branch_status(BranchStatus::Passed).await;
+    let mut stream = Stream::open(&f).await;
+    let started = f
+        .start(json!({"kind": "final_assessment", "via": "chat"}))
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+    let preparing = stream.next_session().await;
+    assert_eq!(preparing["payload"]["session"]["status"], "preparing");
+
+    let runner = std::sync::Arc::new(f.h.state.job_runner(vec![(
+        domain::JobKind::AssessmentPreparation,
+        f.h.state.assessment_preparation_handler(),
+    )]));
+    assert!(runner.run_next().await.unwrap());
+    let active = stream.next_session().await;
+    assert_eq!(
+        active["payload"]["session"]["id"],
+        started.body["session"]["id"]
+    );
+    assert_eq!(active["payload"]["session"]["status"], "active");
+    assert_eq!(f.current().await.body["status"], "active");
 }

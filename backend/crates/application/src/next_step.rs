@@ -27,6 +27,8 @@ pub struct NextStepService {
     jobs: Arc<dyn JobRepository>,
     clock: Arc<dyn Clock>,
     catch_up: Option<Arc<crate::DecompositionCatchUp>>,
+    /// Chat assessments count next to the assessment lessons (`skills.md` §7.8).
+    chat_assessments: Option<Arc<dyn domain::TutorSessionRepository>>,
 }
 
 impl NextStepService {
@@ -47,7 +49,18 @@ impl NextStepService {
             jobs,
             clock,
             catch_up: None,
+            chat_assessments: None,
         }
+    }
+
+    /// Lets the cooldown read the assessments held in chat too.
+    #[must_use]
+    pub fn with_chat_assessments(
+        mut self,
+        sessions: Arc<dyn domain::TutorSessionRepository>,
+    ) -> Self {
+        self.chat_assessments = Some(sessions);
+        self
     }
 
     /// Lets a read queue the decomposition of a map older than the confirmed
@@ -73,9 +86,14 @@ impl NextStepService {
         user: UserId,
         topic_id: TopicId,
     ) -> Result<Vec<domain::FailedAssessment>, AppError> {
-        Ok(domain::failed_assessments(
-            &self.lessons.assessments(user, topic_id).await?,
-        ))
+        let mut failed =
+            domain::failed_assessments(&self.lessons.assessments(user, topic_id).await?);
+        if let Some(sessions) = &self.chat_assessments {
+            failed.extend(domain::failed_chat_assessments(
+                &sessions.finished_assessments(user, topic_id).await?,
+            ));
+        }
+        Ok(failed)
     }
 
     /// Whether the topic has an unfinished lesson of `kind`, whatever its

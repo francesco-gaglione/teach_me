@@ -129,13 +129,14 @@ pub(crate) async fn env(grades: Vec<Vec<Step>>, timeout: Duration) -> Env {
         repo.clone(),
         repo.clone(),
         repo.clone(),
-        recorder,
+        recorder.clone(),
         events.clone(),
         clock.clone(),
         Arc::new(SeqIds::default()),
     ));
     let jobs = crate::fakes::job_service(&repo, events.clone(), clock.clone());
     let sessions = Arc::new(TutorSessionService::new(
+        repo.clone(),
         repo.clone(),
         repo.clone(),
         repo.clone(),
@@ -152,6 +153,7 @@ pub(crate) async fn env(grades: Vec<Vec<Step>>, timeout: Duration) -> Env {
         repo.clone(),
         repo.clone(),
         surprise,
+        recorder,
         diagnostic.clone(),
         Arc::new(Grader::new(
             llm.clone(),
@@ -927,13 +929,12 @@ async fn a_retry_with_no_time_left_is_not_an_attempt() {
 }
 
 #[tokio::test]
-async fn a_slot_with_no_skill_is_not_graded_and_not_retried() {
+async fn a_slot_with_no_skill_that_is_not_the_integrated_problem_is_not_graded() {
     let e = env(vec![], SECOND).await;
     let session = e.surprise().await;
     let (_first, answer) = e.ask_and_answer(&session).await;
-    // An integrated slot has no skill: its grading belongs to issue #40.
+    // `SlotPlan::validate` forbids it; the grading still refuses instead of asking.
     let mut slot = e.slot();
-    slot.plan.kind = domain::SlotKind::Integrated;
     slot.plan.skill_key = None;
     let topic = e.topic().await;
     let message = ChatRepository::get(e.repo.as_ref(), topic_id(), answer)
@@ -1077,16 +1078,16 @@ async fn the_replay_of_a_recheck_answer_is_served_after_the_session_finished() {
 }
 
 #[tokio::test]
-async fn the_other_modes_are_not_served_yet() {
+async fn a_preparing_assessment_has_no_question_yet() {
     let e = env(vec![], SECOND).await;
-    // Assessments in chat are issue #40: their slots are not made yet.
+    // The preparation job has not stored the problem: nothing to ask yet.
     let session = TutorSession::assessment(
         domain::TutorSessionId::new(Uuid::from_u128(77)),
         topic_id(),
-        domain::AssessmentKind::Branch,
-        Some(key("main")),
+        domain::AssessmentKind::Final,
+        None,
         OpenedFrom::NextStep,
-        false,
+        true,
         NOW,
     )
     .unwrap();
@@ -1098,7 +1099,7 @@ async fn the_other_modes_are_not_served_yet() {
         .next_question(&e.call(&session, None))
         .await
         .unwrap();
-    assert_eq!(outcome, ExamOutcome::Refused(ExamRefusal::InternalError));
+    assert_eq!(outcome, ExamOutcome::Refused(ExamRefusal::SlotNotOpen));
 }
 
 // ------------------------------------------- recheck and replay, races

@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use domain::chat::MESSAGE_TEXT_MAX_CHARS;
 use domain::{
-    ChatMessage, ChatRepository, Clock, EvidenceVerdict, JobErrorCode, LevelChange, MessageId,
-    MessageRole, RepositoryError, Skill, SkillKey, SkillRepository, Slot, SlotKind, SlotStatus,
-    SlotVerdict, Topic, TopicId, TutorRuleError, TutorSessionId, TutorSessionRepository, UserId,
-    Verdict,
+    ChatMessage, ChatRepository, Clock, EvidenceSource, EvidenceVerdict, ExerciseClass,
+    JobErrorCode, LevelChange, MessageId, MessageRole, RepositoryError, SessionKind, SessionRef,
+    Skill, SkillKey, SkillRepository, Slot, SlotKind, SlotStatus, SlotVerdict, Topic, TopicId,
+    TutorRuleError, TutorSessionId, TutorSessionRepository, UserId, Verdict, recall_for,
 };
 use time::OffsetDateTime;
 use tokio::time::Instant;
@@ -24,6 +24,7 @@ use crate::diagnostic::DiagnosticPlacement;
 use crate::error::AppError;
 use crate::grader::{GradeError, Grader, GraderMode, GraderOutput, QuestionToGrade};
 use crate::llm_keys::{KeyError, LlmKeys, with_key};
+use crate::skill_evidence::{EvidenceOrigin, NewEvidence, SkillEvidence};
 use crate::surprise::{SurpriseChecks, SurpriseOutcome, SurpriseSession};
 use crate::time_util::now_millis;
 use crate::tutor_sessions::TutorSessionService;
@@ -75,6 +76,8 @@ pub struct SlotGrading {
     chats: Arc<dyn ChatRepository>,
     skills: Arc<dyn SkillRepository>,
     surprise: Arc<SurpriseChecks>,
+    /// Writes the evidence of the assessment slots.
+    recorder: Arc<SkillEvidence>,
     /// The evidence and the placement of the diagnostic slots.
     diagnostic: Arc<DiagnosticPlacement>,
     grader: Arc<Grader>,
@@ -115,6 +118,7 @@ impl SlotGrading {
         chats: Arc<dyn ChatRepository>,
         skills: Arc<dyn SkillRepository>,
         surprise: Arc<SurpriseChecks>,
+        recorder: Arc<SkillEvidence>,
         diagnostic: Arc<DiagnosticPlacement>,
         grader: Arc<Grader>,
         keys: Arc<LlmKeys>,
@@ -127,6 +131,7 @@ impl SlotGrading {
             chats,
             skills,
             surprise,
+            recorder,
             diagnostic,
             grader,
             keys,
@@ -159,9 +164,9 @@ impl SlotGrading {
     /// here too (`TutorSessionService::settle_recheck`): this is the one entry
     /// point of the chat turn and of the `tutor_grading` job.
     ///
-    /// A slot with no skill (the integrated problem, issue #40) cannot be
-    /// graded here: it is logged and answered `NotImplemented`, never left
-    /// `pending` as if a retry could help.
+    /// The Grader mode follows the slot's kind (`chat.md` §6.3): `integrated`
+    /// for the integrated problem (graded against its rubric points, it has no
+    /// skill), `strict` for every other kind.
     pub async fn grade_slot(
         &self,
         user: UserId,
@@ -194,8 +199,9 @@ impl SlotGrading {
         deadline: Instant,
         gate: BudgetGate,
     ) -> Result<Settled, AppError> {
-        if slot.plan.skill_key.is_none() {
-            tracing::error!(slot = %slot.id, kind = %slot.plan.kind, "a slot with no skill cannot be graded yet");
+        if slot.plan.skill_key.is_none() && slot.plan.kind != SlotKind::Integrated {
+            // `SlotPlan::validate` rules this out: a defect, never worth a retry.
+            tracing::error!(slot = %slot.id, kind = %slot.plan.kind, "a slot with no skill cannot be graded");
             return Err(AppError::NotImplemented);
         }
         let asked = self
@@ -279,6 +285,9 @@ impl SlotGrading {
             self.service
                 .settle_recheck(user, settled.slot.session_id, settled.level_change.clone())
                 .await?;
+            self.service
+                .settle_assessment(user, settled.slot.session_id)
+                .await?;
         }
         Ok(settled)
     }
@@ -333,6 +342,9 @@ impl SlotGrading {
         self.service
             .settle_recheck(user, slot.session_id, level_change.clone())
             .await?;
+        self.service
+            .settle_assessment(user, slot.session_id)
+            .await?;
         // And a diagnostic skill waiting for this slot unplaced: a no-op too
         // when the session is not finished or the skill is placed.
         if slot.plan.kind == SlotKind::Diagnostic && slot.status == SlotStatus::Graded {
@@ -348,8 +360,8 @@ impl SlotGrading {
 
     /// One grading attempt of a `pending` slot within `deadline`: the part of
     /// a retry pass the `tutor_grading` job runs slot by slot, each with its own
-    /// deadline. `None` when the slot cannot be graded: it has no skill (issue
-    /// #40), its answer is gone (the chat was deleted with its topic) or it is
+    /// deadline. `None` when the slot cannot be graded: it has no skill and is not
+    /// the integrated problem, its answer is gone (the chat was deleted with its topic) or it is
     /// longer than a message can be, so the Grader can never be sent it.
     pub async fn retry_slot(
         &self,
@@ -363,8 +375,8 @@ impl SlotGrading {
             tracing::error!(slot = %slot.id, "a pending slot without an answer");
             return Ok(None);
         };
-        if slot.plan.skill_key.is_none() {
-            tracing::error!(slot = %slot.id, "a pending slot with no skill is not retried: issue #40");
+        if slot.plan.skill_key.is_none() && slot.plan.kind != SlotKind::Integrated {
+            tracing::error!(slot = %slot.id, "a pending slot with no skill is not retried");
             return Ok(None);
         }
         let Some(answer) = self.chats.get(topic.id, answer_id).await? else {
@@ -400,14 +412,22 @@ impl SlotGrading {
             tracing::warn!(slot = %slot.id, "an answer longer than a message: left pending");
             return Ok(Asked::Failed);
         }
-        let Some(skill_key) = &slot.plan.skill_key else {
-            return Ok(Asked::Failed);
+        // The integrated problem has no skill: it is about the topic as a whole.
+        let objective = match &slot.plan.skill_key {
+            Some(skill_key) => self.skill(user, topic.id, skill_key).await?.map_or_else(
+                || skill_key.to_string(),
+                |s| format!("{}: {}", s.name, s.description),
+            ),
+            None if slot.plan.kind == SlotKind::Integrated => topic.title.as_str().to_owned(),
+            None => return Ok(Asked::Failed),
         };
-        let skill = self.skill(user, topic.id, skill_key).await?;
-        let objective = skill.as_ref().map_or_else(
-            || skill_key.to_string(),
-            |s| format!("{}: {}", s.name, s.description),
-        );
+        let mode = if slot.plan.kind == SlotKind::Integrated {
+            GraderMode::Integrated {
+                points: slot.plan.rubric_points.clone(),
+            }
+        } else {
+            GraderMode::Strict
+        };
         // A missing key or an exhausted budget never fails the call: the slot
         // stays `pending` (`users.md` §3), and it is no attempt.
         let budget = match gate {
@@ -439,7 +459,7 @@ impl SlotGrading {
             user,
             key,
             self.grader
-                .grade_question(&question, answer, topic.language, &GraderMode::Strict),
+                .grade_question(&question, answer, topic.language, &mode),
         );
         Ok(match tokio::time::timeout(left, call).await {
             Ok(Ok(output)) => Asked::Graded(output),
@@ -505,6 +525,9 @@ impl SlotGrading {
             }
             return Ok(None);
         }
+        if matches!(slot.plan.kind, SlotKind::Branch | SlotKind::FinalSkill) {
+            return self.assessment_evidence(user, topic, slot).await;
+        }
         let (SlotKind::Surprise, Some(skill_key), Some(verdict), Some(answer_message)) = (
             slot.plan.kind,
             &slot.plan.skill_key,
@@ -529,6 +552,63 @@ impl SlotGrading {
             answered_at,
         };
         if !self.surprise.record_outcome(user, topic, outcome).await? {
+            return Ok(None);
+        }
+        let after = self.skill(user, topic.id, skill_key).await?;
+        Ok(match (before, after) {
+            (Some(b), Some(a)) if b.level != a.level => Some(LevelChange {
+                skill_key: skill_key.clone(),
+                from: b.level,
+                to: a.level,
+            }),
+            _ => None,
+        })
+    }
+
+    /// The evidence of a graded `branch` or `final_skill` slot (`skills.md`
+    /// §6, §7.8): source `branch_assessment` or `final_assessment`, open and
+    /// unprompted, dated by the answer message. A `correct` is a pass, anything
+    /// else a `fail` that demotes at once (§7.3), even if the assessment is
+    /// abandoned later. One row per answer message, so a repeat writes nothing.
+    /// `integrated` has no skill and no evidence.
+    async fn assessment_evidence(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        slot: &Slot,
+    ) -> Result<Option<LevelChange>, AppError> {
+        let (Some(skill_key), Some(verdict), Some(answer_message)) =
+            (&slot.plan.skill_key, slot.verdict, slot.answer_message_id)
+        else {
+            return Ok(None);
+        };
+        if slot.status != SlotStatus::Graded {
+            return Ok(None);
+        }
+        let source = if slot.plan.kind == SlotKind::Branch {
+            EvidenceSource::BranchAssessment
+        } else {
+            EvidenceSource::FinalAssessment
+        };
+        let before = self.skill(user, topic.id, skill_key).await?;
+        let new = NewEvidence {
+            skill_key: skill_key.clone(),
+            source,
+            verdict: evidence_verdict(verdict),
+            recall: recall_for(source, 1, false),
+            exercise_class: ExerciseClass::Open,
+            probe: slot.plan.probe,
+            session: Some(SessionRef {
+                kind: SessionKind::Chat,
+                id: slot.session_id.as_uuid(),
+            }),
+            lesson_id: None,
+            block_id: None,
+            origin: EvidenceOrigin::ChatAnswer(answer_message.as_uuid()),
+            answered_at: self.answered_at(topic, slot).await?,
+            explained: false,
+        };
+        if !self.recorder.record(user, topic, new).await? {
             return Ok(None);
         }
         let after = self.skill(user, topic.id, skill_key).await?;

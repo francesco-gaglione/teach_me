@@ -32,8 +32,9 @@ pub mod user;
 pub mod validation;
 
 pub use assessing::{
-    apply_placement, assessment_outcome, failed_assessments, final_assessment_passed,
-    lesson_placement,
+    ChatAssessmentOutcome, apply_placement, assessment_outcome, chat_assessment_outcome,
+    failed_assessments, failed_chat_assessments, final_assessment_passed,
+    final_chat_assessment_passed, lesson_placement, outcome_passed,
 };
 pub use audio::{
     AudioRequest, BlockAudioState, CLIP_MAX_IDLE, Clip, EngineInfo, GRANT_REFRESH, QueuedAudio,
@@ -133,7 +134,7 @@ pub use resource::{
 pub use secret::Secret;
 pub use skill::{
     BranchDraft, BranchStatus, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus,
-    SkillStructure, SkillTree, TargetLevel,
+    SkillStructure, SkillTree, TargetLevel, weakest_per_branch,
 };
 pub use surprise::{SURPRISE_GAP, chat_surprise_due, surprise_candidate, surprise_probe};
 pub use topic::{
@@ -141,10 +142,10 @@ pub use topic::{
     TopicRuleError, TopicState, TopicTitle, UnknownCheckVia, UnknownSkillsState, UnknownTopicMode,
 };
 pub use tutor_session::{
-    AssessmentKind, Difficulty, LevelChange, OpenedFrom, RUBRIC_MAX_CHARS, RUBRIC_POINT_MAX_CHARS,
-    RUBRIC_POINTS_MAX, RUBRIC_POINTS_MIN, SESSION_IDLE_LIMIT, SessionResult, Slot, SlotKind,
-    SlotPlan, SlotStatus, SlotVerdict, TutorMode, TutorRuleError, TutorSession, TutorSessionStatus,
-    UnknownTutorValue,
+    AssessmentKind, Difficulty, IntegratedProblem, LevelChange, OpenedFrom, RUBRIC_MAX_CHARS,
+    RUBRIC_POINT_MAX_CHARS, RUBRIC_POINTS_MAX, RUBRIC_POINTS_MIN, SESSION_IDLE_LIMIT,
+    SessionResult, Slot, SlotKind, SlotPlan, SlotStatus, SlotVerdict, TutorMode, TutorRuleError,
+    TutorSession, TutorSessionStatus, UnknownTutorValue,
 };
 pub use user::{
     DisplayName, NewUser, Password, SealedSecret, Session, StoredPasswordHash, TokenDigest, User,

@@ -13,6 +13,9 @@ use crate::learning::{
 use crate::lesson::OpenAnswerPurpose;
 use crate::next_step::{AssessmentScope, FailedAssessment};
 use crate::skill::{Skill, SkillKey, SkillLevel};
+use crate::tutor_session::{
+    AssessmentKind, Slot, SlotKind, SlotStatus, SlotVerdict, TutorSession, TutorSessionStatus,
+};
 
 fn level(n: u8) -> SkillLevel {
     // 0..=3 are always valid levels; the fallback is unreachable.
@@ -154,6 +157,120 @@ pub fn final_assessment_passed(lessons: &[AssessmentLesson]) -> bool {
     })
 }
 
+/// What the slots of a chat assessment decide (`chat.md` §6.1, decision D of
+/// #40): the same `AssessmentResult` a lesson stores, plus the slots still
+/// waiting for the Grader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatAssessmentOutcome {
+    /// `Failed` as soon as one slot is failed; `Pending` while a slot waits
+    /// for the Grader or was voided (neither passes nor fails the learner);
+    /// `Passed` only when every slot was graded `correct`.
+    pub result: AssessmentResult,
+    pub pending_count: u32,
+}
+
+/// The result of a chat assessment from its slots. Each slot counts once (a
+/// chat slot has a single graded attempt). A slot is failed when it was graded
+/// other than `correct`, or when it was left unanswered: `open` at the finish,
+/// or voided by the finish (a void slot with no answer; one voided after an
+/// answer is a Grader that never replied, not the learner's failure). An
+/// `integrated` slot also fails with a rubric point missing, which the Grader
+/// reports as a verdict other than `correct`.
+#[must_use]
+pub fn chat_assessment_outcome(slots: &[Slot]) -> ChatAssessmentOutcome {
+    let mut failed: Vec<SkillKey> = Vec::new();
+    let mut any_failed = false;
+    let mut waiting = false;
+    let mut pending = 0_u32;
+    let mut integrated_passed = None;
+    let mut checked = 0_usize;
+    for slot in slots {
+        let integrated = slot.plan.kind == SlotKind::Integrated;
+        let right = match slot.status {
+            SlotStatus::Graded => Some(slot.verdict == Some(SlotVerdict::Correct)),
+            SlotStatus::Open => Some(false),
+            SlotStatus::Void if slot.answer_message_id.is_none() => Some(false),
+            SlotStatus::Void => {
+                waiting = true;
+                None
+            }
+            SlotStatus::Pending => {
+                waiting = true;
+                pending += 1;
+                None
+            }
+        };
+        let Some(right) = right else { continue };
+        checked += 1;
+        if integrated {
+            integrated_passed = Some(right);
+        }
+        if !right {
+            any_failed = true;
+            if let Some(skill) = &slot.plan.skill_key
+                && !failed.contains(skill)
+            {
+                failed.push(skill.clone());
+            }
+        }
+    }
+    let status = if any_failed {
+        AssessmentStatus::Failed
+    } else if waiting || checked == 0 {
+        AssessmentStatus::Pending
+    } else {
+        AssessmentStatus::Passed
+    };
+    ChatAssessmentOutcome {
+        result: AssessmentResult {
+            status,
+            failed_skill_keys: failed,
+            integrated_passed,
+        },
+        pending_count: pending,
+    }
+}
+
+/// `SessionResult::passed` of an outcome: `None` while it is not decided.
+#[must_use]
+pub const fn outcome_passed(status: AssessmentStatus) -> Option<bool> {
+    match status {
+        AssessmentStatus::Passed => Some(true),
+        AssessmentStatus::Failed => Some(false),
+        AssessmentStatus::Pending => None,
+    }
+}
+
+/// The finished chat assessments with their end, for the cooldown (§7.8): the
+/// ones whose result says `passed = false`, from their `finished_at`.
+#[must_use]
+pub fn failed_chat_assessments(sessions: &[TutorSession]) -> Vec<FailedAssessment> {
+    sessions
+        .iter()
+        .filter(|s| s.status == TutorSessionStatus::Finished)
+        .filter(|s| s.result.as_ref().is_some_and(|r| r.passed == Some(false)))
+        .filter_map(|s| {
+            let ended_at = s.finished_at?;
+            let scope = match (s.assessment_kind?, &s.branch_key) {
+                (AssessmentKind::Branch, Some(b)) => AssessmentScope::Branch(b.clone()),
+                (AssessmentKind::Final, _) => AssessmentScope::Final,
+                _ => return None,
+            };
+            Some(FailedAssessment { scope, ended_at })
+        })
+        .collect()
+}
+
+/// Whether a final assessment in chat was ever passed: sticky (§3).
+#[must_use]
+pub fn final_chat_assessment_passed(sessions: &[TutorSession]) -> bool {
+    sessions.iter().any(|s| {
+        s.status == TutorSessionStatus::Finished
+            && s.assessment_kind == Some(AssessmentKind::Final)
+            && s.result.as_ref().is_some_and(|r| r.passed == Some(true))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +322,61 @@ mod tests {
         assert_eq!(lesson_placement(false, Some(false)).get(), 0);
         assert_eq!(lesson_placement(true, None).get(), 2);
         assert_eq!(lesson_placement(false, None).get(), 0);
+    }
+
+    fn chat_slot(i: u128, status: SlotStatus, answered: bool, right: bool) -> Slot {
+        use crate::evidence::Probe;
+        use crate::ids::{MessageId, SlotId, TutorSessionId};
+        use crate::tutor_session::SlotPlan;
+        use uuid::Uuid;
+        let mut s = Slot::new(
+            SlotId::new(Uuid::from_u128(i)),
+            TutorSessionId::new(Uuid::from_u128(1)),
+            u32::try_from(i).unwrap(),
+            SlotPlan {
+                kind: SlotKind::FinalSkill,
+                skill_key: Some(SkillKey::parse(&format!("s{i}")).unwrap()),
+                difficulty: None,
+                probe: Probe::Standard,
+                prepared_text: None,
+                rubric: Some("r".into()),
+                rubric_points: Vec::new(),
+            },
+            time::macros::datetime!(2026-12-05 10:00 UTC),
+        )
+        .unwrap();
+        s.status = status;
+        if answered {
+            s.answer_message_id = Some(MessageId::new(Uuid::from_u128(100 + i)));
+        }
+        if status == SlotStatus::Graded {
+            s.verdict = Some(if right {
+                SlotVerdict::Correct
+            } else {
+                SlotVerdict::Incorrect
+            });
+        }
+        s
+    }
+
+    #[test]
+    fn a_slot_voided_after_an_answer_is_neither_passed_nor_failed() {
+        // chat.md §6.5: an assessment with a `void` slot is not passed (and,
+        // with `passed = None`, starts no cooldown).
+        let slots = [
+            chat_slot(0, SlotStatus::Graded, true, true),
+            chat_slot(1, SlotStatus::Void, true, false),
+        ];
+        let out = chat_assessment_outcome(&slots);
+        assert_eq!(out.result.status, AssessmentStatus::Pending);
+        assert_eq!(outcome_passed(out.result.status), None);
+        assert_eq!(out.pending_count, 0);
+        // A void slot with no answer is the learner's failure.
+        let slots = [
+            chat_slot(0, SlotStatus::Graded, true, true),
+            chat_slot(1, SlotStatus::Void, false, false),
+        ];
+        let out = chat_assessment_outcome(&slots);
+        assert_eq!(out.result.status, AssessmentStatus::Failed);
     }
 }

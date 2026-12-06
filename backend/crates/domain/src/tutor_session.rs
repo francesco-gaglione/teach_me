@@ -123,6 +123,16 @@ pub struct SessionResult {
     pub pending_count: u32,
 }
 
+/// The integrated problem of a final assessment and the points its answer is
+/// graded against (`chat.md` §6.2), already checked by the preparer. Kept
+/// apart from the session (the points are backend-only) until the `integrated`
+/// slot's turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegratedProblem {
+    pub text: String,
+    pub points: Vec<String>,
+}
+
 /// A rule of the session or slot lifecycle was violated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TutorRuleError {
@@ -130,6 +140,8 @@ pub enum TutorRuleError {
     AssessmentKindMismatch,
     #[error("a branch assessment needs a branch key; only a diagnostic also has one")]
     BranchKeyMismatch,
+    #[error("only an assessment session has a plan")]
+    PlanNotAssessment,
     #[error("only a surprise session can be started for a recheck")]
     RecheckNotSurprise,
     #[error("only an assessment session can be preparing")]
@@ -169,6 +181,10 @@ pub struct TutorSession {
     /// Internal: a surprise session started for a `recheck` next step, so it is
     /// resumed like an exam session (§6.1).
     pub for_recheck: bool,
+    /// Internal: the skills an assessment asks about, in order, fixed when the
+    /// session starts (`chat.md` §6.2). A final assessment's `integrated` slot
+    /// is not listed: it always comes last. Empty for other modes.
+    pub plan: Vec<SkillKey>,
     pub created_at: OffsetDateTime,
     pub finished_at: Option<OffsetDateTime>,
     /// Internal: time of the last message, or of the creation. Drives the
@@ -273,10 +289,27 @@ impl TutorSession {
             status,
             result: None,
             for_recheck: false,
+            plan: Vec::new(),
             created_at: now,
             finished_at: None,
             last_message_at: now,
         }
+    }
+
+    /// Fixes the skills an assessment session asks about.
+    pub fn with_plan(mut self, plan: Vec<SkillKey>) -> Result<Self, TutorRuleError> {
+        if self.mode != TutorMode::Assessment {
+            return Err(TutorRuleError::PlanNotAssessment);
+        }
+        self.plan = plan;
+        Ok(self)
+    }
+
+    /// Slots an assessment session creates in all, one per call of
+    /// `next_question`: the plan, plus the integrated problem of a final one.
+    #[must_use]
+    pub fn planned_slots(&self) -> usize {
+        self.plan.len() + usize::from(self.assessment_kind == Some(AssessmentKind::Final))
     }
 
     /// Marks a surprise session as started for a `recheck` next step.
@@ -303,6 +336,9 @@ impl TutorSession {
         }
         if self.for_recheck && self.mode != TutorMode::Surprise {
             return Err(TutorRuleError::RecheckNotSurprise);
+        }
+        if !self.plan.is_empty() && self.mode != TutorMode::Assessment {
+            return Err(TutorRuleError::PlanNotAssessment);
         }
         if self.status == TutorSessionStatus::Preparing && self.mode != TutorMode::Assessment {
             return Err(TutorRuleError::PreparingNotAssessment);

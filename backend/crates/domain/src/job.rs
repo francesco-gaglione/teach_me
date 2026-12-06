@@ -80,6 +80,9 @@ pub enum JobKind {
     /// Grade again the chat answers a closed Tutor session left `pending`
     /// (`chat.md` §6.5). One job per topic: it visits every closed session.
     TutorGrading,
+    /// Write the integrated problem and its rubric for the final assessment
+    /// held in a chat session (`chat.md` §6.1, §6.2).
+    AssessmentPreparation,
 }
 
 impl JobKind {
@@ -99,6 +102,7 @@ impl JobKind {
             Self::SkillDecomposition => "skill_decomposition",
             Self::SkillBackfill => "skill_backfill",
             Self::TutorGrading => "tutor_grading",
+            Self::AssessmentPreparation => "assessment_preparation",
         }
     }
 }
@@ -119,6 +123,7 @@ impl FromStr for JobKind {
             "skill_decomposition" => Ok(Self::SkillDecomposition),
             "skill_backfill" => Ok(Self::SkillBackfill),
             "tutor_grading" => Ok(Self::TutorGrading),
+            "assessment_preparation" => Ok(Self::AssessmentPreparation),
             other => Err(UnknownJobValue(other.to_owned())),
         }
     }

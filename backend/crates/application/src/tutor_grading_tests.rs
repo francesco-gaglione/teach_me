@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use domain::{
-    Job, JobErrorCode, JobKind, JobStatus, OpenedFrom, SlotKind, SlotStatus, TopicEventPayload,
-    TutorSession, TutorSessionStatus,
+    Job, JobErrorCode, JobKind, JobStatus, OpenedFrom, SlotStatus, TopicEventPayload, TutorSession,
+    TutorSessionStatus,
 };
 use time::Duration as Span;
 
@@ -419,38 +419,6 @@ async fn an_old_session_is_not_visited_for_its_evidence() {
         .unwrap();
     assert!(runner(&e).run_next().await.unwrap());
     assert_eq!(e.evidence_count(), 0);
-}
-
-#[tokio::test]
-async fn a_pending_slot_with_no_skill_is_left_alone_and_the_job_ends() {
-    let e = env(vec![], SLOW).await;
-    let session = e.surprise().await;
-    let (_, answer) = e.ask_and_answer(&session).await;
-    {
-        let mut s = e.repo.0.lock().unwrap();
-        let slot = &mut s.tutor_slots[0].1;
-        slot.plan.kind = SlotKind::Integrated;
-        slot.plan.skill_key = None;
-        slot.status = SlotStatus::Pending;
-        slot.answer_message_id = Some(answer);
-    }
-    e.sessions
-        .abandon(USER, topic_id(), session.id)
-        .await
-        .unwrap();
-    assert!(
-        grading_jobs(&e).is_empty(),
-        "nothing the job could grade: no job is queued for it"
-    );
-    e.jobs
-        .enqueue_pending(topic_id(), JobKind::TutorGrading)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(runner(&e).run_next().await.unwrap());
-    assert_eq!(grading_jobs(&e)[0].status, JobStatus::Succeeded);
-    assert_eq!(e.slot().status, SlotStatus::Pending, "issue #40");
-    assert_eq!(e.requests().len(), 0);
 }
 
 /// A second `pending` slot in the closed session of `pending_recheck`, answered

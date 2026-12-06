@@ -115,6 +115,8 @@ pub struct SkillService {
     catch_up: Option<Arc<crate::DecompositionCatchUp>>,
     /// Where the assessments are read (cooldown, `passed`); `None` shows none.
     lessons: Option<Arc<dyn domain::LessonRepository>>,
+    /// The assessments held in chat count as the lesson ones do.
+    chat_assessments: Option<Arc<dyn domain::TutorSessionRepository>>,
 }
 
 impl SkillService {
@@ -133,7 +135,18 @@ impl SkillService {
             jobs: None,
             catch_up: None,
             lessons: None,
+            chat_assessments: None,
         }
+    }
+
+    /// Lets the map read the finished chat assessments too.
+    #[must_use]
+    pub fn with_chat_assessments(
+        mut self,
+        sessions: Arc<dyn domain::TutorSessionRepository>,
+    ) -> Self {
+        self.chat_assessments = Some(sessions);
+        self
     }
 
     /// Lets the map read the stored assessments: the final assessment's
@@ -221,7 +234,15 @@ impl SkillService {
             Some(lessons) => lessons.assessments(topic.user_id, topic.id).await?,
             None => Vec::new(),
         };
-        let mut view = build_map(topic, &branches, &assessments, self.clock.now());
+        let chat = match &self.chat_assessments {
+            Some(sessions) => {
+                sessions
+                    .finished_assessments(topic.user_id, topic.id)
+                    .await?
+            }
+            None => Vec::new(),
+        };
+        let mut view = build_map(topic, &branches, &assessments, &chat, self.clock.now());
         if view.status == MapStatus::Generating
             && let Some(jobs) = &self.jobs
         {
@@ -235,6 +256,7 @@ fn build_map(
     topic: &Topic,
     branches: &[SkillBranch],
     assessments: &[domain::AssessmentLesson],
+    chat: &[domain::TutorSession],
     now: OffsetDateTime,
 ) -> SkillMapView {
     let target = topic.target_level;
@@ -249,7 +271,8 @@ fn build_map(
         .filter(|b| b.skills.iter().any(|s| s.status == SkillStatus::Active))
         .collect();
     let structure = crate::plan_skills::structure_of(branches);
-    let failed = domain::failed_assessments(assessments);
+    let mut failed = domain::failed_assessments(assessments);
+    failed.extend(domain::failed_chat_assessments(chat));
     let availability = final_availability(
         topic.tutoring_mode,
         topic.skills_state == SkillsState::Confirmed,
@@ -269,7 +292,11 @@ fn build_map(
     };
     let (final_assessment, final_assessment_available_at) = match availability {
         // Sticky: a passed final assessment wins over everything else (§3).
-        _ if domain::final_assessment_passed(assessments) => (FinalAssessmentStatus::Passed, None),
+        _ if domain::final_assessment_passed(assessments)
+            || domain::final_chat_assessment_passed(chat) =>
+        {
+            (FinalAssessmentStatus::Passed, None)
+        }
         FinalAvailability::Locked => (FinalAssessmentStatus::Locked, None),
         FinalAvailability::Available => (FinalAssessmentStatus::Available, None),
         FinalAvailability::Cooldown { available_at } => {

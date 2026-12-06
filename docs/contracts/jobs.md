@@ -1,6 +1,7 @@
 # Contratto: Job (operazioni lunghe)
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.8** (2026-12-06), v1.7 (2026-11-30), v1.6 (2026-11-29, socratic mode), v1.5 (2026-11-22, audit C8).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.9** (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-11-30), v1.6 (2026-11-29, socratic mode), v1.5 (2026-11-22, audit C8).
+> **v1.9:** `assessment_preparation` on success stores the integrated problem and its rubric on the `integrated` slot of the chat session and the session goes `preparing` → `active`, with the job's `result` `null`; on failure there is no automatic retry and the session stays `preparing` (§2; `chat.md` §6.1; decided for #40).
 > **v1.8:** `tutor_grading` is per Topic and needs the owner's LLM key; it is queued when a chat session closes with `pending` slots, with up to 3 grading attempts per slot and the error codes of §2 (`chat.md` §6.5). Stranded pending slots are queued at startup and while the runner is idle (§1); an exhausted budget applies only when the runner starts the job (§2). A topic whose latest `tutor_grading` job failed with `timeout` is queued again by the periodic check: the owner cannot fix a timeout, and the slots already voided make the next run shorter; other failures wait for the owner's retry (§1).
 > **v1.7:** `skill_decomposition` also starts from the `GET` of `skills` or `next-step` when the map is older than the confirmed mission (§1; `skills.md` §10).
 > **v1.6:** four new job kinds for the socratic mode: `skill_decomposition`, `skill_backfill`, `assessment_preparation`, `tutor_grading` (§1, §2: kinds, progress steps). Start conditions in §1 (`skills.md` §3, §10; `chat.md` §6).
@@ -53,6 +54,8 @@
 | `started_at`, `finished_at` | `null` finché l'evento non accade; tornano `null` quando il job viene rimesso in coda |
 
 **Progress steps of the socratic kinds (v1.6).** The `progress.step` values of the new kinds are listed here, as those of `research` are in `resources.md` §4: `skill_decomposition`: `decomposing` · `saving`; `skill_backfill`: `decomposing` · `assigning` · `estimating` · `saving`; `assessment_preparation`: `writing` · `saving`; `tutor_grading`: `grading` · `saving`. The `result` of the four kinds is `null`; their `error` uses the codes of this section (the LLM key, credit and budget codes included, as for the other LLM jobs). (v1.8) `tutor_grading` is per Topic and its `error` codes are `llm_key_missing`, `llm_key_rejected`, `llm_credit_exhausted`, `llm_budget_exceeded`.
+
+**`assessment_preparation` (v1.9, decided for #40).** On success the integrated problem text and its `rubric_points` are stored on the `integrated` slot of the chat session that started the job (`chat.md` §6.2); the session goes `preparing` → `active`, and the job's `result` stays `null`. On failure the session stays `preparing`. The job is retried only through `POST /topics/{id}/jobs/{job_id}/retry` (§3); there is no automatic retry.
 
 **Budget LLM giornaliero esaurito (aggiornamento 2026-11-22, audit C8).** Un job in `queued` il cui proprietario ha esaurito il budget giornaliero di token LLM (`api-conventions.md` §12, `TEACH_ME_USER_DAILY_LLM_TOKENS`) quando il job inizia a essere eseguito termina `failed` con `error.code` `llm_budget_exceeded`. Non viene ritentato da solo; l'utente può ritentarlo dopo le 00:00 UTC (§3). Un job già `running` quando il budget si esaurisce termina normalmente.
 

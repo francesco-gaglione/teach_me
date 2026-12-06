@@ -267,6 +267,13 @@ impl JobService {
         }
     }
 
+    /// Fails with the error a job that needs the model would meet at creation
+    /// (`llm_key_missing`, `llm_budget_exceeded`), for the callers that must
+    /// know before they write anything else.
+    pub(crate) async fn ensure_llm_key(&self, user: UserId) -> Result<(), AppError> {
+        self.keys.require(user).await.map(|_| ())
+    }
+
     /// Whether `user` has a model key, so a job that needs one can be queued.
     pub(crate) async fn llm_key_available(&self, user: UserId) -> bool {
         self.keys.require(user).await.is_ok()

@@ -93,6 +93,7 @@ async fn env() -> Env {
         repo.clone(),
         repo.clone(),
         repo.clone(),
+        repo.clone(),
         surprise,
         events.clone(),
         clock.clone(),
@@ -706,6 +707,7 @@ mod messages {
             f.clock.clone(),
         ));
         let sessions = Arc::new(TutorSessionService::new(
+            f.repo.clone(),
             f.repo.clone(),
             f.repo.clone(),
             f.repo.clone(),
