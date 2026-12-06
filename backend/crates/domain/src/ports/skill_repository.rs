@@ -164,8 +164,8 @@ pub trait EvidenceRepository: Send + Sync {
     /// otherwise, nothing written, so an attempt can never count twice) and
     /// the stored skill still matches `basis` ([`AttemptEvidence::Stale`]
     /// otherwise, nothing written, the evidence row included).
-    /// Only `level`, `peak_level`, `level_changed_at`, `recheck_due_at` and
-    /// `last_demoted_at` of `skill` are written; the rest of the skill is left as stored.
+    /// Only `level`, `peak_level`, `estimated`, `level_changed_at`,
+    /// `recheck_due_at` and `last_demoted_at` of `skill` are written; the rest of the skill is left as stored.
     /// [`RepositoryError::RuleViolated`] when `skill.key` is not
     /// `record.skill_key` or the record has no `attempt_id`;
     /// [`RepositoryError::NotFound`] when the skill does not exist (nothing is

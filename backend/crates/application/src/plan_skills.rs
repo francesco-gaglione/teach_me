@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use domain::skill::FLAT_BRANCH_KEY;
-use domain::{SkillBranch, SkillStatus, SkillStructure};
+use domain::{SkillBranch, SkillKey, SkillStatus, SkillStructure};
 
 use crate::context::one_line;
 
@@ -48,8 +48,12 @@ pub fn active_skill_keys(branches: &[SkillBranch]) -> Option<HashSet<String>> {
 
 /// The `{{skills_section}}` of the Planner: the current decomposition, the
 /// `active` skills only. `branches` come ordered by position.
+///
+/// `lesson_branch` is the branch the lesson being planned belongs to: on a
+/// topic with a tree the section ends with `Ramo della lezione: [<key>]`, so
+/// the model stays inside it. A flat list has no branches to choose from.
 #[must_use]
-pub fn skills_section(branches: &[SkillBranch]) -> String {
+pub fn skills_section(branches: &[SkillBranch], lesson_branch: Option<&SkillKey>) -> String {
     if active_skill_keys(branches).is_none() {
         return NO_SKILLS.to_owned();
     }
@@ -82,7 +86,21 @@ pub fn skills_section(branches: &[SkillBranch]) -> String {
                 }),
         );
     }
+    if let Some(line) = lesson_branch_line(branches, lesson_branch) {
+        lines.push(line);
+    }
     lines.join("\n")
+}
+
+/// The last line naming the lesson's branch, only when the topic has a tree.
+#[must_use]
+pub fn lesson_branch_line(
+    branches: &[SkillBranch],
+    lesson_branch: Option<&SkillKey>,
+) -> Option<String> {
+    let key = lesson_branch?;
+    (structure_of(branches) == SkillStructure::Tree && active_skill_keys(branches).is_some())
+        .then(|| format!("Ramo della lezione: [{key}]"))
 }
 
 #[cfg(test)]
@@ -123,13 +141,13 @@ mod tests {
 
     #[test]
     fn no_decomposition_is_none() {
-        assert_eq!(skills_section(&[]), "Nessuna.");
+        assert_eq!(skills_section(&[], None), "Nessuna.");
         assert_eq!(active_skill_keys(&[]), None);
     }
 
     #[test]
     fn a_flat_list_has_no_branch_line_and_one_line_per_skill() {
-        let text = skills_section(&flat());
+        let text = skills_section(&flat(), None);
         assert_eq!(
             text,
             "Struttura: piatta\n- [a] Abilità a: Prima riga seconda riga\n- [b] Abilità b: Prima riga seconda riga\n- [c] Abilità c: Prima riga seconda riga\n- [d] Abilità d: Prima riga seconda riga"
@@ -139,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_tree_lists_each_branch_then_its_skills() {
-        let text = skills_section(&tree());
+        let text = skills_section(&tree(), None);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "Struttura: albero");
         assert_eq!(lines[1], "Ramo [own] Area own");
@@ -152,7 +170,7 @@ mod tests {
     fn retired_skills_are_not_shown_nor_accepted() {
         let mut branches = flat();
         branches[0].skills[1].status = SkillStatus::Retired;
-        let text = skills_section(&branches);
+        let text = skills_section(&branches, None);
         assert!(!text.contains("[b]"), "{text}");
         let keys = active_skill_keys(&branches).unwrap();
         assert!(!keys.contains("b") && keys.contains("a"));
@@ -164,10 +182,33 @@ mod tests {
         for skill in &mut branches[1].skills {
             skill.status = SkillStatus::Retired;
         }
-        let text = skills_section(&branches);
+        let text = skills_section(&branches, None);
         assert!(!text.contains("Ramo [trait]"), "{text}");
         assert!(text.contains("Ramo [own]"), "{text}");
         assert_eq!(text.lines().count(), 5, "{text}");
+    }
+
+    #[test]
+    fn a_tree_ends_with_the_lessons_branch() {
+        let key = SkillKey::parse("trait").unwrap();
+        let text = skills_section(&tree(), Some(&key));
+        assert_eq!(text.lines().last(), Some("Ramo della lezione: [trait]"));
+        assert_eq!(text.lines().count(), 10);
+        assert_eq!(
+            text.replace("\nRamo della lezione: [trait]", ""),
+            skills_section(&tree(), None)
+        );
+    }
+
+    #[test]
+    fn a_flat_list_or_no_branch_is_unchanged() {
+        let key = SkillKey::parse("main").unwrap();
+        assert_eq!(
+            skills_section(&flat(), Some(&key)),
+            skills_section(&flat(), None)
+        );
+        assert_eq!(skills_section(&[], Some(&key)), "Nessuna.");
+        assert!(lesson_branch_line(&tree(), None).is_none());
     }
 
     #[test]

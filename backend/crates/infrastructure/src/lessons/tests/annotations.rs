@@ -174,7 +174,11 @@ async fn highlights_go_with_their_lesson_and_with_their_topic() {
 #[tokio::test]
 async fn two_replaces_at_once_end_with_one_of_the_two_sets_whole() {
     // A file database with several connections: in memory there is one.
-    let path = std::env::temp_dir().join(format!("teach_me_hl_{}.db", uid(0).simple()));
+    // A name of its own per run: a fixed one clashed with another run of the
+    // test on the same machine (another worktree), which deleted the file under
+    // the first one ("disk I/O error").
+    let path =
+        std::env::temp_dir().join(format!("teach_me_hl_{}.db", uuid::Uuid::now_v7().simple()));
     let _ = std::fs::remove_file(&path);
     let pool = connect(&format!("sqlite://{}", path.display()))
         .await

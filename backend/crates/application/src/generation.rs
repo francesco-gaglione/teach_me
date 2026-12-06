@@ -16,8 +16,8 @@ use domain::{
     GeneratedLesson, GlossaryTerm, IdGenerator, Job, JobErrorCode, JobProgress, JobResult,
     LearningRecord, LearningRepository, Lesson, LessonId, LessonMeta, LessonRepository,
     LessonValidator, Mission, MissionRepository, Preference, PreferenceRepository, RepositoryError,
-    Resource, ResourceKind, ResourceRepository, Topic, TopicRepository, TopicState,
-    ValidationContext, ValidatorConfig, component_request_drafts,
+    Resource, ResourceKind, ResourceRepository, SkillKey, Topic, TopicMode, TopicRepository,
+    TopicState, ValidationContext, ValidatorConfig, component_request_drafts,
 };
 use serde_json::Value;
 
@@ -128,9 +128,11 @@ pub struct GenerateLesson {
     documents: Option<Arc<dyn DocumentRepository>>,
     /// `None` when the app has no skills: the Planner sees `Nessuna.`.
     skills: Option<Arc<dyn domain::SkillRepository>>,
-    socratic: SocraticInput,
-    /// `None` for a normal lesson (production, today).
+    /// Overrides of what a run derives from its job and Topic (tests, evals).
+    socratic: Option<SocraticInput>,
     lesson_kind: Option<crate::LessonKindInput>,
+    /// Picks the surprise check of a socratic lesson; `None` means none.
+    surprise: Option<Arc<crate::SurpriseChecks>>,
     /// `None` when read-aloud is off.
     audio: Option<Arc<AudioPreparer>>,
 }
@@ -165,8 +167,9 @@ impl GenerateLesson {
             settings,
             documents: None,
             skills: None,
-            socratic: SocraticInput::default(),
+            socratic: None,
             lesson_kind: None,
+            surprise: None,
             audio: None,
         }
     }
@@ -178,24 +181,28 @@ impl GenerateLesson {
         self
     }
 
-    /// The tutoring mode and surprise check the Generator is told about.
-    /// Without it the lesson is written as in standard mode with no surprise
-    /// check: whatever the Topic row says, until the flow that decides them
-    /// is wired.
+    /// Forces the tutoring mode and surprise check the Generator is told
+    /// about, whatever the Topic and the surprise picker say. For tests and
+    /// evals: a run otherwise resolves them per job (see [`Self::resolve`]).
     #[must_use]
     pub fn with_socratic(mut self, socratic: SocraticInput) -> Self {
-        self.socratic = socratic;
+        self.socratic = Some(socratic);
         self
     }
 
-    /// Makes the Generator write a diagnostic or an assessment instead of a
-    /// normal lesson (issue #23): the kind section replaces the skills and
-    /// Socratic ones, and the Validator checks §11.4 for that kind. Without
-    /// it nothing changes. Production passes none until the flow exists
-    /// (issue #15).
+    /// Forces the Generator to write a diagnostic or an assessment, whatever
+    /// the job asks for (issue #23). For tests and evals.
     #[must_use]
     pub fn with_lesson_kind(mut self, kind: crate::LessonKindInput) -> Self {
         self.lesson_kind = Some(kind);
+        self
+    }
+
+    /// Lets a run pick the surprise check of a socratic lesson (`skills.md`
+    /// §7.7). Without it a socratic lesson has none.
+    #[must_use]
+    pub fn with_surprise_checks(mut self, surprise: Arc<crate::SurpriseChecks>) -> Self {
+        self.surprise = Some(surprise);
         self
     }
 
@@ -282,6 +289,52 @@ fn render_error(e: &crate::prompts::TemplateError) -> JobErrorCode {
     JobErrorCode::Internal
 }
 
+/// What one run writes, resolved once from its job and the Topic after the
+/// early return of a saved lesson: the Generator, the Validator and the row
+/// all read the same value, so none of them can disagree about the kind or
+/// the surprise check.
+struct Resolved {
+    socratic: SocraticInput,
+    /// `None` for a normal lesson.
+    kind_input: Option<crate::LessonKindInput>,
+    kind: domain::LessonKind,
+    branch_key: Option<SkillKey>,
+}
+
+impl Resolved {
+    /// The §11.4 context of the Validator. The skill rules apply in both modes
+    /// whenever the topic has a decomposition (`sdui.md` §11.4); the structure
+    /// rules and the surprise check only in socratic mode. A topic with no
+    /// decomposition and standard mode is validated as before.
+    fn validator_context(
+        &self,
+        branches: &[domain::SkillBranch],
+    ) -> Option<domain::SocraticContext> {
+        match &self.kind_input {
+            Some(kind) => Some(crate::socratic_input::validator_context(kind, branches)),
+            None if self.socratic.mode == TopicMode::Socratic || !branches.is_empty() => Some(
+                crate::socratic_input::lesson_validator_context(&self.socratic, branches),
+            ),
+            None => None,
+        }
+    }
+}
+
+/// The distinct skills the exercises of the saved document cite, in order of
+/// appearance: the skills the lesson checks (`lessons.md` §2 `skill_keys`).
+fn cited_skills(document: &Value) -> Vec<SkillKey> {
+    let mut keys: Vec<SkillKey> = Vec::new();
+    for skill in domain::LessonExercises::from_document(document)
+        .iter()
+        .filter_map(|e| e.skill.clone())
+    {
+        if !keys.contains(&skill) {
+            keys.push(skill);
+        }
+    }
+    keys
+}
+
 impl GenerateLesson {
     async fn generate(&self, ctx: &JobContext, job: &Job) -> Result<JobResult, JobErrorCode> {
         // A run repeated after a crash must not write (and pay for) a second
@@ -297,6 +350,7 @@ impl GenerateLesson {
             return Ok(result_of(&lesson));
         }
         let brief = self.load(job).await?;
+        let resolved = self.resolve(job, &brief).await?;
         let mut spent = Spent::default();
 
         let lang = ctx.language();
@@ -305,7 +359,7 @@ impl GenerateLesson {
                 .with_message(lang.pick("Ho letto la mission", "I read the mission")),
         )
         .await;
-        let plan = self.plan(job, &brief, &mut spent).await?;
+        let plan = self.plan(job, &brief, &resolved, &mut spent).await?;
 
         if !plan.document_sections.is_empty() || self.settings.max_web_fetches > 0 {
             ctx.progress(
@@ -324,10 +378,14 @@ impl GenerateLesson {
                 .with_done(1),
         )
         .await;
-        let (document, warnings) = self.write(ctx, job, &brief, &plan, &mut spent).await?;
+        let (document, warnings) = self
+            .write(ctx, job, &brief, &resolved, &plan, &mut spent)
+            .await?;
 
         ctx.progress(JobProgress::step("saving")).await;
-        let lesson = self.save(job, &brief, plan, document, warnings).await?;
+        let lesson = self
+            .save(job, &brief, &resolved, plan, document, warnings)
+            .await?;
         tracing::info!(
             job = %job.id,
             lesson = %lesson.id,
@@ -341,6 +399,80 @@ impl GenerateLesson {
         );
         self.prepare_audio(job, &lesson).await;
         Ok(result_of(&lesson))
+    }
+
+    /// Decides, for this job, the kind of lesson, the tutoring mode (the
+    /// Topic's snapshot) and the surprise check. The handler is shared by
+    /// every job, so nothing is stored on `self` except the overrides.
+    ///
+    /// The surprise pick only reads (`SurpriseChecks::pick_for_lesson`): a
+    /// run that fails and is retried may pick again, and nothing is recorded
+    /// until the learner answers the block. A run that already saved its
+    /// lesson returns before getting here.
+    async fn resolve(&self, job: &Job, brief: &Brief) -> Result<Resolved, JobErrorCode> {
+        let spec = job
+            .lesson_spec
+            .clone()
+            .unwrap_or_else(|| domain::LessonSpec::lesson(None));
+        let kind_input = self
+            .lesson_kind
+            .clone()
+            .or_else(|| crate::LessonKindInput::from_spec(&spec, &brief.skill_branches));
+        let (kind, branch_key) = match &kind_input {
+            Some(k) => (k.lesson_kind(), k.branch_key().cloned()),
+            None => (domain::LessonKind::Lesson, spec.branch_key().cloned()),
+        };
+        let socratic = match &self.socratic {
+            Some(forced) => forced.clone(),
+            None => SocraticInput {
+                mode: brief.topic.tutoring_mode,
+                surprise: self.pick_surprise(job, brief, kind).await?,
+            },
+        };
+        Ok(Resolved {
+            socratic,
+            kind_input,
+            kind,
+            branch_key,
+        })
+    }
+
+    /// At most one per lesson, only in a normal lesson of a socratic topic: a
+    /// diagnostic or an assessment is itself the check (§7.7).
+    async fn pick_surprise(
+        &self,
+        job: &Job,
+        brief: &Brief,
+        kind: domain::LessonKind,
+    ) -> Result<Option<crate::SurpriseCheck>, JobErrorCode> {
+        let Some(checks) = &self.surprise else {
+            return Ok(None);
+        };
+        if kind != domain::LessonKind::Lesson || brief.topic.tutoring_mode != TopicMode::Socratic {
+            return Ok(None);
+        }
+        let Some(choice) = checks
+            .pick_for_lesson(brief.topic.user_id, &brief.topic)
+            .await
+            .map_err(|e| internal(job, "pick the surprise check", &e))?
+        else {
+            return Ok(None);
+        };
+        // The map can change between the pick and the brief: no check then.
+        let Some(skill) = brief
+            .skill_branches
+            .iter()
+            .flat_map(|b| &b.skills)
+            .find(|s| s.key == choice.skill_key)
+        else {
+            tracing::warn!(job = %job.id, "the surprise skill is gone: no surprise check");
+            return Ok(None);
+        };
+        Ok(Some(crate::SurpriseCheck {
+            skill_key: choice.skill_key,
+            skill_name: skill.name.clone(),
+            probe: choice.probe,
+        }))
     }
 
     async fn load(&self, job: &Job) -> Result<Brief, JobErrorCode> {
@@ -453,6 +585,7 @@ impl GenerateLesson {
         &self,
         job: &Job,
         brief: &Brief,
+        resolved: &Resolved,
         spent: &mut Spent,
     ) -> Result<ValidPlan, JobErrorCode> {
         let role = &self.prompts.planner;
@@ -498,7 +631,10 @@ impl GenerateLesson {
                 ("glossary_section", &glossary_section(&brief.glossary)),
                 (
                     "skills_section",
-                    &crate::plan_skills::skills_section(&brief.skill_branches),
+                    &crate::plan_skills::skills_section(
+                        &brief.skill_branches,
+                        resolved.branch_key.as_ref(),
+                    ),
                 ),
                 (
                     "lessons_section",
@@ -592,6 +728,7 @@ impl GenerateLesson {
         ctx: &JobContext,
         job: &Job,
         brief: &Brief,
+        resolved: &Resolved,
         plan: &ValidPlan,
         spent: &mut Spent,
     ) -> Result<(Value, Vec<domain::LessonQualityWarning>), JobErrorCode> {
@@ -625,20 +762,23 @@ impl GenerateLesson {
         // The kind section stands in for the skills and Socratic ones: it
         // names the skills to write on and carries its own rules.
         let kind_section = crate::socratic_input::lesson_kind_block(
-            self.lesson_kind.as_ref(),
+            resolved.kind_input.as_ref(),
             &brief.skill_branches,
         )
         .map_err(|e| internal(job, "render the lesson kind", &e))?;
-        let (skills_section, socratic_section) = if self.lesson_kind.is_some() {
+        let (skills_section, socratic_section) = if resolved.kind_input.is_some() {
             (String::new(), String::new())
         } else {
             (
                 crate::socratic_input::with_rules(
-                    crate::socratic_input::skills_block(&brief.skill_branches),
+                    crate::socratic_input::skills_block(
+                        &brief.skill_branches,
+                        resolved.branch_key.as_ref(),
+                    ),
                     role.skills_rules,
                 ),
                 crate::socratic_input::with_rules(
-                    crate::socratic_input::socratic_block(&self.socratic),
+                    crate::socratic_input::socratic_block(&resolved.socratic),
                     role.socratic_rules,
                 ),
             )
@@ -708,12 +848,10 @@ impl GenerateLesson {
                 .map(|r| r.id.as_uuid())
                 .collect(),
         );
-        // A normal lesson is validated as before (issue #15 gives it a context).
-        if let Some(kind) = &self.lesson_kind {
-            validation = validation.with_socratic(crate::socratic_input::validator_context(
-                kind,
-                &brief.skill_branches,
-            ));
+        // §11.4: the skill rules for any topic with skills, the structure
+        // rules for a socratic lesson, a diagnostic and an assessment.
+        if let Some(socratic) = resolved.validator_context(&brief.skill_branches) {
+            validation = validation.with_socratic(socratic);
         }
         let validator = LessonValidator::new(ValidatorConfig::default(), validation);
         let check = |text: &str| -> Result<Value, Vec<String>> {
@@ -1158,6 +1296,7 @@ impl GenerateLesson {
         &self,
         job: &Job,
         brief: &Brief,
+        resolved: &Resolved,
         plan: ValidPlan,
         mut document: Value,
         quality_warnings: Vec<domain::LessonQualityWarning>,
@@ -1193,6 +1332,9 @@ impl GenerateLesson {
             meta,
             mission_version: brief.mission.version,
             tutoring_mode: brief.topic.tutoring_mode,
+            kind: resolved.kind,
+            branch_key: resolved.branch_key.clone(),
+            skill_keys: cited_skills(&document),
             document,
             plan: plan.raw,
             component_requests,

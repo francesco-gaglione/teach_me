@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::UnknownLearningValue;
 use super::attempt::{Answer, Rating};
-use crate::lesson::{OpenAnswerProbe, OpenAnswerPurpose, scan_inline};
+use crate::lesson::{OpenAnswerDifficulty, OpenAnswerProbe, OpenAnswerPurpose, scan_inline};
 use crate::skill::SkillKey;
 use crate::validation::IssueKind;
 
@@ -101,10 +101,15 @@ pub struct Exercise {
     pub max_chars: usize,
     /// `open_answer` only; never leaves the backend.
     pub rubric: Option<String>,
+    /// `open_answer` with purpose `integrated` only (`lessons.md` §6.4):
+    /// the points the Grader numbers from 0. Never leaves the backend.
+    pub rubric_points: Option<Vec<String>>,
     /// `open_answer` only; `practice` when the block does not say.
     pub purpose: OpenAnswerPurpose,
     /// `open_answer` only; `standard` when the block does not say.
     pub probe: OpenAnswerProbe,
+    /// `open_answer` only; set on the diagnostic questions (`sdui.md` §11.2).
+    pub difficulty: Option<OpenAnswerDifficulty>,
     /// The skill this exercise evidences (`sdui.md` §11.1): `None` when the
     /// block names none or the key is malformed.
     pub skill: Option<SkillKey>,
@@ -380,6 +385,14 @@ fn exercise_from(block: &Value) -> Option<Exercise> {
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(DEFAULT_MAX_CHARS),
         rubric: text("rubric"),
+        rubric_points: block
+            .get("rubric_points")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            }),
         purpose: match block.get("purpose").and_then(Value::as_str) {
             Some("diagnostic") => OpenAnswerPurpose::Diagnostic,
             Some("assessment") => OpenAnswerPurpose::Assessment,
@@ -391,6 +404,12 @@ fn exercise_from(block: &Value) -> Option<Exercise> {
             Some("edge_case") => OpenAnswerProbe::EdgeCase,
             Some("teach_back") => OpenAnswerProbe::TeachBack,
             _ => OpenAnswerProbe::Standard,
+        },
+        difficulty: match block.get("difficulty").and_then(Value::as_str) {
+            Some("easy") => Some(OpenAnswerDifficulty::Easy),
+            Some("medium") => Some(OpenAnswerDifficulty::Medium),
+            Some("hard") => Some(OpenAnswerDifficulty::Hard),
+            _ => None,
         },
         skill: block
             .get("skill")
@@ -429,6 +448,21 @@ mod tests {
         let oa = ex.get("oa").unwrap();
         assert_eq!((oa.max_chars, oa.rubric.as_deref()), (60, Some("R")));
         assert_eq!(ex.get("q1").unwrap().prompt, "Q?");
+        assert_eq!(oa.rubric_points, None);
+    }
+
+    #[test]
+    fn reads_the_rubric_points_of_an_integrated_problem() {
+        let ex = LessonExercises::from_document(&json!({"blocks": [
+            {"id": "ip", "type": "open_answer", "question": "Why?", "purpose": "integrated",
+             "rubric_points": ["Uno.", "Due."]}
+        ]}));
+        let ip = ex.get("ip").unwrap();
+        assert_eq!(ip.rubric, None);
+        assert_eq!(
+            ip.rubric_points.as_deref(),
+            Some(&["Uno.".to_owned(), "Due.".to_owned()][..])
+        );
     }
 
     #[test]

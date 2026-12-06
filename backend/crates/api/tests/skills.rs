@@ -868,12 +868,17 @@ async fn start_refuses_what_is_not_the_next_step_and_what_is_not_built_yet() {
         let r = f.start(body).await;
         assert_error(&r, StatusCode::CONFLICT, "not_next_step");
     }
-    // A diagnostic that is the step is valid but not implemented yet.
+    // A diagnostic that is the step: the chat is not built yet, the lesson is.
     f.branch_status(domain::BranchStatus::NotStarted).await;
     let r = f
         .start(json!({"kind": "diagnostic", "branch_key": "main", "via": "chat"}))
         .await;
     assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
+    let r = f
+        .start(json!({"kind": "diagnostic", "branch_key": "main", "via": "lesson"}))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    assert_eq!(r.body["job"]["kind"], "lesson_generation");
 }
 
 #[tokio::test]
@@ -917,7 +922,9 @@ async fn the_socratic_map_unlocks_the_final_assessment_only_with_every_branch_pa
     let r = f
         .start(json!({"kind": "final_assessment", "via": "lesson"}))
         .await;
-    assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    assert_eq!(r.body["via"], "lesson");
+    assert_eq!(r.body["job"]["kind"], "lesson_generation");
 }
 
 #[tokio::test]

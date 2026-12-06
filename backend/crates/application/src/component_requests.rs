@@ -67,6 +67,9 @@ mod tests {
             meta: LessonMeta::from_document(&document).unwrap(),
             mission_version: 1,
             tutoring_mode: domain::TopicMode::Standard,
+            kind: domain::LessonKind::Lesson,
+            branch_key: None,
+            skill_keys: vec![],
             document,
             plan: json!({}),
             component_requests: wanted

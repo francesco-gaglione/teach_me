@@ -164,6 +164,7 @@ impl AttemptService {
                 created_at: now,
             };
             if it.exercise.kind == ExerciseKind::OpenAnswer
+                && !deferred(&lesson, &it.exercise)
                 && let Some(grade) = self
                     .grade(
                         user,
@@ -209,7 +210,9 @@ impl AttemptService {
         // A pending answer sent again is judged again (`lessons.md` §5.1).
         if let Some(old) = retry {
             let exercise = exercises.get(&old.block_id);
+            // A diagnostic answer is only graded by the completion job.
             if let (Some(exercise), Answer::Text(text)) = (exercise, &old.answer)
+                && !deferred(&lesson, exercise)
                 && let Some(grade) = self
                     .grade(
                         user,
@@ -483,6 +486,33 @@ fn parse_items(
     }
 }
 
+/// Answers left for the completion job (`lessons.md` §5.1): every one in a
+/// diagnostic lesson, and any diagnostic-purpose question elsewhere. The
+/// diagnostic kind admits only `open_answer` blocks (`sdui.md` §11.4), so no
+/// app-corrected exercise has an outcome to hide there.
+fn deferred(lesson: &Lesson, exercise: &Exercise) -> bool {
+    lesson.kind == domain::LessonKind::Diagnostic
+        || exercise.purpose == OpenAnswerPurpose::Diagnostic
+}
+
+/// The mode a purpose other than `practice` fixes (one attempt, no follow-up,
+/// whatever the lesson's mode); `None` for `practice` and `diagnostic`. The
+/// completion job uses it too, so a pending attempt is judged as it would have
+/// been in the request.
+pub(crate) fn purpose_mode(exercise: &Exercise) -> Option<GraderMode> {
+    match exercise.purpose {
+        // Without points the Grader refuses (`InvalidMode`): the Validator
+        // forbids it, and a clear error beats a silent fallback to Standard.
+        OpenAnswerPurpose::Integrated => Some(GraderMode::Integrated {
+            points: exercise.rubric_points.clone().unwrap_or_default(),
+        }),
+        OpenAnswerPurpose::Assessment | OpenAnswerPurpose::SurpriseCheck => {
+            Some(GraderMode::Strict)
+        }
+        OpenAnswerPurpose::Practice | OpenAnswerPurpose::Diagnostic => None,
+    }
+}
+
 /// How the Grader judges attempt `number` of `exercise`: with the follow-up
 /// loop and the earlier attempts only for a socratic practice question, in the
 /// lesson's own mode.
@@ -492,6 +522,9 @@ fn grader_mode(
     number: u8,
     existing: &[Attempt],
 ) -> GraderMode {
+    if let Some(mode) = purpose_mode(exercise) {
+        return mode;
+    }
     let socratic_practice = exercise.kind == ExerciseKind::OpenAnswer
         && lesson.tutoring_mode == TopicMode::Socratic
         && exercise.purpose == OpenAnswerPurpose::Practice;

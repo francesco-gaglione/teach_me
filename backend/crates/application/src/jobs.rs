@@ -13,9 +13,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use domain::{
     Clock, ContentLanguage, DocumentId, IdGenerator, Job, JobCursor, JobError, JobErrorCode, JobId,
-    JobKind, JobProgress, JobRepository, JobResult, JobStatus, LessonId, Page, PageRequest,
-    RepositoryError, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId, TopicRepository,
-    UserId,
+    JobKind, JobProgress, JobRepository, JobResult, JobStatus, LessonId, LessonSpec, Page,
+    PageRequest, RepositoryError, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId,
+    TopicRepository, UserId,
 };
 use tokio::sync::{Mutex, Notify, Semaphore};
 use tracing::Instrument as _;
@@ -161,6 +161,17 @@ impl JobService {
         )
     }
 
+    /// A new queued `lesson_generation` job that writes `spec`, not stored yet.
+    #[must_use]
+    pub fn new_generation_job(&self, topic_id: TopicId, spec: LessonSpec) -> Job {
+        Job::queued_for_generation(
+            JobId::new(self.ids.new_id()),
+            topic_id,
+            spec,
+            now_millis(self.clock.as_ref()),
+        )
+    }
+
     /// A new queued job about a lesson, not stored yet (see [`new_job`](Self::new_job)).
     #[must_use]
     pub fn new_lesson_job(&self, topic_id: TopicId, lesson_id: LessonId, kind: JobKind) -> Job {
@@ -201,10 +212,26 @@ impl JobService {
         kind: JobKind,
     ) -> Result<Job, AppError> {
         self.require_topic(user, topic_id).await?;
-        if kind.needs_llm() {
+        let job = self.new_job(topic_id, kind);
+        self.store(user, job).await
+    }
+
+    /// Like [`enqueue`](Self::enqueue) for a `lesson_generation` that writes `spec`.
+    pub async fn enqueue_generation(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        spec: LessonSpec,
+    ) -> Result<Job, AppError> {
+        self.require_topic(user, topic_id).await?;
+        let job = self.new_generation_job(topic_id, spec);
+        self.store(user, job).await
+    }
+
+    async fn store(&self, user: UserId, job: Job) -> Result<Job, AppError> {
+        if job.kind.needs_llm() {
             self.keys.require(user).await?;
         }
-        let job = self.new_job(topic_id, kind);
         self.jobs.insert(&job).await.map_err(|e| match e {
             RepositoryError::Conflict => AppError::Conflict(ConflictReason::JobActive),
             RepositoryError::MissingParent | RepositoryError::NotFound => AppError::NotFound,

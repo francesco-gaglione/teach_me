@@ -73,6 +73,65 @@ fn lesson_doc() -> Value {
     doc
 }
 
+/// `lesson_doc()` as a socratic topic's Validator wants it (§11.4): one
+/// prediction right after the heading and, when given, every exercise on
+/// that skill.
+fn socratic_doc(skill: Option<&str>) -> Value {
+    let mut doc = skill.map_or_else(lesson_doc, skilled_doc);
+    doc["blocks"].as_array_mut().unwrap().insert(
+        1,
+        json!({"id": "pred", "type": "prediction", "prompt": "Cosa pensi succeda?"}),
+    );
+    doc
+}
+
+/// `lesson_doc()` with every exercise on `skill`: what any topic with a
+/// decomposition needs (§11.4 skill rules), whatever its mode.
+fn skilled_doc(skill: &str) -> Value {
+    let mut doc = lesson_doc();
+    {
+        let blocks = doc["blocks"].as_array_mut().unwrap();
+        for b in blocks.iter_mut() {
+            let exercise = matches!(
+                b["type"].as_str(),
+                Some(
+                    "quiz_single"
+                        | "quiz_multi"
+                        | "fill_blank"
+                        | "order_steps"
+                        | "flashcard"
+                        | "open_answer"
+                )
+            );
+            if exercise {
+                b["skill"] = json!(skill);
+            }
+        }
+    }
+    doc
+}
+
+/// A valid diagnostic of a branch: the heading, then a medium and a hard
+/// question per skill (`skills.md` §7.4, up to 6 skills); no `primary_source`,
+/// no `ask_agent`, no sources and no glossary (contract v1.11).
+fn diagnostic_doc(skills: &[&str]) -> Value {
+    let mut doc = lesson_doc();
+    let head = doc["blocks"].as_array().unwrap()[0].clone();
+    let questions = skills.iter().flat_map(|skill| {
+        ["medium", "hard"].map(|difficulty| {
+            json!({
+                "id": format!("{skill}_{difficulty}"), "type": "open_answer",
+                "question": "Spiega.", "required": true, "purpose": "diagnostic",
+                "difficulty": difficulty, "rubric": "Deve citare X.", "skill": skill
+            })
+        })
+    });
+    doc["glossary"] = json!([]);
+    doc["sources"] = json!([]);
+    doc["blocks"] = Value::Array(std::iter::once(head).chain(questions).collect());
+    doc
+}
+
 fn plan_json() -> Value {
     json!({
         "title": "Gli stop",
@@ -106,10 +165,13 @@ struct LessonEnv {
     settings: LessonSettings,
     /// Read-aloud wiring; `None` is the feature off.
     audio: Option<crate::audio_queue::tests::Env>,
-    /// What the Generator is told about tutoring (default: nothing).
-    socratic: crate::SocraticInput,
-    /// The diagnostic or assessment the Generator writes (default: a normal
-    /// lesson).
+    /// Forces what the Generator is told about tutoring (default: resolved
+    /// from the job and the Topic, as in production).
+    socratic: Option<crate::SocraticInput>,
+    /// Picks the surprise check of a socratic lesson (default: none).
+    surprise: Option<Arc<crate::SurpriseChecks>>,
+    /// Forces the diagnostic or assessment the Generator writes (default: what
+    /// the job asks for).
     lesson_kind: Option<crate::LessonKindInput>,
     /// Whether the Recorder is shown the Topic's skills (default: no).
     recorder_skills: bool,
@@ -136,7 +198,10 @@ impl LessonEnv {
             let mut mission = Mission::draft(f.topic, 1, content, at);
             mission.confirm(at).unwrap();
             s.missions.push(mission);
-            s.topics.iter_mut().find(|t| t.id == f.topic).unwrap().state = TopicState::Ready;
+            let topic = s.topics.iter_mut().find(|t| t.id == f.topic).unwrap();
+            topic.state = TopicState::Ready;
+            // A plain lesson env: the tests of the socratic path say so.
+            topic.tutoring_mode = domain::TopicMode::Standard;
             s.resources.push((
                 f.topic,
                 TopicResources {
@@ -172,7 +237,8 @@ impl LessonEnv {
                 ..LessonSettings::default()
             },
             audio: None,
-            socratic: crate::SocraticInput::default(),
+            socratic: None,
+            surprise: None,
             lesson_kind: None,
             recorder_skills: false,
         }
@@ -206,8 +272,15 @@ impl LessonEnv {
             self.settings,
         )
         .with_documents(self.f.repo.clone())
-        .with_skills(self.f.repo.clone())
-        .with_socratic(self.socratic.clone());
+        .with_skills(self.f.repo.clone());
+        let handler = match &self.socratic {
+            Some(socratic) => handler.with_socratic(socratic.clone()),
+            None => handler,
+        };
+        let handler = match &self.surprise {
+            Some(surprise) => handler.with_surprise_checks(surprise.clone()),
+            None => handler,
+        };
         let handler = match &self.lesson_kind {
             Some(kind) => handler.with_lesson_kind(kind.clone()),
             None => handler,
@@ -232,7 +305,8 @@ impl LessonEnv {
             self.ids.clone(),
             self.settings,
         )
-        .with_evidence(self.skill_evidence());
+        .with_evidence(self.skill_evidence())
+        .with_branches(self.f.repo.clone());
         Arc::new(if self.recorder_skills {
             handler.with_skills(self.f.repo.clone())
         } else {
@@ -338,6 +412,37 @@ impl LessonEnv {
         document: Value,
         plan: Value,
     ) -> Lesson {
+        self.store_generated(
+            tutoring_mode,
+            domain::LessonKind::Lesson,
+            None,
+            document,
+            plan,
+        )
+        .await
+    }
+
+    /// An unfinished socratic lesson of a kind and branch, as generation
+    /// would have stored it.
+    async fn store_open_lesson(&self, kind: domain::LessonKind, branch: Option<&str>) -> Lesson {
+        self.store_generated(
+            domain::TopicMode::Socratic,
+            kind,
+            branch.map(|b| domain::SkillKey::parse(b).unwrap()),
+            lesson_doc(),
+            plan_json(),
+        )
+        .await
+    }
+
+    async fn store_generated(
+        &self,
+        tutoring_mode: domain::TopicMode,
+        kind: domain::LessonKind,
+        branch_key: Option<domain::SkillKey>,
+        document: Value,
+        plan: Value,
+    ) -> Lesson {
         let n = self.f.repo.0.lock().unwrap().lessons.len() as u128;
         let new = GeneratedLesson {
             quality_warnings: vec![],
@@ -347,6 +452,9 @@ impl LessonEnv {
             meta: LessonMeta::from_document(&document).unwrap(),
             mission_version: 1,
             tutoring_mode,
+            kind,
+            branch_key,
+            skill_keys: vec![],
             document,
             plan,
             component_requests: vec![],
@@ -455,6 +563,21 @@ fn socratic_grade(verdict: &str, follow_up: Option<(u8, &str)>, explained: bool)
         "follow_up": follow_up.map(|(number, question)| json!({"number": number, "question": question})),
         "explained": explained, "points_met": null})
     .to_string()
+}
+
+/// `doc` with its open answer `oa1` given a purpose and, for the integrated
+/// problem, `rubric_points` in place of the rubric.
+fn with_purpose(mut doc: Value, purpose: &str) -> Value {
+    for b in doc["blocks"].as_array_mut().unwrap() {
+        if b["id"] == "oa1" {
+            b["purpose"] = json!(purpose);
+            if purpose == "integrated" {
+                b.as_object_mut().unwrap().remove("rubric");
+                b["rubric_points"] = json!(["Primo passo.", "Secondo passo."]);
+            }
+        }
+    }
+    doc
 }
 
 fn open_attempt(number: u8, text: &str) -> Value {

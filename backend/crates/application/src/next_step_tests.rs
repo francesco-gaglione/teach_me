@@ -311,7 +311,33 @@ impl Fixture {
     }
 
     async fn unfinished_lesson(&self, job: JobId) -> LessonId {
-        let id = LessonId::new(uuid::Uuid::from_u128(500));
+        self.unfinished_lesson_as(
+            job,
+            domain::LessonKind::Lesson,
+            Some(SkillKey::parse("main").unwrap()),
+        )
+        .await
+    }
+
+    async fn unfinished_lesson_as(
+        &self,
+        job: JobId,
+        kind: domain::LessonKind,
+        branch_key: Option<SkillKey>,
+    ) -> LessonId {
+        self.unfinished_lesson_with(job, kind, branch_key, vec![], serde_json::json!({}))
+            .await
+    }
+
+    async fn unfinished_lesson_with(
+        &self,
+        job: JobId,
+        kind: domain::LessonKind,
+        branch_key: Option<SkillKey>,
+        skill_keys: Vec<SkillKey>,
+        document: serde_json::Value,
+    ) -> LessonId {
+        let id = LessonId::new(uuid::Uuid::from_u128(500 + job.as_uuid().as_u128()));
         let new = GeneratedLesson {
             quality_warnings: vec![],
             id,
@@ -325,7 +351,10 @@ impl Fixture {
             },
             mission_version: 1,
             tutoring_mode: TopicMode::Socratic,
-            document: serde_json::json!({}),
+            kind,
+            branch_key,
+            skill_keys,
+            document,
             plan: serde_json::json!({}),
             component_requests: vec![],
             created_at: AT,
@@ -347,6 +376,127 @@ async fn an_unfinished_lesson_is_offered_to_resume() {
     assert_eq!(step.kind, NextStepKind::Lesson);
     assert_eq!(step.lesson_id, Some(lesson));
     assert_eq!(step.job_id, None);
+}
+
+#[tokio::test]
+async fn an_open_lesson_of_another_branch_or_kind_is_not_offered() {
+    let f = fixture().await;
+    f.learning().await;
+    let job = f.generation_job(82, true).await;
+    f.unfinished_lesson_as(
+        job,
+        domain::LessonKind::Lesson,
+        Some(SkillKey::parse("other").unwrap()),
+    )
+    .await;
+    let job = f.generation_job(83, true).await;
+    f.unfinished_lesson_as(
+        job,
+        domain::LessonKind::Diagnostic,
+        Some(SkillKey::parse("main").unwrap()),
+    )
+    .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(step.kind, NextStepKind::Lesson);
+    // A lesson with no branch (generated before the branch was stored) is
+    // not guessed onto a step either.
+    let job = f.generation_job(84, true).await;
+    f.unfinished_lesson_as(job, domain::LessonKind::Lesson, None)
+        .await;
+    assert_eq!(step.lesson_id, None);
+    assert_eq!(f.service.next(USER, f.topic).await.unwrap().lesson_id, None);
+}
+
+#[tokio::test]
+async fn a_branchless_open_lesson_takes_the_branch_of_its_skills() {
+    let f = fixture().await;
+    f.learning().await;
+    let job = f.generation_job(85, true).await;
+    let lesson = f
+        .unfinished_lesson_with(
+            job,
+            domain::LessonKind::Lesson,
+            None,
+            vec![SkillKey::parse("a").unwrap()],
+            serde_json::json!({}),
+        )
+        .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(step.lesson_id, Some(lesson));
+}
+
+#[tokio::test]
+async fn a_branchless_open_lesson_without_skill_keys_reads_the_skills_of_its_exercises() {
+    let f = fixture().await;
+    f.learning().await;
+    let job = f.generation_job(86, true).await;
+    let document = serde_json::json!({"blocks": [
+        {"type": "open_answer", "id": "e1", "question": "q", "skill": "b"},
+        {"type": "open_answer", "id": "e2", "question": "q", "skill": "c"},
+    ]});
+    let lesson = f
+        .unfinished_lesson_with(job, domain::LessonKind::Lesson, None, vec![], document)
+        .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(step.lesson_id, Some(lesson));
+}
+
+#[tokio::test]
+async fn a_branchless_open_lesson_with_skills_in_two_branches_stays_unmatched() {
+    let f = fixture().await;
+    let branch = |key: &str| domain::BranchDraft {
+        key: key.into(),
+        name: format!("Area {key}"),
+        skills: ["x", "y", "z"]
+            .map(|s| draft(&format!("{key}_{s}")))
+            .to_vec(),
+    };
+    let tree = SkillTree::tree(vec![branch("own"), branch("trait")]).unwrap();
+    f.repo
+        .replace_tree(USER, f.topic, tree.branches())
+        .await
+        .unwrap();
+    let stamps = SkillsStamps {
+        version: Some(1),
+        proposed_at: Some(AT),
+        confirmed_at: Some(AT),
+    };
+    f.repo
+        .transition_skills_state(
+            USER,
+            f.topic,
+            SkillsState::None,
+            SkillsState::Confirmed,
+            stamps,
+            AT,
+        )
+        .await
+        .unwrap();
+    for key in ["own", "trait"] {
+        f.repo
+            .set_branch_status(
+                USER,
+                f.topic,
+                &SkillKey::parse(key).unwrap(),
+                BranchStatus::Learning,
+            )
+            .await
+            .unwrap();
+    }
+    let job = f.generation_job(87, true).await;
+    f.unfinished_lesson_with(
+        job,
+        domain::LessonKind::Lesson,
+        None,
+        ["own_x", "trait_x"]
+            .map(|k| SkillKey::parse(k).unwrap())
+            .to_vec(),
+        serde_json::json!({}),
+    )
+    .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(step.kind, NextStepKind::Lesson);
+    assert_eq!(step.lesson_id, None);
 }
 
 #[tokio::test]
@@ -438,4 +588,134 @@ async fn default_via_is_filled_only_when_the_step_offers_it() {
     let step = f.service.next(USER, f.topic).await.unwrap();
     assert_eq!(step.kind, NextStepKind::Lesson);
     assert_eq!(step.default_via, None);
+}
+
+// ----------------------------------------------------- stored assessments
+
+impl Fixture {
+    async fn all_at_target(&self) {
+        for k in ["a", "b", "c", "d"] {
+            self.edit_skill(k, |s| s.level = SkillLevel::new(4).unwrap())
+                .await;
+        }
+    }
+
+    /// A finished failed assessment of `kind` that ended at `ended`.
+    async fn failed(&self, n: u128, kind: domain::LessonKind, ended: time::OffsetDateTime) {
+        let branch = (kind == domain::LessonKind::BranchAssessment)
+            .then(|| SkillKey::parse("main").unwrap());
+        let id = self.unfinished_lesson_as(job_id(n), kind, branch).await;
+        self.repo
+            .0
+            .lock()
+            .unwrap()
+            .lessons
+            .last_mut()
+            .unwrap()
+            .lesson
+            .status = domain::LessonStatus::Completed;
+        let result = domain::AssessmentResult {
+            status: domain::AssessmentStatus::Failed,
+            failed_skill_keys: vec![],
+            integrated_passed: None,
+        };
+        assert!(
+            LessonRepository::set_assessment_result(&*self.repo, id, &result, ended)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_branch_assessment_makes_the_learner_wait_until_exactly_24_hours() {
+    let f = fixture().await;
+    f.learning().await;
+    f.all_at_target().await;
+    let ended = AT - time::Duration::hours(23);
+    f.failed(1, domain::LessonKind::BranchAssessment, ended)
+        .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(
+        (step.kind, step.reason, step.available_at),
+        (
+            NextStepKind::Wait,
+            NextStepReason::AssessmentCooldown,
+            Some(ended + time::Duration::hours(24))
+        )
+    );
+    assert_eq!(step.branch_key, Some(SkillKey::parse("main").unwrap()));
+
+    // 24 hours after the end: available again.
+    let f = fixture().await;
+    f.learning().await;
+    f.all_at_target().await;
+    f.failed(
+        1,
+        domain::LessonKind::BranchAssessment,
+        AT - time::Duration::hours(24),
+    )
+    .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(
+        (step.kind, step.reason),
+        (NextStepKind::BranchAssessment, NextStepReason::BranchReady)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_final_assessment_does_not_block_nor_is_blocked_by_a_branch_failure() {
+    let f = fixture().await;
+    f.learning().await;
+    f.all_at_target().await;
+    f.repo
+        .set_branch_status(
+            USER,
+            f.topic,
+            &SkillKey::parse("main").unwrap(),
+            BranchStatus::Passed,
+        )
+        .await
+        .unwrap();
+    // The final assessment failed an hour ago: wait. A branch failure is another scope.
+    f.failed(
+        1,
+        domain::LessonKind::FinalAssessment,
+        AT - time::Duration::hours(1),
+    )
+    .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(
+        (step.kind, step.reason, step.available_at),
+        (
+            NextStepKind::Wait,
+            NextStepReason::AssessmentCooldown,
+            Some(AT + time::Duration::hours(23))
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_passed_branch_whose_skill_is_demoted_gets_a_lesson_not_a_diagnostic() {
+    let f = fixture().await;
+    f.learning().await;
+    f.all_at_target().await;
+    f.repo
+        .set_branch_status(
+            USER,
+            f.topic,
+            &SkillKey::parse("main").unwrap(),
+            BranchStatus::Passed,
+        )
+        .await
+        .unwrap();
+    f.edit_skill("b", |s| s.level = SkillLevel::new(3).unwrap())
+        .await;
+    let step = f.service.next(USER, f.topic).await.unwrap();
+    assert_eq!(
+        (step.kind, step.reason),
+        (NextStepKind::Lesson, NextStepReason::SkillsBelowTarget)
+    );
+    let branch = f.repo.branches(USER, f.topic).await.unwrap().remove(0);
+    assert_eq!(branch.status, BranchStatus::Passed);
 }

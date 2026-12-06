@@ -6,9 +6,9 @@ use std::sync::Arc;
 use domain::{
     Attempt, AttemptRepository, Clock, ContentLanguage, DocumentRepository, DocumentView,
     GlossaryTerm, Highlight, HighlightRepository, InProgressCursor, Job, JobKind, LearningRecord,
-    LearningRepository, Lesson, LessonCursor, LessonId, LessonOutputs, LessonRepository, Page,
-    PageRequest, RecordCursor, RepositoryError, Stroke, StrokeRepository, TermCursor, TopicId,
-    TopicRepository, TopicState, UserId, client_view,
+    LearningRepository, Lesson, LessonCursor, LessonId, LessonOutputs, LessonRepository,
+    LessonSpec, Page, PageRequest, RecordCursor, RepositoryError, Stroke, StrokeRepository,
+    TermCursor, TopicId, TopicRepository, TopicState, UserId, client_view,
 };
 use serde_json::Value;
 
@@ -74,6 +74,9 @@ pub struct LessonService {
     audio: Option<Arc<AudioPreparer>>,
     /// `None`: lessons show no document sources.
     documents: Option<Arc<dyn DocumentRepository>>,
+    /// `None`: [`request_generation_on_path`](Self::request_generation_on_path)
+    /// queues branchless lessons.
+    steps: Option<Arc<crate::NextStepService>>,
 }
 
 impl LessonService {
@@ -101,8 +104,40 @@ impl LessonService {
             keys,
             clock,
             audio: None,
+            steps: None,
             documents: None,
         }
+    }
+
+    /// Lets a lesson requested outside `start` find its branch.
+    #[must_use]
+    pub fn with_next_step(mut self, steps: Arc<crate::NextStepService>) -> Self {
+        self.steps = Some(steps);
+        self
+    }
+
+    /// For the Tutor's tool: the lesson of the current lesson step, on that
+    /// step's branch, so the step finds it open. Any other situation (standard
+    /// mode, another step, no step) keeps the branchless lesson.
+    pub async fn request_generation_on_path(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Job, AppError> {
+        let branch = match &self.steps {
+            Some(steps) => match steps.compute(user, topic_id).await {
+                Ok(c)
+                    if c.topic.tutoring_mode == domain::TopicMode::Socratic
+                        && c.step.kind == domain::NextStepKind::Lesson =>
+                {
+                    c.step.branch_key
+                }
+                _ => None,
+            },
+            None => None,
+        };
+        self.request_generation_for(user, topic_id, LessonSpec::lesson(branch))
+            .await
     }
 
     /// Lets lessons show the documents they were built from.
@@ -176,13 +211,23 @@ impl LessonService {
         user: UserId,
         topic_id: TopicId,
     ) -> Result<Job, AppError> {
+        self.request_generation_for(user, topic_id, LessonSpec::lesson(None))
+            .await
+    }
+
+    /// [`request_generation`](Self::request_generation) for a lesson of a
+    /// given kind and branch: what `start` queues for the step it starts.
+    pub async fn request_generation_for(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        spec: LessonSpec,
+    ) -> Result<Job, AppError> {
         let topic = self.require_topic(user, topic_id).await?;
         if topic.state != TopicState::Ready {
             return Err(AppError::Conflict(ConflictReason::TopicNotReady));
         }
-        self.jobs
-            .enqueue(user, topic_id, JobKind::LessonGeneration)
-            .await
+        self.jobs.enqueue_generation(user, topic_id, spec).await
     }
 
     /// The queued or running `lesson_generation` job of the topic, if any.

@@ -578,6 +578,10 @@ mod tests {
             catalog_version: 1,
             mission_version: 1,
             tutoring_mode: domain::TopicMode::Standard,
+            kind: domain::LessonKind::Lesson,
+            branch_key: None,
+            skill_keys: vec![],
+            assessment_result: None,
             created_at: OffsetDateTime::UNIX_EPOCH,
             completed_at: None,
         }

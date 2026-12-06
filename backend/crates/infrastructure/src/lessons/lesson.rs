@@ -2,9 +2,10 @@
 
 use async_trait::async_trait;
 use domain::{
-    COMPONENT_REQUEST_EXAMPLES, ComponentRequest, ComponentRequestCursor, ComponentRequestExample,
-    ComponentRequestGroup, ComponentRequestId, GeneratedLesson, InProgressCursor, InProgressLesson,
-    Job, JobId, Lesson, LessonCursor, LessonId, LessonRepository, LessonStatus, RepositoryError,
+    AssessmentLesson, AssessmentResult, AssessmentStatus, COMPONENT_REQUEST_EXAMPLES,
+    ComponentRequest, ComponentRequestCursor, ComponentRequestExample, ComponentRequestGroup,
+    ComponentRequestId, GeneratedLesson, InProgressCursor, InProgressLesson, Job, JobId, Lesson,
+    LessonCursor, LessonId, LessonRepository, LessonStatus, RepositoryError, SkillKey,
     StoredLesson, TopicId, UserId,
 };
 use serde_json::Value;
@@ -28,7 +29,18 @@ fn lesson_from_row(row: &SqliteRow) -> Result<Lesson, RepositoryError> {
     };
     let warnings: String = row.try_get("quality_warnings").map_err(storage)?;
     let mode: String = row.try_get("tutoring_mode").map_err(storage)?;
+    let kind: String = row.try_get("kind").map_err(storage)?;
+    let branch: Option<String> = row.try_get("branch_key").map_err(storage)?;
+    let skills: String = row.try_get("skill_keys").map_err(storage)?;
+    let result: Option<String> = row.try_get("assessment_result").map_err(storage)?;
     Ok(Lesson {
+        kind: kind.parse().map_err(|_| corrupt("lesson kind", &id))?,
+        branch_key: branch.as_deref().map(|b| parse_key(b, &id)).transpose()?,
+        skill_keys: skill_keys_parse(&skills, &id)?,
+        assessment_result: result
+            .as_deref()
+            .map(|r| result_parse(r, &id))
+            .transpose()?,
         tutoring_mode: mode
             .parse()
             .map_err(|_| corrupt("lesson tutoring mode", &id))?,
@@ -46,6 +58,55 @@ fn lesson_from_row(row: &SqliteRow) -> Result<Lesson, RepositoryError> {
         mission_version: n("mission_version")?,
         created_at: parse_ts(&created)?,
         completed_at: completed.as_deref().map(parse_ts).transpose()?,
+    })
+}
+
+fn parse_key(raw: &str, row_id: &str) -> Result<SkillKey, RepositoryError> {
+    SkillKey::parse(raw).map_err(|_| corrupt("lesson skill key", row_id))
+}
+
+fn skill_keys_json(keys: &[SkillKey]) -> String {
+    json_text(&Value::from(
+        keys.iter().map(SkillKey::as_str).collect::<Vec<_>>(),
+    ))
+}
+
+fn skill_keys_parse(raw: &str, row_id: &str) -> Result<Vec<SkillKey>, RepositoryError> {
+    let list: Vec<String> =
+        serde_json::from_str(raw).map_err(|_| corrupt("lesson skill keys", row_id))?;
+    list.iter().map(|k| parse_key(k, row_id)).collect()
+}
+
+/// Reads `{status, failed_skill_keys, integrated_passed}`, as the contract
+/// names it.
+fn result_parse(raw: &str, row_id: &str) -> Result<AssessmentResult, RepositoryError> {
+    let bad = || corrupt("lesson assessment result", row_id);
+    let json: Value = serde_json::from_str(raw).map_err(|_| bad())?;
+    let status = json
+        .get("status")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<AssessmentStatus>().ok())
+        .ok_or_else(bad)?;
+    let failed_skill_keys = json
+        .get("failed_skill_keys")
+        .and_then(Value::as_array)
+        .ok_or_else(bad)?
+        .iter()
+        .map(|k| {
+            k.as_str()
+                .ok_or_else(bad)
+                .and_then(|k| parse_key(k, row_id))
+        })
+        .collect::<Result<_, _>>()?;
+    let integrated_passed = match json.get("integrated_passed") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err(bad()),
+    };
+    Ok(AssessmentResult {
+        status,
+        failed_skill_keys,
+        integrated_passed,
     })
 }
 
@@ -82,9 +143,9 @@ impl LessonRepository for SqliteLessonRepository {
         sqlx::query(
             "INSERT INTO lessons (id, topic_id, number, title, objective, estimated_minutes, \
              catalog_version, mission_version, document, plan, generation_job_id, created_at, \
-             quality_warnings, tutoring_mode) \
+             quality_warnings, tutoring_mode, kind, branch_key, skill_keys) \
              VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM lessons WHERE topic_id = ?), \
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(new.id.to_string())
         .bind(new.topic_id.to_string())
@@ -100,6 +161,9 @@ impl LessonRepository for SqliteLessonRepository {
         .bind(format_ts(new.created_at))
         .bind(warnings_json(&new.quality_warnings))
         .bind(new.tutoring_mode.as_str())
+        .bind(new.kind.as_str())
+        .bind(new.branch_key.as_ref().map(SkillKey::as_str))
+        .bind(skill_keys_json(&new.skill_keys))
         .execute(&mut *tx)
         .await
         .map_err(as_conflict)?;
@@ -156,7 +220,8 @@ impl LessonRepository for SqliteLessonRepository {
     ) -> Result<Option<StoredLesson>, RepositoryError> {
         let row = sqlx::query(
             "SELECT id, topic_id, number, title, objective, estimated_minutes, status, \
-             catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode, document, plan \
+             catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode, kind, branch_key, skill_keys, assessment_result, \
+             document, plan \
              FROM lessons WHERE id = ? \
              AND topic_id IN (SELECT id FROM topics WHERE user_id = ?)",
         )
@@ -211,7 +276,8 @@ impl LessonRepository for SqliteLessonRepository {
             "SELECT * FROM (\
                SELECT l.id, l.topic_id, l.number, l.title, l.objective, l.estimated_minutes, \
                       l.status, l.catalog_version, l.mission_version, l.created_at, \
-                      l.completed_at, l.quality_warnings, l.tutoring_mode, l.plan, t.title AS topic_title, \
+                      l.completed_at, l.quality_warnings, l.tutoring_mode, l.kind, l.branch_key, l.skill_keys, \
+                      l.assessment_result, l.plan, t.title AS topic_title, \
                       COALESCE((SELECT MAX(a.created_at) FROM attempts a WHERE a.lesson_id = l.id), \
                                l.created_at) AS last_activity_at \
                FROM lessons l JOIN topics t ON t.id = l.topic_id \
@@ -238,6 +304,43 @@ impl LessonRepository for SqliteLessonRepository {
                     topic_title: row.try_get("topic_title").map_err(storage)?,
                     last_activity_at: parse_ts(&at)?,
                     plan: json_parse(&plan, "lesson plan", &id)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn assessments(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Vec<AssessmentLesson>, RepositoryError> {
+        let rows = sqlx::query(
+            "SELECT l.id, l.kind, l.branch_key, l.assessment_result, l.assessment_ended_at \
+             FROM lessons l JOIN topics t ON t.id = l.topic_id \
+             WHERE l.topic_id = ? AND t.user_id = ? AND l.kind != 'lesson' \
+             ORDER BY l.created_at, l.number",
+        )
+        .bind(topic_id.to_string())
+        .bind(user.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.iter()
+            .map(|row| {
+                let id: String = row.try_get("id").map_err(storage)?;
+                let kind: String = row.try_get("kind").map_err(storage)?;
+                let branch: Option<String> = row.try_get("branch_key").map_err(storage)?;
+                let result: Option<String> = row.try_get("assessment_result").map_err(storage)?;
+                let ended: Option<String> = row.try_get("assessment_ended_at").map_err(storage)?;
+                Ok(AssessmentLesson {
+                    lesson_id: LessonId::new(parse_id(&id)?),
+                    kind: kind.parse().map_err(|_| corrupt("lesson kind", &id))?,
+                    branch_key: branch.as_deref().map(|b| parse_key(b, &id)).transpose()?,
+                    result: result
+                        .as_deref()
+                        .map(|r| result_parse(r, &id))
+                        .transpose()?,
+                    ended_at: ended.as_deref().map(parse_ts).transpose()?,
                 })
             })
             .collect()
@@ -302,6 +405,42 @@ impl LessonRepository for SqliteLessonRepository {
             .ok_or(RepositoryError::NotFound)?;
         tx.commit().await.map_err(storage)?;
         Ok(lesson)
+    }
+
+    async fn set_assessment_result(
+        &self,
+        id: LessonId,
+        result: &AssessmentResult,
+        ended_at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let json = serde_json::json!({
+            "status": result.status.as_str(),
+            "failed_skill_keys": result.failed_skill_keys.iter().map(SkillKey::as_str).collect::<Vec<_>>(),
+            "integrated_passed": result.integrated_passed,
+        });
+        // One statement writes both columns, and only while no end time is
+        // stored: the first computation is the one that counts.
+        let changed = sqlx::query(
+            "UPDATE lessons SET assessment_result = ?, assessment_ended_at = ? \
+             WHERE id = ? AND kind IN ('branch_assessment', 'final_assessment') \
+             AND assessment_ended_at IS NULL",
+        )
+        .bind(json.to_string())
+        .bind(format_ts(ended_at))
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(constraint)?
+        .rows_affected();
+        if changed == 0 {
+            let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM lessons WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?;
+            return exists.map(|_| false).ok_or(RepositoryError::NotFound);
+        }
+        Ok(true)
     }
 
     async fn component_requests(
