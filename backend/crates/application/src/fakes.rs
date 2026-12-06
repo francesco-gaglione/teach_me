@@ -1114,6 +1114,7 @@ impl domain::TutorSessionRepository for MemRepo {
         row.1.status = session.status;
         row.1.result.clone_from(&session.result);
         row.1.finished_at = session.finished_at;
+        row.1.preparation_job_id = session.preparation_job_id;
         Ok(())
     }
 

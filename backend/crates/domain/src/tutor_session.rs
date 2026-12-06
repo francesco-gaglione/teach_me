@@ -10,7 +10,7 @@ use std::str::FromStr;
 use time::{Duration, OffsetDateTime};
 
 use crate::evidence::Probe;
-use crate::ids::{MessageId, SlotId, TopicId, TutorSessionId};
+use crate::ids::{JobId, MessageId, SlotId, TopicId, TutorSessionId};
 use crate::skill::{SkillKey, SkillLevel};
 
 /// Without a message for this long an open session is abandoned (§6.1).
@@ -185,6 +185,9 @@ pub struct TutorSession {
     /// session starts (`chat.md` §6.2). A final assessment's `integrated` slot
     /// is not listed: it always comes last. Empty for other modes.
     pub plan: Vec<SkillKey>,
+    /// The `assessment_preparation` job of a final assessment, set when the
+    /// session is created and kept for its whole life (`chat.md` §6.1).
+    pub preparation_job_id: Option<JobId>,
     pub created_at: OffsetDateTime,
     pub finished_at: Option<OffsetDateTime>,
     /// Internal: time of the last message, or of the creation. Drives the
@@ -290,6 +293,7 @@ impl TutorSession {
             result: None,
             for_recheck: false,
             plan: Vec::new(),
+            preparation_job_id: None,
             created_at: now,
             finished_at: None,
             last_message_at: now,
@@ -302,6 +306,15 @@ impl TutorSession {
             return Err(TutorRuleError::PlanNotAssessment);
         }
         self.plan = plan;
+        Ok(self)
+    }
+
+    /// Records the job that prepares a `preparing` session.
+    pub fn with_preparation_job(mut self, job: JobId) -> Result<Self, TutorRuleError> {
+        if self.status != TutorSessionStatus::Preparing {
+            return Err(TutorRuleError::PreparingNotAssessment);
+        }
+        self.preparation_job_id = Some(job);
         Ok(self)
     }
 

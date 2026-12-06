@@ -86,7 +86,8 @@ fn plan_from_json(raw: &str) -> Option<Vec<SkillKey>> {
 macro_rules! session_select {
     () => {
         "SELECT id, user_id, topic_id, mode, assessment_kind, branch_key, \
-    opened_from, status, result, for_recheck, plan, created_at, finished_at, last_message_at \
+    opened_from, status, result, for_recheck, plan, preparation_job_id, created_at, \
+    finished_at, last_message_at \
     FROM tutor_sessions"
     };
 }
@@ -117,6 +118,9 @@ fn session_from_row(row: &SqliteRow) -> Result<(UserId, TutorSession), Repositor
             .transpose()?,
         for_recheck: for_recheck != 0,
         plan: plan_from_json(&get("plan")?).ok_or_else(|| bad("session plan"))?,
+        preparation_job_id: opt("preparation_job_id")?
+            .map(|j| parse_id(&j).map(domain::JobId::new))
+            .transpose()?,
         created_at: parse_ts(&get("created_at")?)?,
         finished_at: opt("finished_at")?.as_deref().map(parse_ts).transpose()?,
         last_message_at: parse_ts(&get("last_message_at")?)?,
@@ -247,8 +251,9 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         }
         sqlx::query(
             "INSERT INTO tutor_sessions (id, topic_id, user_id, mode, assessment_kind, \
-             branch_key, opened_from, status, result, for_recheck, plan, created_at, finished_at, \
-             last_message_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch_key, opened_from, status, result, for_recheck, plan, preparation_job_id, \
+             created_at, finished_at, last_message_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(s.id.to_string())
         .bind(s.topic_id.to_string())
@@ -266,6 +271,7 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
                 .map(|k| k.as_str().to_owned())
                 .collect::<Vec<_>>(),
         ))
+        .bind(s.preparation_job_id.map(|j| j.to_string()))
         .bind(format_ts(s.created_at))
         .bind(s.finished_at.map(format_ts))
         .bind(format_ts(s.last_message_at))
@@ -319,12 +325,15 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
             "active"
         };
         let done = sqlx::query(
-            "UPDATE tutor_sessions SET status = ?, result = ?, finished_at = ? \
+            "UPDATE tutor_sessions SET status = ?, result = ?, finished_at = ?, \
+             preparation_job_id = ? \
              WHERE user_id = ? AND id = ? AND status IN ('preparing', ?)",
         )
         .bind(s.status.as_str())
         .bind(s.result.as_ref().map(result_to_json))
         .bind(s.finished_at.map(format_ts))
+        // Written so a start whose job was refused can clear the id it stored.
+        .bind(s.preparation_job_id.map(|j| j.to_string()))
         .bind(user.to_string())
         .bind(s.id.to_string())
         .bind(other)

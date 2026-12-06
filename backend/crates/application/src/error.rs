@@ -117,6 +117,9 @@ pub enum ConflictReason {
     SkillsNotOpen,
     /// A confirmed topic with no active skill has no next step.
     NoActiveSkills,
+    /// The topic's open Tutor session is `preparing`: no message can be sent
+    /// until its preparation job succeeds (`chat.md` §2).
+    SessionPreparing,
     /// Socratic mode: the action needs the confirmed decomposition.
     SkillsNotConfirmed,
     /// Socratic mode: the requested action is not the topic's next step.

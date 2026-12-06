@@ -216,6 +216,12 @@ impl JobService {
         self.store(user, job).await
     }
 
+    /// Stores and announces a job built with [`new_job`](Self::new_job), for a
+    /// caller that needs its id beforehand. The topic must be the user's already.
+    pub async fn enqueue_new(&self, user: UserId, job: Job) -> Result<Job, AppError> {
+        self.store(user, job).await
+    }
+
     /// Like [`enqueue`](Self::enqueue) for a `lesson_generation` that writes `spec`.
     pub async fn enqueue_generation(
         &self,

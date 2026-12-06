@@ -176,6 +176,7 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         ConflictReason::SkillsNotConfirmed => "skills_not_confirmed",
         ConflictReason::AssessmentLocked => "assessment_locked",
         ConflictReason::SessionActive => "session_active",
+        ConflictReason::SessionPreparing => "session_preparing",
         ConflictReason::TurnInProgress
         | ConflictReason::NotRetryable
         | ConflictReason::MissionNotOpen
@@ -275,6 +276,10 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::NotNextStep => (
             "Questa azione non è il prossimo passo dell'argomento.",
             "This action is not the next step of the topic.",
+        ),
+        ConflictReason::SessionPreparing => (
+            "La verifica è in preparazione: attendi che sia pronta per scrivere.",
+            "The assessment is being prepared: wait until it is ready to send a message.",
         ),
         ConflictReason::AssessmentLocked => (
             "La verifica finale non è disponibile: servono tutte le abilità al livello obiettivo.",

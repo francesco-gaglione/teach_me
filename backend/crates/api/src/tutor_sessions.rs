@@ -70,6 +70,7 @@ pub struct TutorSessionDto {
     opened_from: &'static str,
     status: &'static str,
     result: Option<ResultDto>,
+    preparation_job_id: Option<String>,
     created_at: String,
     finished_at: Option<String>,
 }
@@ -85,6 +86,7 @@ impl From<&TutorSession> for TutorSessionDto {
             opened_from: s.opened_from.as_str(),
             status: s.status.as_str(),
             result: s.result.as_ref().map(ResultDto::from),
+            preparation_job_id: s.preparation_job_id.map(|j| j.to_string()),
             created_at: format_instant(s.created_at),
             finished_at: s.finished_at.map(format_instant),
         }

@@ -858,6 +858,9 @@ impl TutorSessionService {
         if plan.is_empty() {
             return Err(AppError::Conflict(ConflictReason::NoActiveSkills));
         }
+        let job = self
+            .jobs
+            .new_job(topic_id, domain::JobKind::AssessmentPreparation);
         let session = TutorSession::assessment(
             TutorSessionId::new(self.ids.new_id()),
             topic_id,
@@ -868,18 +871,19 @@ impl TutorSessionService {
             now_millis(self.clock.as_ref()),
         )
         .and_then(|s| s.with_plan(plan))
+        // The job id is chosen before the session is stored, so the session
+        // carries it from its first write and `session_updated` includes it.
+        .and_then(|s| s.with_preparation_job(job.id))
         .map_err(rule_failure)?;
         self.finish_replaced(user, replaced).await?;
         self.create(user, &topic, &session, None).await?;
         // The job finds the session by the topic, so it is queued only now that
         // the session is stored. A refusal (an earlier preparation job still
         // active, a failed write) must not leave a session no job will open.
-        if let Err(e) = self
-            .jobs
-            .enqueue(user, topic_id, domain::JobKind::AssessmentPreparation)
-            .await
-        {
+        if let Err(e) = self.jobs.enqueue_new(user, job).await {
             let mut failed = session.clone();
+            // The job was never stored: the abandoned session must not point at it.
+            failed.preparation_job_id = None;
             let now = now_millis(self.clock.as_ref());
             if let Err(close) = self.close(user, &mut failed, Closing::Abandon, now).await {
                 tracing::error!(error = %close, "cannot abandon a session whose job was refused");
