@@ -32,7 +32,8 @@ import com.teachme.core.designsystem.R
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
 
-enum class ButtonVariant { Primary, Secondary, Text, Destructive }
+/** [QuietText] is a text button in `inkSoft`, for a secondary action that must not draw the eye (chat.md 14.2). */
+enum class ButtonVariant { Primary, Secondary, Text, QuietText, Destructive }
 
 enum class ButtonSize { Normal, Large }
 
@@ -44,6 +45,9 @@ private val MIN_BUTTON_WIDTH = 64.dp
  * [contentDescription] gives screen readers a name with context ("Conferma la mission per Rust") that
  * still starts with the visible label (WCAG 2.5.3).
  */
+private val ButtonVariant.isText: Boolean
+    get() = this == ButtonVariant.Text || this == ButtonVariant.QuietText
+
 @Composable
 fun TeachButton(
     text: String,
@@ -66,10 +70,10 @@ fun TeachButton(
 
     val restFill =
         when {
-            inactive && variant != ButtonVariant.Text -> colors.disabledFill
+            inactive && !variant.isText -> colors.disabledFill
             inactive -> Color.Transparent
             variant == ButtonVariant.Primary -> colors.accent
-            variant == ButtonVariant.Text -> Color.Transparent
+            variant.isText -> Color.Transparent
             else -> colors.surface
         }
     val pressedFill =
@@ -82,6 +86,7 @@ fun TeachButton(
             inactive -> colors.disabledInk
             variant == ButtonVariant.Primary -> colors.onAccent
             variant == ButtonVariant.Text -> colors.accent
+            variant == ButtonVariant.QuietText -> colors.inkSoft
             variant == ButtonVariant.Destructive -> colors.danger
             else -> colors.ink
         }
@@ -98,7 +103,7 @@ fun TeachButton(
         label = "button-fill",
     )
     val height = if (size == ButtonSize.Large) TeachTheme.layout.controlHeightLarge else TeachTheme.layout.controlHeight
-    val horizontal = if (variant == ButtonVariant.Text) TeachTheme.spacing.sm else 20.dp
+    val horizontal = if (variant.isText) TeachTheme.spacing.sm else 20.dp
 
     Row(
         modifier =
@@ -164,6 +169,7 @@ private fun ButtonsSample() {
         TeachButton("Primario", {}, size = ButtonSize.Large, leadingIcon = TeachIcons.Plus)
         TeachButton("Secondario", {}, variant = ButtonVariant.Secondary)
         TeachButton("Testuale", {}, variant = ButtonVariant.Text)
+        TeachButton("Testuale sommesso", {}, variant = ButtonVariant.QuietText)
         TeachButton("Elimina", {}, variant = ButtonVariant.Destructive)
         TeachButton("Disabilitato", {}, enabled = false)
         TeachButton("Provo…", {}, variant = ButtonVariant.Secondary, loading = true)

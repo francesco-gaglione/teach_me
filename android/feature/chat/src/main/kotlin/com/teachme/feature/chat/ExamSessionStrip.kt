@@ -179,7 +179,7 @@ internal fun ExamSessionBar(
             label,
             onAbandon,
             m.focusRequester(abandonFocus),
-            variant = ButtonVariant.Text,
+            variant = ButtonVariant.QuietText,
             loading = exam.abandoning,
             contentDescription = description,
         )
