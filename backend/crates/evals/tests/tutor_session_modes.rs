@@ -489,11 +489,16 @@ fn assess_done_ends_the_session_with_the_counts_of_the_slots() {
     let tutor = tutor_requests(&provider);
     let done = result_of(&tutor[2], "t1-0");
     assert_eq!(done["done"], true, "{done}");
-    // What production hands out for an assessment: the counts, not the outcome
-    // (`chat.md` §6.3 defines no assessment summary; see the README of the suite).
+    // What production hands out for an assessment (`chat.md` §6.3, v1.10): the
+    // counts, the outcome and the skills to review.
     assert_eq!(
         done["summary"],
-        json!({"graded": 1, "pending": 0}),
+        json!({
+            "graded": 1,
+            "pending": 0,
+            "passed": false,
+            "skills_to_review": ["lifetimes"]
+        }),
         "{done}"
     );
     assert_eq!(run.extras["session_status"], "finished", "{:?}", run.extras);

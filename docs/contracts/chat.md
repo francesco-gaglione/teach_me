@@ -1,6 +1,7 @@
 # Contratto: Chat con il Tutor ed eventi SSE
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.9** (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.10** (2026-12-06), v1.9 (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> **v1.10:** summary of `next_question` with `done: true` for assessment sessions (branch and final): `graded`, `pending`, `passed`, `skills_to_review` (decided for #40, §6.3).
 > **v1.9:** chat assessments: lazy slot creation along the plan, `open`/`pending` slot statuses, `remaining` and the finish rule, unanswered slot failed without evidence, `pending` `integrated` regraded from `rubric_points`; the v1.8.1 pending/passed wording is reverted (decided for #40, §6.1, §6.2, §6.3, §6.5).
 > **v1.8.1:** finish of a chat assessment: a slot still `pending` (unanswered) is recorded as failed, `result.passed` is `false` if any slot is failed, and `pending_count` counts only answered slots waiting for the Grader (§6.1, §6.2, §6.5).
 > **v1.8:** chat assessments (`branch`, `final_skill`, `integrated` slots, `assessment_preparation`) wired as decided for #40: slot shapes and `prepared_text`/`rubric_points` (§6.2), Grader modes (§6.3), preparation and the 24-hour abandon of a `preparing` session (§6.1), result and cooldown (§6.1), `pending_count` (§6.5); the "known gap (issue #40)" notes are removed.
@@ -184,6 +185,7 @@ Internal slot fields also: `position`; `asked_at` (first hand-out by `next_quest
   - `difficulty` is non-null only for `diagnostic`; `prepared_text` only for `integrated`; `summary` only with `done: true`.
   - `probe` takes the wire names `standard` | `edge_case` | `teach_back`.
   - With `done: true`, `slot_id` is `null`. `summary` for a surprise session is `{"graded": int, "pending": int}`; the `summary` of a diagnostic session is `{"levels": {skill_key: int}, "under_evaluation": [skill_key]}`: `levels` are the stored levels after placement; `under_evaluation` lists the skills whose slots are still `pending`.
+  - (decided for #40, v1.10) The `summary` of an `assessment` session (branch or final) is `{"graded": int, "pending": int, "passed": bool | null, "skills_to_review": [skill_key]}`. `graded` and `pending` as above. `passed` is the session result of §6.1: `null` while `pending_count > 0`, else `true` or `false`. `skills_to_review` lists the skill keys whose slot failed (wrong answer or unanswered), in plan order (§6.2); it is empty when `passed` is `true`.
   - Idempotent while the slot is `open`.
 - `remaining` is the number of questions after the open one: an upper bound (a skill's follow-up question always counts). (decided for #40, v1.9) For `assessment` sessions it is the number of planned slots after the open one (§6.2 plan).
 - Diagnostic slots are created one per `next_question` call; (decided for #40, v1.9) assessment slots too, along the plan of §6.2.

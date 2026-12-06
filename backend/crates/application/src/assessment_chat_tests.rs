@@ -433,7 +433,10 @@ async fn an_all_correct_branch_assessment_finishes_passed_and_marks_the_branch()
 
     let end = present(&e, &session).await;
     assert_eq!(end["done"], true);
-    assert_eq!(end["summary"], json!({"graded": 2, "pending": 0}));
+    assert_eq!(
+        end["summary"],
+        json!({"graded": 2, "pending": 0, "passed": true, "skills_to_review": []})
+    );
     let stored = e.session(session.id);
     assert_eq!(stored.status, TutorSessionStatus::Finished);
     assert_eq!(stored.finished_at, Some(*e.clock.0.lock().unwrap()));
@@ -659,4 +662,22 @@ async fn an_integrated_answer_missing_a_point_fails_the_final_assessment() {
     answer_and_grade(&e, &session).await;
     present(&e, &session).await;
     assert_eq!(result_of(&e, &session).passed, Some(false));
+}
+
+#[tokio::test]
+async fn the_final_summary_names_the_failed_skill_to_review() {
+    let e = env(
+        vec![grade("incorrect"), integrated_grade("correct", &[0, 1])],
+        SLOW,
+    )
+    .await;
+    let session = final_session(&e).await;
+    answer_and_grade(&e, &session).await;
+    answer_and_grade(&e, &session).await;
+    let end = present(&e, &session).await;
+    assert_eq!(end["done"], true);
+    assert_eq!(
+        end["summary"],
+        json!({"graded": 2, "pending": 0, "passed": false, "skills_to_review": ["s0"]})
+    );
 }

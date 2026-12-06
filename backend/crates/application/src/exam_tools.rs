@@ -455,10 +455,36 @@ impl SessionExamTools {
             .await
             .map_err(|e| storage_abort(&e))?;
         let count = |status| slots.iter().filter(|s| s.status == status).count();
-        Ok(ExamOutcome::Done(done_json(&json!({
+        let mut summary = json!({
             "graded": count(SlotStatus::Graded),
             "pending": count(SlotStatus::Pending),
-        }))))
+        });
+        if loaded.session.mode == TutorMode::Assessment {
+            // The result is the one `finish_assessment` stored (`chat.md` §6.3),
+            // so the Tutor and the app tell the same story. The failed skills
+            // come from the same slots, in plan order.
+            let stored = self
+                .sessions
+                .get_session(user, session)
+                .await
+                .map_err(|e| storage_abort(&e))?;
+            let passed = stored
+                .and_then(|s| s.result)
+                .and_then(|r| (r.pending_count == 0).then_some(r.passed).flatten());
+            let to_review: Vec<String> = if passed == Some(true) {
+                Vec::new()
+            } else {
+                domain::chat_assessment_outcome(&slots)
+                    .result
+                    .failed_skill_keys
+                    .iter()
+                    .map(|k| k.as_str().to_owned())
+                    .collect()
+            };
+            summary["passed"] = json!(passed);
+            summary["skills_to_review"] = json!(to_review);
+        }
+        Ok(ExamOutcome::Done(done_json(&summary)))
     }
 
     /// The slots that were `pending` when the result was computed and are
