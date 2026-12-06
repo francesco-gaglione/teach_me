@@ -12,12 +12,12 @@ use crate::ids::{
 };
 use crate::job::{Job, JobCursor, JobError, JobKind, JobStatus};
 use crate::learning::{
-    Attempt, CardSchedule, CardVotes, CompletionSave, CompletionSummary, ComponentRequest,
-    ComponentRequestCursor, ComponentRequestGroup, DueCursor, DueStats, DueTopic, GeneratedLesson,
-    GlossaryTerm, Grade, InProgressCursor, InProgressLesson, LearningRecord, Lesson, LessonCursor,
-    LessonOutputs, MemoryValues, OptimizationAttempt, RecordCursor, ReviewCard, ReviewEvent,
-    ReviewItem, ReviewLog, SchedulerParameters, StoredLesson, SuspendedCursor, TermCursor,
-    UserWeights,
+    AssessmentLesson, AssessmentResult, Attempt, CardSchedule, CardVotes, CompletionSave,
+    CompletionSummary, ComponentRequest, ComponentRequestCursor, ComponentRequestGroup, DueCursor,
+    DueStats, DueTopic, GeneratedLesson, GlossaryTerm, Grade, InProgressCursor, InProgressLesson,
+    LearningRecord, Lesson, LessonCursor, LessonOutputs, MemoryValues, OptimizationAttempt,
+    RecordCursor, ReviewCard, ReviewEvent, ReviewItem, ReviewLog, SchedulerParameters,
+    StoredLesson, SuspendedCursor, TermCursor, UserWeights,
 };
 use crate::lesson::{Highlight, Stroke};
 use crate::mission::{Mission, MissionContent, MissionCursor};
@@ -385,6 +385,24 @@ pub trait LessonRepository: Send + Sync {
         after: Option<InProgressCursor>,
         limit: u32,
     ) -> Result<Vec<InProgressLesson>, RepositoryError>;
+    /// The diagnostic and assessment lessons of the user's topic, oldest
+    /// first, with their branch, result and when the result was computed.
+    /// Empty when the topic is not the user's.
+    async fn assessments(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Vec<AssessmentLesson>, RepositoryError>;
+    /// Stores the outcome of an assessment lesson with the moment it was
+    /// computed, together. Written once: `false` when the lesson already has
+    /// its end time (a retry of the job never moves the cooldown), or is not
+    /// an assessment kind. [`RepositoryError::NotFound`] when it is gone.
+    async fn set_assessment_result(
+        &self,
+        id: LessonId,
+        result: &AssessmentResult,
+        ended_at: time::OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
     /// Every lesson of the topic, oldest first (small: a topic has a handful).
     async fn all_in_topic(&self, topic_id: TopicId) -> Result<Vec<Lesson>, RepositoryError>;
     /// The Planner's plan of every lesson of the topic, to know what each one

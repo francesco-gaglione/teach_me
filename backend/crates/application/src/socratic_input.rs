@@ -9,8 +9,8 @@
 //! language, like the other sections.
 
 use domain::{
-    Probe, SkillBranch, SkillKey, SkillStatus, SocraticBranch, SocraticContext, SocraticLessonKind,
-    TopicMode, diagnostic_single_question_from,
+    LessonKind, LessonSpec, Probe, SkillBranch, SkillKey, SkillStatus, SocraticBranch,
+    SocraticContext, SocraticLessonKind, TopicMode, diagnostic_single_question_from,
 };
 
 use crate::context::one_line;
@@ -58,7 +58,7 @@ pub const fn probe_name(probe: Probe) -> &'static str {
 /// skills, one line each, or the empty string when the Topic has none.
 /// `branches` come ordered by position.
 #[must_use]
-pub fn skills_block(branches: &[SkillBranch]) -> String {
+pub fn skills_block(branches: &[SkillBranch], lesson_branch: Option<&SkillKey>) -> String {
     let lines: Vec<String> = branches
         .iter()
         .flat_map(|b| b.skills.iter())
@@ -75,7 +75,12 @@ pub fn skills_block(branches: &[SkillBranch]) -> String {
     if lines.is_empty() {
         return String::new();
     }
-    format!("\n\n## Skill attive dell'argomento\n{}", lines.join("\n"))
+    let branch_line = crate::plan_skills::lesson_branch_line(branches, lesson_branch)
+        .map_or_else(String::new, |l| format!("\n{l}"));
+    format!(
+        "\n\n## Skill attive dell'argomento\n{}{branch_line}",
+        lines.join("\n")
+    )
 }
 
 /// A non-empty section followed by the rules that go with it, as one block;
@@ -105,6 +110,48 @@ pub enum LessonKindInput {
     FinalAssessment {
         weakest: Vec<(SkillKey, SkillKey)>,
     },
+}
+
+impl LessonKindInput {
+    /// The kind the row of a lesson written for this input stores.
+    #[must_use]
+    pub const fn lesson_kind(&self) -> LessonKind {
+        match self {
+            Self::Diagnostic { .. } => LessonKind::Diagnostic,
+            Self::BranchAssessment { .. } => LessonKind::BranchAssessment,
+            Self::FinalAssessment { .. } => LessonKind::FinalAssessment,
+        }
+    }
+
+    /// The branch of the row: the final assessment spans every branch.
+    #[must_use]
+    pub fn branch_key(&self) -> Option<&SkillKey> {
+        match self {
+            Self::Diagnostic { branch } | Self::BranchAssessment { branch } => Some(branch),
+            Self::FinalAssessment { .. } => None,
+        }
+    }
+
+    /// What a queued job asks for, against the Topic's tree as it is now:
+    /// `None` for a normal lesson. A final assessment gets the weakest
+    /// skill of each branch that has active skills (`skills.md` §7.8).
+    #[must_use]
+    pub fn from_spec(spec: &LessonSpec, branches: &[SkillBranch]) -> Option<Self> {
+        let branch = || spec.branch_key().cloned();
+        match spec.kind() {
+            LessonKind::Lesson => None,
+            LessonKind::Diagnostic => branch().map(|branch| Self::Diagnostic { branch }),
+            LessonKind::BranchAssessment => {
+                branch().map(|branch| Self::BranchAssessment { branch })
+            }
+            LessonKind::FinalAssessment => Some(Self::FinalAssessment {
+                weakest: branches
+                    .iter()
+                    .filter_map(|b| Some((b.key.clone(), b.weakest_active_skill()?.key.clone())))
+                    .collect(),
+            }),
+        }
+    }
 }
 
 /// A key of the input that the Topic's tree does not have (as an active
@@ -255,18 +302,41 @@ fn branch_kind(kind: &str, b: &SkillBranch, lines: &[String]) -> String {
     )
 }
 
-/// What the Validator needs to check a document of this kind (§11.4): the
-/// tree's active skills in position order, the kind, and the weakest skills.
-/// The lesson is Socratic by construction: these kinds exist only there.
-#[must_use]
-pub fn validator_context(input: &LessonKindInput, branches: &[SkillBranch]) -> SocraticContext {
-    let tree = branches
+fn socratic_tree(branches: &[SkillBranch]) -> Vec<SocraticBranch> {
+    branches
         .iter()
         .map(|b| SocraticBranch {
             key: b.key.clone(),
             skills: active_skills(b).map(|s| s.key.clone()).collect(),
         })
-        .collect();
+        .collect()
+}
+
+/// What the Validator needs to check a normal lesson of a socratic topic
+/// (§11.4): the tree's active skills and the surprise check the backend chose.
+#[must_use]
+pub fn lesson_validator_context(
+    input: &SocraticInput,
+    branches: &[SkillBranch],
+) -> SocraticContext {
+    let ctx = SocraticContext::new(
+        socratic_tree(branches),
+        SocraticLessonKind::Lesson,
+        input.mode == TopicMode::Socratic,
+    );
+    match &input.surprise {
+        Some(s) => ctx.with_surprise_check_skill(s.skill_key.clone()),
+        None => ctx,
+    }
+}
+
+/// What the Validator needs to check a document of this kind (§11.4): the
+/// tree's active skills in position order, the kind, and the weakest skills.
+/// The structure rules apply whatever the Topic's mode: a standard-mode
+/// topic can have a final assessment too.
+#[must_use]
+pub fn validator_context(input: &LessonKindInput, branches: &[SkillBranch]) -> SocraticContext {
+    let tree = socratic_tree(branches);
     match input {
         LessonKindInput::Diagnostic { branch } => {
             SocraticContext::new(tree, SocraticLessonKind::Diagnostic(branch.clone()), true)
@@ -387,7 +457,7 @@ mod tests {
             crate::LessonPrompts::embedded().generator.context_template,
             &["skills_section", "socratic_section", "lesson_kind_section"],
             &[
-                ("skills_section", skills_block(&[])),
+                ("skills_section", skills_block(&[], None)),
                 (
                     "socratic_section",
                     socratic_block(&SocraticInput::default()),
@@ -403,20 +473,20 @@ mod tests {
         assert_context_unchanged(
             crate::LessonPrompts::embedded().recorder.context_template,
             &["skills_section"],
-            &[("skills_section", skills_block(&[]))],
+            &[("skills_section", skills_block(&[], None))],
             "## Termini presentati dalla lezione",
         );
     }
 
     #[test]
     fn no_skills_and_default_input_render_nothing() {
-        assert_eq!(skills_block(&[]), "");
+        assert_eq!(skills_block(&[], None), "");
         assert_eq!(socratic_block(&SocraticInput::default()), "");
     }
 
     #[test]
     fn skills_are_one_line_each_with_their_branch() {
-        let text = skills_block(&tree());
+        let text = skills_block(&tree(), None);
         assert!(text.starts_with(
             "\n\n## Skill attive dell'argomento\n- [own_a] Abilità own_a (branch: own)\n"
         ));
@@ -425,10 +495,20 @@ mod tests {
     }
 
     #[test]
+    fn the_lessons_branch_closes_the_skills_of_a_tree() {
+        let key = SkillKey::parse("tr").unwrap();
+        let text = skills_block(&tree(), Some(&key));
+        assert!(
+            text.ends_with("(branch: tr)\nRamo della lezione: [tr]"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn retired_skills_are_left_out() {
         let mut branches = tree();
         branches[0].skills[0].status = SkillStatus::Retired;
-        assert!(!skills_block(&branches).contains("own_a"));
+        assert!(!skills_block(&branches, None).contains("own_a"));
     }
 
     #[test]
@@ -568,6 +648,32 @@ mod tests {
             lesson_kind_block(Some(&kind), &branches).unwrap(),
             "\n\n## Tipo di lezione\nTipo: final_assessment\nSkill più debole per ramo:\n- Ramo [own] Ownership: [s1] Nome 1: Sa fare.\n- Ramo [tr] Traits: [t2] Tratto t2: d\nSkill attive per il problema integrato:\n- [s0] Nome 0 (branch: own)\n- [s1] Nome 1 (branch: own)\n- [t1] Tratto t1 (branch: tr)\n- [t2] Tratto t2 (branch: tr)"
         );
+    }
+
+    #[test]
+    fn a_job_spec_becomes_the_kind_input_against_the_current_tree() {
+        use domain::LessonSpec;
+        let mut branches = n_skills(2);
+        // Lowest level wins, the first by position on a tie; a branch with no
+        // active skill has none.
+        branches[0].skills[1].level = domain::SkillLevel::new(3).unwrap();
+        for skill in &mut branches[1].skills {
+            skill.status = SkillStatus::Retired;
+        }
+        let final_spec = LessonSpec::new(LessonKind::FinalAssessment, None).unwrap();
+        assert_eq!(
+            LessonKindInput::from_spec(&final_spec, &branches),
+            Some(LessonKindInput::FinalAssessment {
+                weakest: vec![(key("own"), key("s0"))]
+            })
+        );
+        let diagnostic = LessonSpec::new(LessonKind::Diagnostic, Some(key("own"))).unwrap();
+        assert_eq!(
+            LessonKindInput::from_spec(&diagnostic, &branches),
+            Some(LessonKindInput::Diagnostic { branch: key("own") })
+        );
+        let lesson = LessonSpec::lesson(Some(key("own")));
+        assert_eq!(LessonKindInput::from_spec(&lesson, &branches), None);
     }
 
     #[test]

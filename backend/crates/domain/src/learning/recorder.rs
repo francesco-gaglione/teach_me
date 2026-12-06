@@ -10,6 +10,7 @@ use super::record::{
     MAX_CARDS_PER_LESSON, MAX_RECORDS_PER_LESSON, MAX_TERMS_PER_LESSON, RecordKind,
 };
 use crate::lesson::scan_inline;
+use crate::skill::SkillKey;
 
 pub const RECORD_TITLE_MAX_CHARS: usize = 120;
 pub const RECORD_BODY_MAX_CHARS: usize = 600;
@@ -33,6 +34,9 @@ pub struct RecordDraft {
     pub evidence_blocks: Vec<String>,
     /// `number`s of the active records it replaces.
     pub supersedes: Vec<u32>,
+    /// The skill the record is about (`lessons.md` §2); `None` when no skill
+    /// fits or the Topic has none.
+    pub skill_key: Option<SkillKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +310,53 @@ pub fn validate_recorder(draft: &RecorderDraft, ctx: &RecorderContext<'_>) -> Ve
     errors
 }
 
+/// The skill key of each record against the Topic's `active` skills and the
+/// skills of the exercises the record cites (`lessons.md` §6.3). Kept apart
+/// from [`validate_recorder`] because it needs the skills, which a caller
+/// without a decomposition does not have: an empty `active` set then allows
+/// only `null`. When a cited exercise has a skill the record's key must be
+/// one of them: the exercise is the evidence of that skill.
+#[must_use]
+#[allow(clippy::implicit_hasher)] // always called with the std hasher; a generic would only add noise
+pub fn validate_record_skills(
+    draft: &RecorderDraft,
+    exercises: &LessonExercises,
+    active: &HashSet<SkillKey>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (i, r) in draft.records.iter().enumerate() {
+        let at = format!("records[{i}].skill_key");
+        let cited: Vec<&SkillKey> = r
+            .evidence_blocks
+            .iter()
+            .filter_map(|b| exercises.get(b))
+            .filter_map(|e| e.skill.as_ref())
+            // A skill retired since generation cannot be asked for: ignoring it
+            // keeps the record satisfiable (null passes).
+            .filter(|k| active.contains(*k))
+            .collect();
+        match &r.skill_key {
+            Some(key) if !active.contains(key) => errors.push(format!(
+                "{at} '{key}' non è la chiave di una skill attiva dell'argomento."
+            )),
+            Some(key) if !cited.is_empty() && !cited.contains(&key) => errors.push(format!(
+                "{at} '{key}' non coincide con la skill dell'esercizio citato ({}).",
+                cited
+                    .iter()
+                    .map(|k| k.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            None if !active.is_empty() && !cited.is_empty() => errors.push(format!(
+                "{at} è null ma l'esercizio citato ha la skill {}: usa quella chiave.",
+                cited[0]
+            )),
+            _ => {}
+        }
+    }
+    errors
+}
+
 /// An exercise id that looks like an identifier (it has a digit, `_` or `-`)
 /// used as a word in `text`. Plain-word ids are not checked: they could be
 /// ordinary Italian.
@@ -399,6 +450,7 @@ mod tests {
             evidence: "Prova.".into(),
             evidence_blocks: blocks.iter().map(|b| (*b).to_owned()).collect(),
             supersedes: vec![],
+            skill_key: None,
         }
     }
 
@@ -659,5 +711,63 @@ mod tests {
         assert!(errors.iter().any(|e| e.contains("6 record")));
         assert!(errors.iter().any(|e| e.contains("title ha 121")));
         assert!(errors.iter().any(|e| e.contains("a capo")));
+    }
+
+    fn sk(k: &str) -> SkillKey {
+        SkillKey::parse(k).unwrap()
+    }
+
+    fn skill_check(key: Option<&str>, blocks: &[&str], active: &[&str]) -> Vec<String> {
+        let ex = LessonExercises::from_document(&json!({"blocks": [
+            {"id": "q1", "type": "quiz_single", "question": "Q", "skill": "a", "options": [{"id": "a"}, {"id": "b"}]},
+            {"id": "q2", "type": "quiz_single", "question": "Q", "skill": "b", "options": [{"id": "a"}, {"id": "b"}]},
+            {"id": "q3", "type": "quiz_single", "question": "Q", "options": [{"id": "a"}, {"id": "b"}]}
+        ]}));
+        let mut r = record(RecordKind::Demonstrated, blocks);
+        r.skill_key = key.map(sk);
+        let active: HashSet<SkillKey> = active.iter().map(|k| sk(k)).collect();
+        validate_record_skills(&draft(r), &ex, &active)
+    }
+
+    #[test]
+    fn the_key_follows_the_cited_exercise_skill() {
+        assert_eq!(
+            skill_check(Some("a"), &["q1"], &["a", "b"]),
+            Vec::<String>::new()
+        );
+        assert!(skill_check(Some("b"), &["q1"], &["a", "b"])[0].contains("non coincide"));
+        assert!(skill_check(None, &["q1"], &["a", "b"])[0].contains("è null"));
+        // Two cited exercises: either skill passes.
+        assert_eq!(
+            skill_check(Some("a"), &["q1", "q2"], &["a", "b"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            skill_check(Some("b"), &["q1", "q2"], &["a", "b"]),
+            Vec::<String>::new()
+        );
+        // No skill on the exercise: any active key or null.
+        assert_eq!(
+            skill_check(Some("b"), &["q3"], &["a", "b"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            skill_check(None, &["q3"], &["a", "b"]),
+            Vec::<String>::new()
+        );
+        assert!(skill_check(Some("zz"), &["q3"], &["a", "b"])[0].contains("attiva"));
+    }
+
+    #[test]
+    fn a_cited_skill_retired_since_generation_does_not_block_the_record() {
+        // q1's skill "a" is no longer active: null passes, "a" is refused.
+        assert_eq!(skill_check(None, &["q1"], &["b"]), Vec::<String>::new());
+        assert!(skill_check(Some("a"), &["q1"], &["b"])[0].contains("attiva"));
+        // With q2 also cited, only its active skill counts.
+        assert_eq!(
+            skill_check(Some("b"), &["q1", "q2"], &["b"]),
+            Vec::<String>::new()
+        );
+        assert!(skill_check(None, &["q1", "q2"], &["b"])[0].contains("è null"));
     }
 }

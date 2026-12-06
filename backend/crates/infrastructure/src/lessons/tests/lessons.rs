@@ -355,3 +355,186 @@ async fn the_latest_job_is_found_however_many_jobs_the_topic_has() {
             .is_none()
     );
 }
+
+fn key(raw: &str) -> domain::SkillKey {
+    domain::SkillKey::parse(raw).unwrap()
+}
+
+#[tokio::test]
+async fn kind_branch_and_skills_round_trip_and_default_to_a_plain_lesson() {
+    let env = env().await;
+    let plain = lesson(&env, 1).await;
+    assert_eq!(plain.kind, domain::LessonKind::Lesson);
+    assert_eq!(
+        (plain.branch_key.clone(), plain.skill_keys.len()),
+        (None, 0)
+    );
+    assert_eq!(plain.assessment_result, None);
+
+    let mut new = generated(&env, 2);
+    new.kind = domain::LessonKind::BranchAssessment;
+    new.branch_key = Some(key("ownership"));
+    new.skill_keys = vec![key("moves"), key("borrows")];
+    let stored = env.lessons.insert_generated(&new).await.unwrap();
+    assert_eq!(stored.kind, domain::LessonKind::BranchAssessment);
+    assert_eq!(stored.branch_key, Some(key("ownership")));
+    assert_eq!(stored.skill_keys, vec![key("moves"), key("borrows")]);
+    let got = env
+        .lessons
+        .get(domain::UserId::OWNER, stored.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.lesson, stored);
+}
+
+#[tokio::test]
+async fn the_database_refuses_a_kind_and_branch_that_do_not_match() {
+    let env = env().await;
+    // (kind, branch): a diagnostic and a branch assessment need a branch, the
+    // final assessment must not have one.
+    for (kind, branch) in [
+        (domain::LessonKind::Diagnostic, None),
+        (domain::LessonKind::BranchAssessment, None),
+        (domain::LessonKind::FinalAssessment, Some(key("ownership"))),
+    ] {
+        let mut new = generated(&env, 1);
+        new.kind = kind;
+        new.branch_key = branch;
+        assert!(env.lessons.insert_generated(&new).await.is_err(), "{kind}");
+    }
+    let mut ok = generated(&env, 1);
+    ok.kind = domain::LessonKind::FinalAssessment;
+    env.lessons.insert_generated(&ok).await.unwrap();
+    // A result only belongs to an assessment.
+    let plain = lesson(&env, 2).await;
+    let refused = sqlx::query("UPDATE lessons SET assessment_result = '{}' WHERE id = ?")
+        .bind(plain.id.to_string())
+        .execute(&env.pool)
+        .await;
+    assert!(refused.is_err());
+}
+
+#[tokio::test]
+async fn assessments_lists_only_assessment_lessons_with_result_and_end_time() {
+    let env = env().await;
+    let mut diagnostic = generated(&env, 1);
+    diagnostic.kind = domain::LessonKind::Diagnostic;
+    diagnostic.branch_key = Some(key("ownership"));
+    let mut branch = generated(&env, 2);
+    branch.kind = domain::LessonKind::BranchAssessment;
+    branch.branch_key = Some(key("ownership"));
+    let mut fin = generated(&env, 3);
+    fin.kind = domain::LessonKind::FinalAssessment;
+    for new in [&diagnostic, &branch, &fin] {
+        env.lessons.insert_generated(new).await.unwrap();
+    }
+    lesson(&env, 4).await;
+    let ended = "2026-11-10T08:30:00.000Z";
+    sqlx::query("UPDATE lessons SET assessment_result = ?, assessment_ended_at = ? WHERE id = ?")
+        .bind(r#"{"status":"failed","failed_skill_keys":["moves"],"integrated_passed":false}"#)
+        .bind(ended)
+        .bind(branch.id.to_string())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+
+    let got = env
+        .lessons
+        .assessments(domain::UserId::OWNER, env.topic)
+        .await
+        .unwrap();
+    assert_eq!(
+        got.iter()
+            .map(|a| (a.lesson_id, a.kind))
+            .collect::<Vec<_>>(),
+        [
+            (diagnostic.id, domain::LessonKind::Diagnostic),
+            (branch.id, domain::LessonKind::BranchAssessment),
+            (fin.id, domain::LessonKind::FinalAssessment),
+        ]
+    );
+    assert_eq!(got[1].branch_key, Some(key("ownership")));
+    assert_eq!(got[2].branch_key, None);
+    assert_eq!((got[0].result.clone(), got[0].ended_at), (None, None));
+    assert_eq!(
+        got[1].result,
+        Some(domain::AssessmentResult {
+            status: domain::AssessmentStatus::Failed,
+            failed_skill_keys: vec![key("moves")],
+            integrated_passed: Some(false),
+        })
+    );
+    assert_eq!(got[1].ended_at, Some(parse_ts(ended).unwrap()));
+    // The lesson itself carries the result too.
+    let lesson = env
+        .lessons
+        .get(domain::UserId::OWNER, branch.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lesson;
+    assert_eq!(lesson.assessment_result, got[1].result);
+    // Another user sees nothing.
+    let other = env
+        .lessons
+        .assessments(domain::UserId::new(uid(77)), env.topic)
+        .await
+        .unwrap();
+    assert_eq!(other.len(), 0);
+}
+
+#[tokio::test]
+async fn an_assessment_result_and_its_end_time_are_written_together_once() {
+    let env = env().await;
+    let mut branch = generated(&env, 1);
+    branch.kind = domain::LessonKind::BranchAssessment;
+    branch.branch_key = Some(key("ownership"));
+    env.lessons.insert_generated(&branch).await.unwrap();
+    let plain = lesson(&env, 2).await;
+    let first = domain::AssessmentResult {
+        status: domain::AssessmentStatus::Failed,
+        failed_skill_keys: vec![key("moves")],
+        integrated_passed: None,
+    };
+    let at = parse_ts("2026-11-10T08:30:00.000Z").unwrap();
+    assert!(
+        env.lessons
+            .set_assessment_result(branch.id, &first, at)
+            .await
+            .unwrap()
+    );
+    // A retry computes it again: the stored result and the end stay.
+    let second = domain::AssessmentResult {
+        status: domain::AssessmentStatus::Passed,
+        failed_skill_keys: vec![],
+        integrated_passed: Some(true),
+    };
+    assert!(
+        !env.lessons
+            .set_assessment_result(branch.id, &second, at + time::Duration::hours(1))
+            .await
+            .unwrap()
+    );
+    let got = env
+        .lessons
+        .assessments(domain::UserId::OWNER, env.topic)
+        .await
+        .unwrap();
+    assert_eq!(
+        (got[0].result.clone(), got[0].ended_at),
+        (Some(first), Some(at))
+    );
+    // A plain lesson takes no result; a missing lesson is not found.
+    assert!(
+        !env.lessons
+            .set_assessment_result(plain.id, &second, at)
+            .await
+            .unwrap()
+    );
+    let gone = domain::LessonId::new(uid(999));
+    assert!(matches!(
+        env.lessons.set_assessment_result(gone, &second, at).await,
+        Err(domain::RepositoryError::NotFound)
+    ));
+}

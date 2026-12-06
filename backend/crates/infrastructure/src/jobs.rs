@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use domain::{
     DocumentId, Job, JobCursor, JobError, JobErrorCode, JobId, JobKind, JobProgress, JobRepository,
-    JobResult, JobStatus, LessonId, RepositoryError, TopicId, UserId,
+    JobResult, JobStatus, LessonId, LessonKind, LessonSpec, RepositoryError, SkillKey, TopicId,
+    UserId,
 };
 use serde_json::{Value, json};
 use sqlx::sqlite::SqliteRow;
@@ -13,7 +14,7 @@ use crate::repositories::{constraint, corrupt, format_ts, parse_id, parse_ts, st
 
 macro_rules! job_select {
     () => {
-        "SELECT id, topic_id, lesson_id, document_id, kind, status, progress, error_code, error_message, attempt, \
+        "SELECT id, topic_id, lesson_id, document_id, lesson_spec, kind, status, progress, error_code, error_message, attempt, \
          result, created_at, started_at, finished_at FROM jobs"
     };
 }
@@ -108,6 +109,29 @@ fn result_from_json(kind: JobKind, raw: &str, row_id: &str) -> Result<JobResult,
     }
 }
 
+fn spec_to_json(spec: &LessonSpec) -> String {
+    json!({ "kind": spec.kind().as_str(), "branch_key": spec.branch_key().map(SkillKey::as_str) })
+        .to_string()
+}
+
+fn spec_from_json(raw: &str, row_id: &str) -> Result<LessonSpec, RepositoryError> {
+    let value: Value = serde_json::from_str(raw).map_err(|_| corrupt("job lesson spec", row_id))?;
+    let kind = value
+        .get("kind")
+        .and_then(Value::as_str)
+        .and_then(|k| k.parse::<LessonKind>().ok())
+        .ok_or_else(|| corrupt("job lesson spec", row_id))?;
+    let branch = match value.get("branch_key") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .and_then(|k| SkillKey::parse(k).ok())
+                .ok_or_else(|| corrupt("job lesson spec", row_id))?,
+        ),
+    };
+    LessonSpec::new(kind, branch).map_err(|_| corrupt("job lesson spec", row_id))
+}
+
 fn progress_from_json(raw: &str, row_id: &str) -> Result<JobProgress, RepositoryError> {
     let value: Value = serde_json::from_str(raw).map_err(|_| corrupt("job progress", row_id))?;
     let count = |key: &str| -> Result<Option<u32>, RepositoryError> {
@@ -140,6 +164,7 @@ fn job_from_row(row: &SqliteRow) -> Result<Job, RepositoryError> {
     let topic_id: String = row.try_get("topic_id").map_err(storage)?;
     let lesson_id: Option<String> = row.try_get("lesson_id").map_err(storage)?;
     let document_id: Option<String> = row.try_get("document_id").map_err(storage)?;
+    let lesson_spec: Option<String> = row.try_get("lesson_spec").map_err(storage)?;
     let kind: String = row.try_get("kind").map_err(storage)?;
     let status: String = row.try_get("status").map_err(storage)?;
     let progress: Option<String> = row.try_get("progress").map_err(storage)?;
@@ -174,6 +199,10 @@ fn job_from_row(row: &SqliteRow) -> Result<Job, RepositoryError> {
             .as_deref()
             .map(|d| parse_id(d).map(DocumentId::new))
             .transpose()?,
+        lesson_spec: lesson_spec
+            .as_deref()
+            .map(|s| spec_from_json(s, &id))
+            .transpose()?,
         kind,
         status: status
             .parse::<JobStatus>()
@@ -201,14 +230,15 @@ pub(crate) async fn insert_job(
     job: &Job,
 ) -> Result<(), RepositoryError> {
     sqlx::query(
-        "INSERT INTO jobs (id, topic_id, lesson_id, document_id, kind, status, progress, error_code, \
-         error_message, result, attempt, created_at, started_at, finished_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jobs (id, topic_id, lesson_id, document_id, lesson_spec, kind, status, progress, \
+         error_code, error_message, result, attempt, created_at, started_at, finished_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job.id.to_string())
     .bind(job.topic_id.to_string())
     .bind(job.lesson_id.map(|l| l.to_string()))
     .bind(job.document_id.map(|d| d.to_string()))
+    .bind(job.lesson_spec.as_ref().map(spec_to_json))
     .bind(job.kind.as_str())
     .bind(job.status.as_str())
     .bind(job.progress.as_ref().map(progress_to_json))
@@ -483,6 +513,46 @@ mod tests {
             JobKind::Research,
             T0 + time::Duration::seconds(secs),
         )
+    }
+
+    #[tokio::test]
+    async fn a_lesson_spec_survives_the_store_and_a_job_without_one_has_none() {
+        let env = env().await;
+        let key = |k: &str| SkillKey::parse(k).unwrap();
+        let specs = [
+            (None, JobKind::Research),
+            (Some(LessonSpec::lesson(None)), JobKind::LessonGeneration),
+            (
+                Some(LessonSpec::lesson(Some(key("main")))),
+                JobKind::LessonGeneration,
+            ),
+            (
+                Some(LessonSpec::new(LessonKind::Diagnostic, Some(key("own"))).unwrap()),
+                JobKind::LessonGeneration,
+            ),
+            (
+                Some(LessonSpec::new(LessonKind::FinalAssessment, None).unwrap()),
+                JobKind::LessonGeneration,
+            ),
+        ];
+        for (n, (spec, kind)) in specs.into_iter().enumerate() {
+            // One topic holds one active job of a kind: finish each first.
+            let n = u8::try_from(n).unwrap();
+            let mut j = job(&env, 10 + u128::from(n), i64::from(n));
+            j.kind = kind;
+            j.lesson_spec = spec;
+            env.jobs.insert(&j).await.unwrap();
+            let read = env
+                .jobs
+                .get(domain::UserId::OWNER, env.topic, j.id)
+                .await
+                .unwrap();
+            assert_eq!(read, Some(j.clone()));
+            j.start(T0).unwrap();
+            j.fail(JobErrorCode::Internal, domain::ContentLanguage::En, T0)
+                .unwrap();
+            env.jobs.update(&j, JobStatus::Queued).await.unwrap();
+        }
     }
 
     #[tokio::test]

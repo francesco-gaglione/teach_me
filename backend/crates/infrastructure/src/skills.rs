@@ -755,7 +755,7 @@ impl SqliteEvidenceRepository {
         // decision was computed from. `IS` compares NULLs too. The evidence
         // count includes the row just inserted in this transaction.
         let moved = sqlx::query(
-            "UPDATE skills SET level = ?, peak_level = ?, level_changed_at = ?, \
+            "UPDATE skills SET level = ?, peak_level = ?, estimated = ?, level_changed_at = ?, \
              recheck_due_at = ?, last_demoted_at = ? WHERE topic_id = ? AND user_id = ? AND key = ? \
              AND level = ? AND peak_level = ? AND level_changed_at IS ? AND recheck_due_at IS ? \
              AND last_demoted_at IS ? \
@@ -764,6 +764,7 @@ impl SqliteEvidenceRepository {
         )
         .bind(i64::from(skill.level.get()))
         .bind(i64::from(skill.peak_level.get()))
+        .bind(i64::from(skill.estimated))
         .bind(skill.level_changed_at.map(format_ts))
         .bind(skill.recheck_due_at.map(format_ts))
         .bind(skill.last_demoted_at.map(format_ts))
@@ -1715,6 +1716,40 @@ mod tests {
             f.evidence.insert(ALICE, &bad).await,
             Err(RepositoryError::RuleViolated)
         ));
+    }
+
+    #[tokio::test]
+    async fn the_evidence_write_also_stores_the_estimated_flag() {
+        let f = fixture().await;
+        seeded(&f, domain::SkillsState::Proposed).await;
+        let mut skill = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        skill.estimated = true;
+        f.skills
+            .update_skill(ALICE, topic_id(1), &skill)
+            .await
+            .unwrap();
+        let before = f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone();
+        assert!(before.estimated);
+        let mut moved = before.clone();
+        moved.estimated = false;
+        let mut r = record(
+            1,
+            1,
+            moved.key.as_str(),
+            EvidenceSource::Diagnostic,
+            EvidenceVerdict::Correct,
+            0,
+        );
+        r.attempt_id = Some(AttemptId::new(Uuid::from_u128(501)));
+        assert_eq!(
+            f.evidence
+                .insert_for_attempt(ALICE, &r, &SkillBasis::of(&before, 0), &moved)
+                .await
+                .unwrap(),
+            AttemptEvidence::Written
+        );
+        let stored = &f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0];
+        assert!(!stored.estimated);
     }
 
     #[tokio::test]

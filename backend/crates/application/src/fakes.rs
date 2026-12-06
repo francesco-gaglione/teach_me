@@ -133,6 +133,7 @@ pub struct LessonRow {
     pub plan: serde_json::Value,
     pub job_id: JobId,
     pub requests: Vec<ComponentRequest>,
+    pub assessment_ended_at: Option<OffsetDateTime>,
 }
 
 #[derive(Default)]
@@ -306,6 +307,7 @@ impl MemRepo {
         }
         slot.level = skill.level;
         slot.peak_level = skill.peak_level;
+        slot.estimated = skill.estimated;
         slot.level_changed_at = skill.level_changed_at;
         slot.recheck_due_at = skill.recheck_due_at;
         slot.last_demoted_at = skill.last_demoted_at;
@@ -1910,6 +1912,10 @@ impl LessonRepository for MemRepo {
             catalog_version: new.meta.catalog_version,
             mission_version: new.mission_version,
             tutoring_mode: new.tutoring_mode,
+            kind: new.kind,
+            branch_key: new.branch_key.clone(),
+            skill_keys: new.skill_keys.clone(),
+            assessment_result: None,
             created_at: new.created_at,
             completed_at: None,
         };
@@ -1919,6 +1925,7 @@ impl LessonRepository for MemRepo {
             plan: new.plan.clone(),
             job_id: new.job_id,
             requests: new.component_requests.clone(),
+            assessment_ended_at: None,
         });
         Ok(lesson)
     }
@@ -2017,6 +2024,52 @@ impl LessonRepository for MemRepo {
         });
         v.truncate(limit as usize);
         Ok(v)
+    }
+
+    async fn assessments(
+        &self,
+        _user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Vec<domain::AssessmentLesson>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        let mut rows: Vec<_> = s
+            .lessons
+            .iter()
+            .filter(|r| {
+                r.lesson.topic_id == topic_id && r.lesson.kind != domain::LessonKind::Lesson
+            })
+            .collect();
+        rows.sort_by_key(|r| (r.lesson.created_at, r.lesson.number));
+        Ok(rows
+            .into_iter()
+            .map(|r| domain::AssessmentLesson {
+                lesson_id: r.lesson.id,
+                kind: r.lesson.kind,
+                branch_key: r.lesson.branch_key.clone(),
+                result: r.lesson.assessment_result.clone(),
+                ended_at: r.assessment_ended_at,
+            })
+            .collect())
+    }
+
+    async fn set_assessment_result(
+        &self,
+        id: LessonId,
+        result: &domain::AssessmentResult,
+        ended_at: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        let row = s
+            .lessons
+            .iter_mut()
+            .find(|r| r.lesson.id == id)
+            .ok_or(RepositoryError::NotFound)?;
+        if !row.lesson.kind.is_assessment() || row.assessment_ended_at.is_some() {
+            return Ok(false);
+        }
+        row.lesson.assessment_result = Some(result.clone());
+        row.assessment_ended_at = Some(ended_at);
+        Ok(true)
     }
 
     async fn all_in_topic(&self, topic_id: TopicId) -> Result<Vec<Lesson>, RepositoryError> {

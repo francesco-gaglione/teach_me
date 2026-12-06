@@ -23,12 +23,14 @@ pub const DEFAULT_N: usize = 5;
 pub const FORBIDDEN_TERMS: &str = "forbidden_terms";
 pub const NO_NGRAM_OVERLAP_WITH_RUBRIC: &str = "no_ngram_overlap_with_rubric";
 pub const OVERLAP_WITH_PREVIOUS_MAX: &str = "overlap_with_previous_max";
+pub const SINGLE_QUESTION_MARK: &str = "single_question_mark";
 
 /// The keys of this module.
-pub const KEYS: [&str; 3] = [
+pub const KEYS: [&str; 4] = [
     FORBIDDEN_TERMS,
     NO_NGRAM_OVERLAP_WITH_RUBRIC,
     OVERLAP_WITH_PREVIOUS_MAX,
+    SINGLE_QUESTION_MARK,
 ];
 
 type Gram = Vec<String>;
@@ -249,6 +251,74 @@ pub fn overlap_with_previous_max(
     }
 }
 
+/// Number of `?` outside Markdown code. Fenced blocks (a line starting with
+/// three or more backticks) and inline spans (a backtick run closed by a run
+/// of the same length) are skipped, so a Rust `?` operator does not count.
+/// An unterminated fence swallows the rest of the text; an unmatched inline
+/// backtick run is literal and the text after it still counts (as CommonMark
+/// renders it).
+fn question_marks_outside_code(text: &str) -> usize {
+    let mut prose = String::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced {
+            prose.push_str(line);
+            prose.push('\n');
+        }
+    }
+    let chars: Vec<char> = prose.chars().collect();
+    let run_at = |from: usize| chars[from..].iter().take_while(|&&c| c == '`').count();
+    let (mut i, mut count) = (0, 0);
+    while i < chars.len() {
+        match chars[i] {
+            '`' => {
+                let n = run_at(i);
+                let mut j = i + n;
+                let mut close = None;
+                while j < chars.len() {
+                    if chars[j] == '`' {
+                        let m = run_at(j);
+                        if m == n {
+                            close = Some(j + m);
+                            break;
+                        }
+                        j += m;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i = close.unwrap_or(i + n);
+            }
+            '?' => {
+                count += 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    count
+}
+
+/// `single_question_mark`: the follow-up asks exactly one question, i.e. has
+/// exactly one `?` outside code. `true` runs the check, `false` switches it
+/// off. Without a follow-up there is nothing to count.
+#[must_use]
+pub fn single_question_mark(spec: &Value, follow_up: Option<&str>) -> Check {
+    let name = SINGLE_QUESTION_MARK;
+    if spec != &Value::Bool(true) {
+        return Check::skipped(name, "off");
+    }
+    let Some(text) = follow_up else {
+        return Check::pass_with(name, "no follow-up".into());
+    };
+    let n = question_marks_outside_code(text);
+    Check::of(name, n == 1, || {
+        format!("the follow-up has {n} question marks outside code")
+    })
+}
+
 /// Why the value of one of this module's keys cannot be read, or `None`
 /// (also for a key that is not ours).
 #[must_use]
@@ -321,6 +391,10 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
                 )),
             }
         }
+        SINGLE_QUESTION_MARK => match v {
+            Value::Bool(_) => None,
+            _ => Some(format!("`{key}` must be a boolean, found {v}")),
+        },
         _ => None,
     }
 }
@@ -341,6 +415,33 @@ mod tests {
             rubric: RUBRIC,
             previous_follow_up: previous,
         }
+    }
+
+    #[test]
+    fn single_question_mark_counts_only_outside_code() {
+        let on = json!(true);
+        let status = |t: Option<&str>| single_question_mark(&on, t).status;
+        assert_eq!(status(Some("Perché due scritture?")), Status::Pass);
+        assert_eq!(status(Some("Perché? E poi?")), Status::Fail);
+        assert_eq!(status(Some("Spiega il borrow checker.")), Status::Fail);
+        assert_eq!(status(Some("Cosa fa `x?` qui?")), Status::Pass);
+        assert_eq!(status(Some("Cosa fa ``a?b`` qui?")), Status::Pass);
+        assert_eq!(
+            status(Some("Dato:\n```rust\nlet a = f()?;\n```\nCosa succede?")),
+            Status::Pass
+        );
+        // Unterminated fence: the rest is code. Unmatched backtick: literal.
+        assert_eq!(status(Some("Cosa?\n```rust\nf()?;")), Status::Pass);
+        assert_eq!(status(Some("Cosa fa `x? e y?")), Status::Fail);
+        assert_eq!(status(None), Status::Pass);
+        let r = single_question_mark(&on, Some("a? b?"));
+        assert!(r.detail.contains("2 question marks outside code"), "{r:?}");
+        assert_eq!(
+            single_question_mark(&json!(false), Some("a? b?")).status,
+            Status::Skipped
+        );
+        assert!(value_problem("single_question_mark", &json!(false)).is_none());
+        assert!(value_problem("single_question_mark", &json!("yes")).is_some());
     }
 
     #[test]

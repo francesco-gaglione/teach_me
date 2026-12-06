@@ -147,6 +147,32 @@ fn not_an_object_and_too_few_blocks() {
 }
 
 #[test]
+fn too_few_blocks_report_one_issue_with_the_bounds_of_the_kind() {
+    let schema_at_blocks = |doc: &Value, ctx: ValidationContext| {
+        LessonValidator::new(ValidatorConfig::default(), ctx)
+            .validate(doc)
+            .into_iter()
+            .filter(|i| i.path == "/blocks" && i.code == LessonErrorCode::Schema)
+            .map(|i| i.message)
+            .collect::<Vec<_>>()
+    };
+    let mut doc = valid();
+    blocks(&mut doc).truncate(1);
+    let found = schema_at_blocks(&doc, ValidationContext::fixture());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("da 3 a 60"), "{found:?}");
+
+    let ctx = ValidationContext::fixture().with_socratic(SocraticContext::new(
+        Vec::new(),
+        SocraticLessonKind::FinalAssessment,
+        true,
+    ));
+    let found = schema_at_blocks(&doc, ctx);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("da 2 a 60"), "{found:?}");
+}
+
+#[test]
 fn quiz_option_counts_by_type() {
     let mut doc = valid();
     blocks(&mut doc)[2]["options"] = opts(&["a", "b", "c", "d", "e", "f"]);

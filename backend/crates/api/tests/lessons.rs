@@ -320,6 +320,14 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     assert!(view.body["quality_warnings"].is_array());
     assert!(view.body["lesson"]["quality_warnings"].is_array());
     assert!(list.body["items"][0]["quality_warnings"].is_array());
+    // A generated lesson is a plain one (lessons.md §2).
+    for lesson in [&view.body["lesson"], &list.body["items"][0]] {
+        assert_eq!(lesson["kind"], "lesson");
+        assert!(["socratic", "standard"].contains(&lesson["tutoring_mode"].as_str().unwrap()));
+        assert_eq!(lesson["branch_key"], Value::Null);
+        assert_eq!(lesson["skill_keys"], json!([]));
+        assert_eq!(lesson["assessment_result"], Value::Null);
+    }
     assert_eq!(view.body["completion"], Value::Null);
     assert_eq!(
         app.get("/api/v1/lessons/nope").await.status,
@@ -1437,4 +1445,156 @@ async fn an_attempt_graded_at_completion_writes_its_evidence_through_the_app() {
         ),
         ("stops", "exercise", "unprompted", "pass")
     );
+}
+
+#[tokio::test]
+async fn the_lesson_exposes_kind_branch_skills_and_assessment_result() {
+    let (app, lesson) = lesson_in_mode("socratic", vec![]).await;
+    sqlx::query(
+        "UPDATE lessons SET kind = 'branch_assessment', branch_key = 'ownership', \
+         skill_keys = '[\"moves\",\"borrows\"]', \
+         assessment_result = '{\"status\":\"failed\",\"failed_skill_keys\":[\"moves\"],\"integrated_passed\":null}', \
+         assessment_ended_at = '2026-11-10T08:30:00.000Z' WHERE id = ?",
+    )
+    .bind(&lesson)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let view = app.get(&format!("/api/v1/lessons/{lesson}")).await;
+    assert_eq!(view.status, StatusCode::OK, "{}", view.body);
+    let l = &view.body["lesson"];
+    assert_eq!(l["kind"], "branch_assessment");
+    assert_eq!(l["tutoring_mode"], "socratic");
+    assert_eq!(l["branch_key"], "ownership");
+    assert_eq!(l["skill_keys"], json!(["moves", "borrows"]));
+    assert_eq!(
+        l["assessment_result"],
+        json!({"status": "failed", "failed_skill_keys": ["moves"], "integrated_passed": null})
+    );
+}
+
+/// The document a diagnostic of the `main` branch is: the lesson fixture's
+/// heading followed by one medium and one hard question per skill, with no
+/// `primary_source`, no `ask_agent`, no sources and no glossary (contract v1.11).
+fn diagnostic_document(skills: &[&str]) -> String {
+    let mut doc: Value = serde_json::from_str(&document()).unwrap();
+    let head = doc["blocks"].as_array().unwrap()[0].clone();
+    let questions = skills.iter().flat_map(|skill| {
+        ["medium", "hard"].map(|difficulty| {
+            json!({
+                "id": format!("{skill}_{difficulty}"), "type": "open_answer",
+                "question": "Spiega.", "required": true, "purpose": "diagnostic",
+                "difficulty": difficulty, "rubric": "Deve citare X.", "skill": skill
+            })
+        })
+    });
+    doc["glossary"] = json!([]);
+    doc["sources"] = json!([]);
+    doc["blocks"] = Value::Array(std::iter::once(head).chain(questions).collect());
+    doc.to_string()
+}
+
+#[tokio::test]
+async fn a_diagnostic_started_from_the_next_step_runs_is_answered_and_places_the_skills() {
+    use domain::{
+        SkillDraft, SkillRepository, SkillTree, SkillsStamps, SkillsState, TopicRepository,
+    };
+    const SKILLS: [&str; 4] = ["stops", "shutter", "aperture", "iso"];
+    let mut plan: Value = serde_json::from_str(&plan()).unwrap();
+    for (concept, key) in plan["concepts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(SKILLS)
+    {
+        concept["skill_key"] = json!(key);
+    }
+    let grade = json!({"verdict": "correct", "feedback": "Esatto.", "misconception": null,
+        "follow_up": null, "explained": false, "points_met": null})
+    .to_string();
+    let recorder = r#"{"records":[],"terms":[],"cards":[]}"#;
+    let mut scripts = vec![say(&plan.to_string()), say(&diagnostic_document(&SKILLS))];
+    scripts.extend(std::iter::repeat_n(say(&grade), 8));
+    scripts.push(say(recorder));
+    let app = App::new(scripts).await;
+    let topic = app.topic("F").await;
+    app.make_ready(&topic).await;
+    sqlx::query("UPDATE topics SET tutoring_mode = 'socratic' WHERE id = ?")
+        .bind(&topic)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    // A confirmed map of four skills whose only branch is still undiagnosed.
+    let topic_id = domain::TopicId::new(topic.parse().unwrap());
+    let title = domain::TopicTitle::parse("Fotografia").unwrap();
+    let draft = |k: &str| SkillDraft {
+        key: k.into(),
+        name: format!("Abilità {k}"),
+        description: "Sa fare la cosa.".into(),
+    };
+    let tree = SkillTree::flat(&title, SKILLS.map(draft).to_vec()).unwrap();
+    infrastructure::SqliteSkillRepository::new(app.pool.clone())
+        .replace_tree(domain::UserId::OWNER, topic_id, tree.branches())
+        .await
+        .unwrap();
+    let at = datetime!(2026-11-09 14:00:00 UTC);
+    assert!(
+        infrastructure::SqliteTopicRepository::new(app.pool.clone())
+            .transition_skills_state(
+                domain::UserId::OWNER,
+                topic_id,
+                SkillsState::None,
+                SkillsState::Confirmed,
+                SkillsStamps {
+                    version: Some(1),
+                    proposed_at: Some(at),
+                    confirmed_at: Some(at),
+                },
+                at,
+            )
+            .await
+            .unwrap()
+    );
+    let step = app.get(&format!("/api/v1/topics/{topic}/next-step")).await;
+    assert_eq!(step.body["kind"], "diagnostic", "{}", step.body);
+
+    let r = app
+        .post(
+            &format!("/api/v1/topics/{topic}/next-step/start"),
+            json!({"kind": "diagnostic", "branch_key": "main", "via": "lesson"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let job = app.wait_job(&topic, "lesson_generation", "succeeded").await;
+    let lesson_id = job["result"]["lesson_id"].as_str().unwrap().to_owned();
+    let view = app.get(&format!("/api/v1/lessons/{lesson_id}")).await;
+    assert_eq!(view.body["lesson"]["kind"], "diagnostic", "{}", view.body);
+    assert_eq!(view.body["lesson"]["branch_key"], "main");
+    assert_eq!(view.body["lesson"]["skill_keys"], json!(SKILLS));
+
+    let path = format!("/api/v1/lessons/{lesson_id}/attempts");
+    for skill in SKILLS {
+        for difficulty in ["medium", "hard"] {
+            let a = json!({"block_id": format!("{skill}_{difficulty}"), "attempt_number": 1,
+                "answer": {"text": "risposta"}, "answered_at": "2026-11-09T15:08:40.000Z"});
+            let r = app.post(&path, json!({"attempts": [a]})).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        }
+    }
+    let done = app
+        .post(&format!("/api/v1/lessons/{lesson_id}/complete"), json!({}))
+        .await;
+    assert_eq!(done.status, StatusCode::ACCEPTED, "{}", done.body);
+    app.wait_job(&topic, "lesson_completion", "succeeded").await;
+
+    // Every question right: each skill is placed at the top of a diagnostic.
+    let map = app.get(&format!("/api/v1/topics/{topic}/skills")).await;
+    let levels: Vec<i64> = map.body["branches"][0]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["level"].as_i64().unwrap())
+        .collect();
+    assert_eq!(levels, [3, 3, 3, 3], "{}", map.body);
 }

@@ -491,9 +491,9 @@ async fn exercises_without_a_known_skill_and_other_kinds_write_no_evidence() {
         attempt_of("fc1", 1, json!({"rating": "good"}), None),
     )
     .await;
-    // Diagnostics have their own rules (§7.4).
+    // Diagnostics have their own rules (§7.4): saved pending, graded at completion.
     let stored = env.send(&lesson, open_attempt_on("dg")).await;
-    assert_eq!(stored[0].outcome, Outcome::Correct, "dg was graded");
+    assert_eq!(stored[0].outcome, Outcome::Pending, "dg is deferred");
     assert!(env.evidence_rows().is_empty());
 
     // An exercise with no skill at all.
@@ -571,4 +571,508 @@ async fn two_independent_passes_a_day_apart_raise_the_level() {
     assert_eq!(skill.level_changed_at, Some(at(10, 16)));
     let last = env.evidence_rows().pop().unwrap();
     assert_eq!((last.level_before.get(), last.level_after.get()), (0, 1));
+}
+
+// ------------------------------------------------ diagnostics and assessments
+
+const EMPTY_DRAFT: &str = r#"{"records":[],"terms":[],"cards":[]}"#;
+
+fn key_of(s: &str) -> domain::SkillKey {
+    domain::SkillKey::parse(s).unwrap()
+}
+
+fn lvl(n: u8) -> domain::SkillLevel {
+    domain::SkillLevel::new(n).unwrap()
+}
+
+impl LessonEnv {
+    async fn edit_skill(&self, key: &str, f: impl FnOnce(&mut Skill)) {
+        let mut skill = self.skill(key);
+        f(&mut skill);
+        self.f
+            .repo
+            .update_skill(OWNER, self.f.topic, &skill)
+            .await
+            .unwrap();
+    }
+
+    fn branch_status(&self) -> domain::BranchStatus {
+        let s = self.f.repo.0.lock().unwrap();
+        s.skill_trees[0].1[0].status
+    }
+
+    async fn diagnostic(&self, skills: &[&str]) -> Lesson {
+        self.store_generated(
+            domain::TopicMode::Socratic,
+            domain::LessonKind::Diagnostic,
+            Some(key_of("main")),
+            diagnostic_doc(skills),
+            plan_json(),
+        )
+        .await
+    }
+
+    /// Answers the questions of a diagnostic in document order: `true` is a
+    /// question the scripted Grader will find correct.
+    async fn answer_diagnostic(&self, lesson: &Lesson, blocks: &[&str]) {
+        // A request takes one open answer.
+        for b in blocks {
+            let body = json!({"attempts": [
+                {"block_id": b, "attempt_number": 1, "answer": {"text": "risposta"}}
+            ]});
+            self.send(lesson, body).await;
+        }
+    }
+
+    async fn run_job(&self, lesson: &Lesson) -> Job {
+        completed(self, lesson).await
+    }
+}
+
+fn verdicts(v: &[&str]) -> Vec<Vec<Step>> {
+    v.iter().map(|v| say(&grade_json(v, Value::Null))).collect()
+}
+
+fn script(grades: &[&str], tail: &[&str]) -> Vec<Vec<Step>> {
+    let mut s = verdicts(grades);
+    s.extend(tail.iter().map(|t| say(t)));
+    s
+}
+
+const BLOCKS: [&str; 4] = ["stops_medium", "stops_hard", "iso_medium", "iso_hard"];
+
+#[tokio::test]
+async fn a_diagnostic_places_every_skill_and_writes_its_evidence() {
+    // stops: both right; iso: only the medium one.
+    let env = LessonEnv::new(script(
+        &["correct", "correct", "correct", "incorrect"],
+        &[EMPTY_DRAFT],
+    ))
+    .await
+    .with_photo_skills()
+    .await;
+    let lesson = env.diagnostic(&["stops", "iso"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS).await;
+    assert!(
+        env.evidence_rows().is_empty(),
+        "nothing before the job grades"
+    );
+
+    let job = env.run_job(&lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(env.steps(), ["grading", "assessing", "recording", "saving"]);
+
+    let (stops, iso, shutter) = (env.skill("stops"), env.skill("iso"), env.skill("shutter"));
+    assert_eq!(
+        (stops.level, stops.peak_level, stops.estimated),
+        (lvl(3), lvl(3), false)
+    );
+    assert_eq!((iso.level, iso.peak_level), (lvl(2), lvl(2)));
+    assert_eq!(
+        shutter.level,
+        lvl(0),
+        "a skill the diagnostic did not ask about"
+    );
+    assert!(stops.level_changed_at.is_some());
+    let rows = env.evidence_rows();
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.iter()
+            .all(|r| r.evidence.source == EvidenceSource::Diagnostic
+                && r.evidence.recall == Recall::Unprompted
+                && r.lesson_id == Some(lesson.id))
+    );
+    let results: Vec<EvidenceResult> = rows.iter().map(|r| r.evidence.result).collect();
+    assert_eq!(
+        results,
+        [
+            EvidenceResult::Pass,
+            EvidenceResult::Pass,
+            EvidenceResult::Pass,
+            EvidenceResult::Neutral
+        ]
+    );
+    // The branch is out of its diagnosis: the next step is no longer the diagnostic.
+    assert_eq!(env.branch_status(), domain::BranchStatus::Learning);
+}
+
+#[tokio::test]
+async fn a_skill_with_only_the_medium_question_is_placed_two_or_zero() {
+    let env = LessonEnv::new(script(&["correct", "incorrect"], &[EMPTY_DRAFT]))
+        .await
+        .with_photo_skills()
+        .await;
+    let mut doc = diagnostic_doc(&["stops", "iso"]);
+    doc["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|b| !["stops_hard", "iso_hard"].contains(&b["id"].as_str().unwrap_or("")));
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            domain::LessonKind::Diagnostic,
+            Some(key_of("main")),
+            doc,
+            plan_json(),
+        )
+        .await;
+    env.answer_diagnostic(&lesson, &["stops_medium", "iso_medium"])
+        .await;
+    assert_eq!(env.run_job(&lesson).await.status, JobStatus::Succeeded);
+    assert_eq!(env.skill("stops").level, lvl(2));
+    assert_eq!(env.skill("iso").level, lvl(0));
+}
+
+#[tokio::test]
+async fn a_repeated_diagnostic_restores_a_demoted_skill_but_never_raises_it() {
+    // First: medium right, hard wrong -> 2. Second: both right -> placement 3.
+    let mut replies = script(&["correct", "incorrect"], &[EMPTY_DRAFT]);
+    replies.extend(script(&["correct", "correct"], &[EMPTY_DRAFT]));
+    let env = LessonEnv::new(replies).await.with_photo_skills().await;
+    let first = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&first, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&first).await.status, JobStatus::Succeeded);
+    assert_eq!(
+        (env.skill("stops").level, env.skill("stops").peak_level),
+        (lvl(2), lvl(2))
+    );
+
+    // A demotion since.
+    env.edit_skill("stops", |s| s.level = lvl(1)).await;
+    env.f.clock.set(at(10, 15));
+    let second = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&second, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&second).await.status, JobStatus::Succeeded);
+    let stops = env.skill("stops");
+    // Restored up to what was earned (2), not up to this placement (3).
+    assert_eq!((stops.level, stops.peak_level), (lvl(2), lvl(2)));
+}
+
+#[tokio::test]
+async fn a_repeated_diagnostic_does_not_lower_an_earned_level() {
+    let mut replies = script(&["correct", "correct"], &[EMPTY_DRAFT]);
+    replies.extend(script(&["incorrect", "incorrect"], &[]));
+    let env = LessonEnv::new(replies).await.with_photo_skills().await;
+    let first = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&first, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&first).await.status, JobStatus::Succeeded);
+    assert_eq!(env.skill("stops").level, lvl(3));
+    env.f.clock.set(at(10, 15));
+    let second = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&second, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&second).await.status, JobStatus::Succeeded);
+    assert_eq!(
+        env.skill("stops").level,
+        lvl(3),
+        "placement 0 does not lower it"
+    );
+}
+
+#[tokio::test]
+async fn a_diagnostic_lowers_an_estimated_skill_and_confirms_it() {
+    let env = LessonEnv::new(script(
+        &["incorrect", "incorrect", "correct", "correct"],
+        &[EMPTY_DRAFT],
+    ))
+    .await
+    .with_photo_skills()
+    .await;
+    env.edit_skill("stops", |s| {
+        s.estimated = true;
+        s.level = lvl(3);
+    })
+    .await;
+    env.edit_skill("iso", |s| {
+        s.estimated = true;
+        s.level = lvl(1);
+    })
+    .await;
+    let lesson = env.diagnostic(&["stops", "iso"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS).await;
+    assert_eq!(env.run_job(&lesson).await.status, JobStatus::Succeeded);
+    let (stops, iso) = (env.skill("stops"), env.skill("iso"));
+    assert_eq!(
+        (stops.level, stops.estimated),
+        (lvl(0), false),
+        "lowered by the placement"
+    );
+    assert_eq!(
+        (iso.level, iso.estimated),
+        (lvl(3), false),
+        "estimate raised too"
+    );
+}
+
+#[tokio::test]
+async fn a_retry_of_the_completion_job_places_and_writes_nothing_twice() {
+    // The Recorder fails after the `assessing` step: the retry runs it again.
+    let env = LessonEnv::new(script(
+        &["correct", "correct", "correct", "incorrect"],
+        &["no", "no", EMPTY_DRAFT],
+    ))
+    .await
+    .with_photo_skills()
+    .await;
+    let lesson = env.diagnostic(&["stops", "iso"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS).await;
+    let failed = env.run_job(&lesson).await;
+    assert_eq!(failed.status, JobStatus::Failed);
+    let before: Vec<_> = ["stops", "iso"].map(|k| env.skill(k)).to_vec();
+    assert_eq!(env.evidence_rows().len(), 4);
+
+    env.f
+        .jobs
+        .retry(OWNER, env.f.topic, failed.id)
+        .await
+        .unwrap();
+    assert!(env.runner().run_next().await.unwrap());
+    assert_eq!(env.job(failed.id).status, JobStatus::Succeeded);
+    assert_eq!(env.evidence_rows().len(), 4, "no row twice");
+    let after: Vec<_> = ["stops", "iso"].map(|k| env.skill(k)).to_vec();
+    assert_eq!(before, after, "the placement is not applied again");
+}
+
+/// A branch assessment of `stops` (closed `q1`) and `iso` (open `oa1`).
+fn assessment_doc() -> Value {
+    let mut doc = doc_with_retryable_exercises();
+    doc["blocks"].as_array_mut().unwrap().retain(|b| {
+        let exercise = matches!(
+            b["type"].as_str(),
+            Some(
+                "quiz_single"
+                    | "quiz_multi"
+                    | "fill_blank"
+                    | "order_steps"
+                    | "flashcard"
+                    | "open_answer"
+            )
+        );
+        !exercise || ["q1", "oa1"].contains(&b["id"].as_str().unwrap_or(""))
+    });
+    for b in doc["blocks"].as_array_mut().unwrap() {
+        match b["id"].as_str().unwrap_or("") {
+            "q1" => b["skill"] = json!("stops"),
+            "oa1" => {
+                b["skill"] = json!("iso");
+                b["purpose"] = json!("assessment");
+            }
+            _ => {}
+        }
+    }
+    doc
+}
+
+impl LessonEnv {
+    async fn assessment(&self, kind: domain::LessonKind, branch: Option<&str>) -> Lesson {
+        self.store_generated(
+            domain::TopicMode::Socratic,
+            kind,
+            branch.map(key_of),
+            assessment_doc(),
+            plan_json(),
+        )
+        .await
+    }
+
+    fn assessment_row(
+        &self,
+        id: LessonId,
+    ) -> (Option<domain::AssessmentResult>, Option<OffsetDateTime>) {
+        let s = self.f.repo.0.lock().unwrap();
+        let row = s.lessons.iter().find(|l| l.lesson.id == id).unwrap();
+        (
+            row.lesson.assessment_result.clone(),
+            row.assessment_ended_at,
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_passed_branch_assessment_stores_its_result_and_passes_the_branch() {
+    let env = LessonEnv::new(script(&["correct"], &[EMPTY_DRAFT]))
+        .await
+        .with_photo_skills()
+        .await;
+    for k in ["stops", "iso"] {
+        env.edit_skill(k, |s| s.level = lvl(4)).await;
+    }
+    let lesson = env
+        .assessment(domain::LessonKind::BranchAssessment, Some("main"))
+        .await;
+    env.send(
+        &lesson,
+        json!({"attempts": [
+            {"block_id": "q1", "attempt_number": 1, "answer": {"option": "c"}, "outcome": "correct"},
+            {"block_id": "oa1", "attempt_number": 1, "answer": {"text": "risposta"}}
+        ]}),
+    )
+    .await;
+    // Evidence is written as soon as an answer is graded, the open one at submit.
+    assert_eq!(env.evidence_rows().len(), 2);
+    assert_eq!(env.assessment_row(lesson.id), (None, None));
+
+    let job = env.run_job(&lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let (result, ended) = env.assessment_row(lesson.id);
+    assert_eq!(
+        result,
+        Some(domain::AssessmentResult {
+            status: domain::AssessmentStatus::Passed,
+            failed_skill_keys: vec![],
+            integrated_passed: None,
+        })
+    );
+    assert_eq!(ended, Some(at(9, 15)));
+    assert_eq!(env.branch_status(), domain::BranchStatus::Passed);
+    let rows = env.evidence_rows();
+    assert_eq!(rows.len(), 2, "the job added none");
+    assert!(
+        rows.iter()
+            .all(|r| r.evidence.source == EvidenceSource::BranchAssessment
+                && r.evidence.recall == Recall::Unprompted)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_assessment_demotes_at_evaluation_and_a_retry_keeps_the_first_end_time() {
+    let env = LessonEnv::new(script(&["correct"], &["no", "no", EMPTY_DRAFT]))
+        .await
+        .with_photo_skills()
+        .await;
+    for k in ["stops", "iso"] {
+        env.edit_skill(k, |s| s.level = lvl(4)).await;
+    }
+    // An estimate is not confirmed by a demotion (§7.3).
+    env.edit_skill("stops", |s| s.estimated = true).await;
+    let lesson = env
+        .assessment(domain::LessonKind::FinalAssessment, None)
+        .await;
+    env.send(
+        &lesson,
+        json!({"attempts": [
+            {"block_id": "q1", "attempt_number": 1, "answer": {"option": "a"}, "outcome": "incorrect"},
+            {"block_id": "oa1", "attempt_number": 1, "answer": {"text": "risposta"}}
+        ]}),
+    )
+    .await;
+    // The wrong answer demoted `stops` at once; the right one is unprompted recall.
+    assert_eq!(env.skill("stops").level, lvl(3));
+    assert!(env.skill("stops").estimated);
+    let fail = &env.evidence_rows()[0];
+    assert_eq!(fail.evidence.source, EvidenceSource::FinalAssessment);
+    assert_eq!(fail.evidence.result, EvidenceResult::Fail);
+
+    let failed = env.run_job(&lesson).await;
+    assert_eq!(
+        failed.status,
+        JobStatus::Failed,
+        "the Recorder is scripted to fail"
+    );
+    let (result, ended) = env.assessment_row(lesson.id);
+    let result = result.unwrap();
+    assert_eq!(result.status, domain::AssessmentStatus::Failed);
+    assert_eq!(result.failed_skill_keys, vec![key_of("stops")]);
+    assert_eq!(ended, Some(at(9, 15)));
+
+    // Time passes before the retry: the end of the assessment does not move.
+    env.f.clock.set(at(9, 20));
+    env.f
+        .jobs
+        .retry(OWNER, env.f.topic, failed.id)
+        .await
+        .unwrap();
+    assert!(env.runner().run_next().await.unwrap());
+    assert_eq!(env.job(failed.id).status, JobStatus::Succeeded);
+    assert_eq!(env.assessment_row(lesson.id).1, ended);
+    assert_eq!(env.evidence_rows().len(), 2, "no row twice");
+    assert_eq!(env.skill("stops").level, lvl(3), "demoted once");
+}
+
+#[tokio::test]
+async fn the_integrated_problem_writes_no_evidence_and_decides_the_final_result() {
+    let partial = json!({"verdict": "partial", "feedback": "Rivedi.", "misconception": null,
+        "follow_up": null, "explained": false, "points_met": [0]})
+    .to_string();
+    let env = LessonEnv::new(vec![say(&partial)])
+        .await
+        .with_photo_skills()
+        .await;
+    let mut doc = assessment_doc();
+    doc["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|b| b["id"] != "q1");
+    for b in doc["blocks"].as_array_mut().unwrap() {
+        if b["id"] == "oa1" {
+            b["purpose"] = json!("integrated");
+            b.as_object_mut().unwrap().remove("skill");
+            b.as_object_mut().unwrap().remove("rubric");
+            b["rubric_points"] = json!(["Primo passo.", "Secondo passo."]);
+        }
+    }
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            domain::LessonKind::FinalAssessment,
+            None,
+            doc,
+            plan_json(),
+        )
+        .await;
+    env.send(
+        &lesson,
+        json!({"attempts": [{"block_id": "oa1", "attempt_number": 1, "answer": {"text": "risposta"}}]}),
+    )
+    .await;
+    assert!(env.evidence_rows().is_empty());
+    let job = env.run_job(&lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert!(env.evidence_rows().is_empty());
+    let result = env.assessment_row(lesson.id).0.unwrap();
+    assert_eq!(result.status, domain::AssessmentStatus::Failed);
+    assert_eq!(result.integrated_passed, Some(false));
+}
+
+#[tokio::test]
+async fn a_real_promotion_clears_the_estimate() {
+    let env = LessonEnv::new(vec![]).await.with_photo_skills().await;
+    env.edit_skill("stops", |s| {
+        s.estimated = true;
+        s.level = lvl(1);
+    })
+    .await;
+    let right = || attempt_of("q1", 1, json!({"option": "c"}), Some("correct"));
+    let first = env.store_lesson(skilled_doc()).await;
+    env.send(&first, right()).await;
+    assert_eq!(env.skill("stops").level, lvl(1));
+    assert!(env.skill("stops").estimated, "one pass promotes nothing");
+    // A day later, in another lesson.
+    env.f.clock.set(at(10, 16));
+    let second = env.store_lesson(skilled_doc()).await;
+    env.send(&second, right()).await;
+    let stops = env.skill("stops");
+    assert_eq!(stops.level, lvl(2));
+    assert!(!stops.estimated);
+}
+
+#[tokio::test]
+async fn a_first_diagnostic_does_not_lower_a_level_the_skill_already_holds() {
+    // A standard topic switched to socratic: level 2 with no diagnostic yet.
+    let env = LessonEnv::new(script(&["incorrect", "incorrect"], &[]))
+        .await
+        .with_photo_skills()
+        .await;
+    env.edit_skill("stops", |s| {
+        s.level = lvl(2);
+        s.peak_level = lvl(2);
+    })
+    .await;
+    let lesson = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&lesson).await.status, JobStatus::Succeeded);
+    let stops = env.skill("stops");
+    assert_eq!(
+        (stops.level, stops.peak_level, stops.estimated),
+        (lvl(2), lvl(2), false)
+    );
 }

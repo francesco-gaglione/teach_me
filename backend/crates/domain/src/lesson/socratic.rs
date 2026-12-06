@@ -239,12 +239,71 @@ pub fn check(
         ));
     }
     skill_rules(ctx, all, out);
+    if holds_only_questions(ctx) {
+        // Whatever the tutoring mode (§11.4).
+        only_questions(doc, out);
+    }
     if ctx.socratic {
         match &ctx.kind {
             SocraticLessonKind::Lesson => lesson(ctx, doc, all, out),
             SocraticLessonKind::Diagnostic(_) => diagnostic(ctx, all, out),
             SocraticLessonKind::BranchAssessment(_) => branch_assessment(ctx, all, out),
-            SocraticLessonKind::FinalAssessment => final_assessment(ctx, all, out),
+            SocraticLessonKind::FinalAssessment => final_assessment(ctx, doc, all, out),
+        }
+    }
+}
+
+/// `diagnostic`, `branch_assessment` and `final_assessment` lessons hold only
+/// a title and `open_answer` blocks, and are exempt from the
+/// `primary_source` and `ask_agent` rules (§11.4).
+#[must_use]
+pub fn holds_only_questions(ctx: &SocraticContext) -> bool {
+    ctx.kind != SocraticLessonKind::Lesson
+}
+
+const fn type_name(kind: &BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Heading { .. } => "heading",
+        BlockKind::Paragraph => "paragraph",
+        BlockKind::Callout => "callout",
+        BlockKind::Code => "code",
+        BlockKind::GlossaryTerm { .. } => "glossary_term",
+        BlockKind::QuizSingle { .. } => "quiz_single",
+        BlockKind::QuizMulti { .. } => "quiz_multi",
+        BlockKind::FillBlank { .. } => "fill_blank",
+        BlockKind::OrderSteps { .. } => "order_steps",
+        BlockKind::Flashcard { .. } => "flashcard",
+        BlockKind::OpenAnswer { .. } => "open_answer",
+        BlockKind::Checklist => "checklist",
+        BlockKind::Prediction => "prediction",
+        BlockKind::PrimarySource { .. } => "primary_source",
+        BlockKind::LessonLink { .. } => "lesson_link",
+        BlockKind::AskAgent => "ask_agent",
+        BlockKind::MissingComponent { .. } => "missing_component",
+        BlockKind::Diagram { .. } => "diagram",
+        BlockKind::Unknown | BlockKind::Malformed => "sconosciuto",
+    }
+}
+
+/// Only the title and `open_answer` blocks are allowed (§11.4). The title is
+/// the first block: its level is `first_block_not_title`'s business. Unknown
+/// and malformed blocks are already reported by their own codes.
+fn only_questions(doc: &LessonDocument, out: &mut Vec<LessonIssue>) {
+    for (i, b) in doc.blocks.iter().enumerate() {
+        let allowed = match &b.kind {
+            BlockKind::OpenAnswer { .. } | BlockKind::Unknown | BlockKind::Malformed => true,
+            BlockKind::Heading { .. } => i == 0,
+            _ => false,
+        };
+        if !allowed {
+            out.push(structure(
+                b.path.clone(),
+                format!(
+                    "Il blocco '{}' ({}) non è ammesso: questa lezione ha solo il titolo (heading di livello 1) e blocchi open_answer. Metti il contesto nel testo della domanda.",
+                    b.id,
+                    type_name(&b.kind)
+                ),
+            ));
         }
     }
 }
@@ -376,8 +435,8 @@ fn diagnostic(ctx: &SocraticContext, all: &[&Block], out: &mut Vec<LessonIssue>)
     // (and the prediction): the heading, primary_source and ask_agent that the
     // generic rules of §6 demand stay allowed.
     for b in all {
-        let wrong = is_exercise(b) && purpose_of(b) != Some(OpenAnswerPurpose::Diagnostic)
-            || matches!(b.kind, BlockKind::Prediction);
+        // Other block types are reported by `only_questions`.
+        let wrong = open_answer(b).is_some_and(|(p, _)| p != OpenAnswerPurpose::Diagnostic);
         if wrong {
             out.push(structure(
                 b.path.clone(),
@@ -505,7 +564,12 @@ fn branch_assessment(ctx: &SocraticContext, all: &[&Block], out: &mut Vec<Lesson
     }
 }
 
-fn final_assessment(ctx: &SocraticContext, all: &[&Block], out: &mut Vec<LessonIssue>) {
+fn final_assessment(
+    ctx: &SocraticContext,
+    doc: &LessonDocument,
+    all: &[&Block],
+    out: &mut Vec<LessonIssue>,
+) {
     // As for the branch assessment, other exercises are allowed (narrow
     // reading). The weakest skill is checked only for the branches that the
     // context gives one for; otherwise any skill of the branch will do.
@@ -561,6 +625,21 @@ fn final_assessment(ctx: &SocraticContext, all: &[&Block], out: &mut Vec<LessonI
             format!(
                 "La verifica finale ha esattamente una open_answer con purpose 'integrated' (trovate {}).",
                 integrated.len()
+            ),
+        ));
+    }
+    if let [only] = integrated.as_slice()
+        && doc
+            .blocks
+            .iter()
+            .rfind(|b| !matches!(b.kind, BlockKind::Unknown | BlockKind::Malformed))
+            .is_some_and(|last| last.path != only.path)
+    {
+        out.push(structure(
+            only.path.clone(),
+            format!(
+                "Il problema integrato '{}' deve essere l'ultimo blocco della verifica finale.",
+                only.id
             ),
         ));
     }

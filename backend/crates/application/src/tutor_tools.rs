@@ -777,7 +777,7 @@ impl TutorTools {
     }
 
     /// Same effect as `POST /topics/{id}/lessons` (`lessons.md` §12): the
-    /// admission rules live in [`LessonService::request_generation`], and in
+    /// admission rules live in [`LessonService::request_generation_on_path`], and in
     /// a socratic topic the guard of the endpoint runs first.
     async fn lesson_tool(
         &self,
@@ -812,7 +812,7 @@ impl TutorTools {
         // a lesson the learning path does not call for. Nothing is queued.
         match &self.next_step {
             Some(steps) => match steps.require_lesson_step(topic.user_id, topic_id).await {
-                Ok(()) => {}
+                Ok(_) => {}
                 Err(AppError::Conflict(ConflictReason::SkillsNotConfirmed)) => {
                     return Ok(self
                         .kit
@@ -833,7 +833,10 @@ impl TutorTools {
             }
             None => {}
         }
-        let (key, job_id) = match lessons.request_generation(topic.user_id, topic_id).await {
+        let (key, job_id) = match lessons
+            .request_generation_on_path(topic.user_id, topic_id)
+            .await
+        {
             Ok(job) => ("ok", job.id),
             Err(AppError::Conflict(ConflictReason::JobActive)) => {
                 match lessons.active_generation(topic.user_id, topic_id).await {
@@ -841,7 +844,10 @@ impl TutorTools {
                     // The job ended between the two reads: the slot is free
                     // now, so try once more. A second failure is not ours to
                     // resolve.
-                    Ok(None) => match lessons.request_generation(topic.user_id, topic_id).await {
+                    Ok(None) => match lessons
+                        .request_generation_on_path(topic.user_id, topic_id)
+                        .await
+                    {
                         Ok(job) => ("ok", job.id),
                         Err(e) => {
                             tracing::warn!(error = %e, "lesson request failed after a race retry");

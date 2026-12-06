@@ -1,6 +1,6 @@
 # Assessment lessons: diagnostic, branch assessment, final assessment
 
-> Screens of the lesson kinds `diagnostic`, `branch_assessment` and `final_assessment` (`lessons.md` §2 `Lesson.kind`; §5.1; §6; `skills.md` §7.4, §7.8; `sdui.md` §11.2 and v1.9 §11.4). They are `Lesson`s drawn by the lesson screen (`lesson.md`) with the differences below. The follow-up loop and the surprise check are in `../components/open_answer.md` (§S2-§S4); the prediction block is in `../components/prediction.md`. The path that leads here (the next-step card, chat or lesson `via`) is `next-step.md`. Spec text in English, UI strings in Italian. Points for the owner: the label "Open" with the number "decision N", collected in §11.
+> Screens of the lesson kinds `diagnostic`, `branch_assessment` and `final_assessment` (`lessons.md` §2 `Lesson.kind`; §5.1; §6; `skills.md` §7.4, §7.8; `sdui.md` §11.2 and v1.11 §11.4). They are `Lesson`s drawn by the lesson screen (`lesson.md`) with the differences below. The follow-up loop and the surprise check are in `../components/open_answer.md` (§S2-§S4); the prediction block is in `../components/prediction.md`. The path that leads here (the next-step card, chat or lesson `via`) is `next-step.md`. Spec text in English, UI strings in Italian. Points for the owner: the label "Open" with the number "decision N", collected in §11.
 
 ## 1. Didactic purpose and principles
 
@@ -13,7 +13,7 @@
 
 ## 2. Shared presentation: one question per step
 
-The three kinds contain only `open_answer` blocks (`sdui.md` v1.9 §11.4), no `heading`, so the section model of `lesson.md` §2 would give **one long section**. The app therefore applies a **paged presentation** to `Lesson.kind ≠ lesson` (local rule, no contract change):
+The three kinds contain a level-1 title as first block, then only `open_answer` blocks (`sdui.md` v1.11 §11.4; no other heading), so the section model of `lesson.md` §2 would give **one long section**. The app therefore applies a **paged presentation** to `Lesson.kind ≠ lesson` (local rule, no contract change):
 
 - **Step 0, «Introduzione»**: an app-drawn intro panel (copy per kind, §3-§5) + primary button «Inizia» (56 dp). Not part of the document. Shown whenever the lesson is opened with no answer yet; skipped when resuming.
 - **Steps 1..N**: each `open_answer` block is its own *virtual section*, in document order, revealed with «Avanti» exactly like a section (`sectionReveal`, `lesson.md` §2); the previous step stays above and can be re-read by scrolling, but its field is read-only (one attempt only).
@@ -185,7 +185,7 @@ Show `difficulty`, the skill name or a hint during the questions; show any verdi
 
 ## 10. Rules for the Generator (handed to llm-engineer)
 
-- **Diagnostic**: order the blocks by ascending difficulty across the branch (all «medium» questions of the branch before the «hard» ones, skills in `position` order inside each group) so that the intro sentence is true and the person warms up; no `heading` and no other block (validator); questions self-contained, answerable in 2-4 sentences, `max_chars` 300-600; no question that is answered by the previous one (they are one-attempt, independent). Never mention the difficulty in the text.
+- **Diagnostic**: order the blocks by ascending difficulty across the branch (all «medium» questions of the branch before the «hard» ones, skills in `position` order inside each group) so that the intro sentence is true and the person warms up; a level-1 title as first block, then only `open_answer` blocks, no other heading (validator, `sdui.md` v1.11 §11.4); questions self-contained, answerable in 2-4 sentences, `max_chars` 300-600; no question that is answered by the previous one (they are one-attempt, independent). Never mention the difficulty in the text.
 - **Branch assessment**: one question per skill of the branch, in `position` order; each independent of the others; self-contained (code in its own `code` field).
 - **Final assessment**: the branch questions first (weakest skill of each branch), the integrated problem **last**; the problem needs at least two skills and states what to produce (a plan, a short program, a diagnosis) without naming the skills; its `max_chars` 600-1500 (the answer length); its `question` ≤ 400 characters (`sdui.md` §4); the context of the scenario goes **in the question** (no `paragraph` or other block: the validator rejects anything but `open_answer` in a `final_assessment`, `sdui.md` §11.4), and code in the `open_answer` `code` field (`sdui.md` §4.1). `rubric_points` 2-6 observable steps.
 - All: **no glossary markers (`[[ ]]`)** in the question text (a definition is a cue; the app renders markers as usual so that nothing differs from practice); the same register and the same instruction line as a practice question; no «attenzione, questa è la verifica» in the text; no hint; no question whose wording contains the answer of another question of the same lesson.

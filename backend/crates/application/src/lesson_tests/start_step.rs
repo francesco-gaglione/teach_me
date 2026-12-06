@@ -84,6 +84,16 @@ async fn start_with(scripts: Vec<Vec<Step>>) -> Start {
         sessions.clone(),
         env.f.clock.clone(),
     );
+    let mut env = env;
+    // The path of a socratic topic: the generation resolves it as production,
+    // with the surprise check picker wired.
+    env.f.repo.0.lock().unwrap().topics[0].tutoring_mode = TopicMode::Socratic;
+    env.surprise = Some(Arc::new(crate::SurpriseChecks::new(
+        repo.clone(),
+        repo.clone(),
+        env.skill_evidence(),
+        env.f.clock.clone(),
+    )));
     let s = Start {
         env,
         starter,
@@ -151,6 +161,46 @@ impl Start {
                 .await
                 .unwrap();
         }
+    }
+
+    /// The first skill's recheck is due: the step becomes a `recheck`.
+    async fn set_recheck_due(&self) {
+        let branches = self
+            .env
+            .f
+            .repo
+            .branches(USER, self.env.f.topic)
+            .await
+            .unwrap();
+        let mut skill = branches[0].skills[0].clone();
+        skill.recheck_due_at =
+            Some(domain::Clock::now(&*self.env.f.clock) - time::Duration::hours(1));
+        self.env
+            .f
+            .repo
+            .update_skill(USER, self.env.f.topic, &skill)
+            .await
+            .unwrap();
+    }
+
+    /// The only job of the topic, as it was queued.
+    fn queued_job(&self) -> Job {
+        let s = self.env.f.repo.0.lock().unwrap();
+        let mut jobs = s
+            .jobs
+            .iter()
+            .filter(|j| j.kind == JobKind::LessonGeneration);
+        let job = jobs.next().expect("a generation job").clone();
+        assert!(jobs.next().is_none(), "one generation job");
+        job
+    }
+
+    fn spec_of(job: &Job) -> (domain::LessonKind, Option<String>) {
+        let spec = job.lesson_spec.as_ref().expect("a lesson spec");
+        (
+            spec.kind(),
+            spec.branch_key().map(|k| k.as_str().to_owned()),
+        )
     }
 
     async fn retire_all(&self) {
@@ -256,8 +306,8 @@ async fn check_3_standard_mode_accepts_only_an_unlocked_final_assessment() {
     let fin = || action(NextStepKind::FinalAssessment, None, Some(CheckVia::Chat));
     let e = s.refusal(fin()).await;
     assert!(is_conflict(&e, ConflictReason::AssessmentLocked), "{e:?}");
-    // Unlocked: the flow is not built yet (check 6), and no branch needs to
-    // be passed in standard mode.
+    // Unlocked, no branch needs to be passed in standard mode; the chat mode
+    // is not built yet (check 6).
     s.levels(4).await;
     let e = s.refusal(fin()).await;
     assert!(matches!(e, AppError::NotImplemented), "{e:?}");
@@ -293,9 +343,9 @@ async fn check_4_socratic_refuses_what_is_not_the_next_step() {
 #[tokio::test]
 async fn check_5_a_step_with_a_lesson_to_open_is_a_conflict() {
     let s = start().await;
-    // Any unfinished lesson of the topic is the lesson step's (interim rule).
+    // The unfinished lesson of the step's kind and branch is the one to open.
     s.env
-        .store_lesson_in(TopicMode::Socratic, lesson_doc(), plan_json())
+        .store_open_lesson(domain::LessonKind::Lesson, Some("main"))
         .await;
     let e = s.refusal(lesson_action()).await;
     assert!(is_conflict(&e, ConflictReason::StepInProgress), "{e:?}");
@@ -303,16 +353,35 @@ async fn check_5_a_step_with_a_lesson_to_open_is_a_conflict() {
 }
 
 #[tokio::test]
-async fn check_6_other_kinds_that_pass_every_check_are_not_implemented() {
+async fn check_6_assessments_in_chat_and_a_recheck_as_a_lesson_are_not_implemented() {
+    // In chat the diagnostic and the recheck open a session (below); the
+    // assessments stay 501 until issue #40.
     let s = start().await;
-    s.set_branch(BranchStatus::NotStarted).await;
-    // A diagnostic as a lesson (issue #15), or with no `via`.
-    for via in [Some(CheckVia::Lesson), None] {
-        let e = s
-            .refusal(action(NextStepKind::Diagnostic, Some("main"), via))
-            .await;
-        assert!(matches!(e, AppError::NotImplemented), "{e:?}");
-    }
+    s.levels(4).await;
+    s.set_branch(BranchStatus::AssessmentReady).await;
+    let e = s
+        .refusal(action(
+            NextStepKind::BranchAssessment,
+            Some("main"),
+            Some(CheckVia::Chat),
+        ))
+        .await;
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+    assert_eq!(s.jobs_of_generation(), 0);
+    assert_eq!(s.last_via(), None);
+    // A recheck is a chat-only step: with no `via` (a lesson) it is 501.
+    let s = start().await;
+    s.set_recheck_due().await;
+    let step = s.steps.next(USER, s.env.f.topic).await.unwrap();
+    assert_eq!(step.kind, NextStepKind::Recheck);
+    let e = s
+        .refusal(RequestedAction {
+            kind: NextStepKind::Recheck,
+            branch_key: step.branch_key.clone(),
+            via: None,
+        })
+        .await;
+    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
     assert_eq!(s.jobs_of_generation(), 0);
     assert_eq!(s.last_via(), None);
     assert_eq!(s.stored_sessions().len(), 0);
@@ -496,7 +565,7 @@ async fn the_checks_run_in_the_order_of_the_contract() {
     // 4 before 5: a lesson to open and a mode the step does not offer.
     let s = start().await;
     s.env
-        .store_lesson_in(TopicMode::Socratic, lesson_doc(), plan_json())
+        .store_open_lesson(domain::LessonKind::Lesson, Some("main"))
         .await;
     let e = s
         .refusal(action(
@@ -507,7 +576,7 @@ async fn the_checks_run_in_the_order_of_the_contract() {
         .await;
     assert!(is_conflict(&e, ConflictReason::NotNextStep), "{e:?}");
 
-    // 3 before 6: standard mode and a kind that would be `501`.
+    // 3 before 6: standard mode and a kind that is not the final assessment.
     let s = start().await;
     s.standard();
     let e = s
@@ -515,10 +584,10 @@ async fn the_checks_run_in_the_order_of_the_contract() {
         .await;
     assert!(is_conflict(&e, ConflictReason::AssessmentLocked), "{e:?}");
 
-    // 4 before 6: a diagnostic that would be `501` is not the lesson step.
+    // 4 before 6: a diagnostic is not the lesson step.
     let s = start().await;
     s.env
-        .store_lesson_in(TopicMode::Socratic, lesson_doc(), plan_json())
+        .store_open_lesson(domain::LessonKind::Lesson, Some("main"))
         .await;
     let e = s
         .refusal(action(NextStepKind::Diagnostic, Some("main"), None))
@@ -587,10 +656,100 @@ async fn the_lesson_request_guard_follows_the_mode_and_the_step() {
     assert!(matches!(e, AppError::NotFound), "{e:?}");
 }
 
+// ----------------------------------------------- kinds and generation
+
 #[tokio::test]
-async fn a_lesson_started_on_a_socratic_topic_is_stored_as_socratic() {
+async fn each_kind_queues_a_generation_job_with_its_kind_and_the_steps_branch() {
+    use domain::LessonKind::{BranchAssessment, Diagnostic, FinalAssessment, Lesson};
+    // (kind, skill level, branch status, branch sent, expected spec)
+    let cases = [
+        (
+            NextStepKind::Lesson,
+            1,
+            BranchStatus::Learning,
+            Some("main"),
+            Lesson,
+            Some("main"),
+        ),
+        (
+            NextStepKind::Diagnostic,
+            0,
+            BranchStatus::NotStarted,
+            Some("main"),
+            Diagnostic,
+            Some("main"),
+        ),
+        (
+            NextStepKind::BranchAssessment,
+            4,
+            BranchStatus::AssessmentReady,
+            Some("main"),
+            BranchAssessment,
+            Some("main"),
+        ),
+        (
+            NextStepKind::FinalAssessment,
+            4,
+            BranchStatus::Passed,
+            None,
+            FinalAssessment,
+            None,
+        ),
+    ];
+    for (step, level, status, sent, kind, branch) in cases {
+        for via in [Some(CheckVia::Lesson), None] {
+            let s = start().await;
+            s.levels(level).await;
+            s.set_branch(status).await;
+            let StartOutcome::Lesson(job) = s.go(action(step, sent, via)).await.unwrap() else {
+                panic!("a lesson start must answer with a job");
+            };
+            assert_eq!(job.status, JobStatus::Queued);
+            assert_eq!(s.queued_job().id, job.id);
+            assert_eq!(
+                Start::spec_of(&job),
+                (kind, branch.map(str::to_owned)),
+                "{step:?} via {via:?}"
+            );
+            assert_eq!(s.last_via(), Some(CheckVia::Lesson));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_standard_final_assessment_is_a_final_assessment_job_with_no_branch() {
+    // A branch sent by the client is not the final assessment's.
+    for sent in [None, Some("main")] {
+        let s = start().await;
+        s.standard();
+        s.levels(4).await;
+        let StartOutcome::Lesson(job) = s
+            .go(action(
+                NextStepKind::FinalAssessment,
+                sent,
+                Some(CheckVia::Lesson),
+            ))
+            .await
+            .unwrap()
+        else {
+            panic!("a lesson start must answer with a job");
+        };
+        assert_eq!(
+            Start::spec_of(&job),
+            (domain::LessonKind::FinalAssessment, None),
+            "{sent:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_started_lesson_is_generated_as_a_socratic_one_and_stored_with_its_branch_and_skills() {
     let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
-    let s = start_with(vec![say(&plan.to_string()), say(&lesson_doc().to_string())]).await;
+    let s = start_with(vec![
+        say(&plan.to_string()),
+        say(&socratic_doc(Some("stop")).to_string()),
+    ])
+    .await;
     let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
         panic!("a lesson start must answer with a job");
     };
@@ -600,5 +759,418 @@ async fn a_lesson_started_on_a_socratic_topic_is_stored_as_socratic() {
     let Some(JobResult::LessonGeneration { lesson_id, .. }) = job.result else {
         panic!("no lesson in {job:?}");
     };
-    assert_eq!(s.env.lesson(lesson_id).tutoring_mode, TopicMode::Socratic);
+    let lesson = s.env.lesson(lesson_id);
+    assert_eq!(lesson.tutoring_mode, TopicMode::Socratic);
+    assert_eq!(lesson.kind, domain::LessonKind::Lesson);
+    assert_eq!(lesson.branch_key, Some(key("main")));
+    assert_eq!(lesson.skill_keys, vec![key("stop")]);
+    // The Generator was told the mode, with no surprise check (no skill is
+    // at level 2 yet).
+    {
+        let calls = s.env.f.llm.requests.lock().unwrap();
+        let context = &calls[1].system[1].text;
+        assert!(
+            context.contains("Modalità: socratic\nControllo a sorpresa: nessuno."),
+            "{context}"
+        );
+    }
+    // And the lesson is now the step's lesson to open.
+    let step = s.steps.next(USER, s.env.f.topic).await.unwrap();
+    assert_eq!(step.lesson_id, Some(lesson_id));
+}
+
+#[tokio::test]
+async fn a_socratic_lesson_that_breaks_the_socratic_rules_fails_validation() {
+    // `lesson_doc()` has no prediction block.
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let bad = lesson_doc().to_string();
+    let s = start_with(vec![
+        say(&plan.to_string()),
+        say(&bad),
+        say(&bad),
+        say(&bad),
+    ])
+    .await;
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, domain::JobErrorCode::InvalidOutput);
+    assert_eq!(s.env.lesson_rows(), 0);
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    assert!(
+        format!("{:?}", calls[2].messages).contains("socratic_structure"),
+        "{:?}",
+        calls[2].messages
+    );
+}
+
+#[tokio::test]
+async fn the_surprise_check_is_picked_for_the_job_and_checked_by_the_validator() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    // The surprise skill is the highest level, then the first by position.
+    let wrong = {
+        let mut d = socratic_doc(Some("stop"));
+        let blocks = d["blocks"].as_array_mut().unwrap();
+        let oa = blocks
+            .iter_mut()
+            .find(|b| b["type"] == "open_answer")
+            .unwrap();
+        oa["purpose"] = json!("surprise_check");
+        oa["skill"] = json!("iso");
+        d
+    };
+    let right = {
+        let mut d = wrong.clone();
+        let oa = d["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|b| b["type"] == "open_answer")
+            .unwrap();
+        oa["skill"] = json!("stop");
+        d
+    };
+    let s = start_with(vec![
+        say(&plan.to_string()),
+        say(&wrong.to_string()),
+        say(&right.to_string()),
+    ])
+    .await;
+    s.levels(2).await;
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    // The Generator and its repair saw the same pick; the wrong skill was
+    // refused and the right one accepted.
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("Controllo a sorpresa: skill [stop] Abilità stop, probe: "),
+        "{context}"
+    );
+    assert_eq!(calls[2].trace_label, "generator.repair");
+    assert!(
+        format!("{:?}", calls[2].messages).contains("surprise_check"),
+        "{:?}",
+        calls[2].messages
+    );
+    assert_eq!(calls.len(), 3);
+}
+
+#[tokio::test]
+async fn a_surprise_skill_missing_from_the_tree_means_no_surprise_check_and_the_job_succeeds() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let mut s = start_with(vec![
+        say(&plan.to_string()),
+        say(&socratic_doc(Some("stop")).to_string()),
+    ])
+    .await;
+    // The picker reads another map than the brief does, as when the map
+    // changes between the pick and the brief: its only candidates are skills
+    // the topic's tree does not have.
+    let other = Arc::new(crate::fakes::MemRepo::default());
+    let title = domain::TopicTitle::parse("Fotografia").unwrap();
+    let draft = |k: &str| domain::SkillDraft {
+        key: k.into(),
+        name: format!("Abilità {k}"),
+        description: "d".into(),
+    };
+    let ghost =
+        domain::SkillTree::flat(&title, ["g1", "g2", "g3", "g4"].map(draft).to_vec()).unwrap();
+    other.0.lock().unwrap().topics = s.env.f.repo.0.lock().unwrap().topics.clone();
+    other
+        .replace_tree(USER, s.env.f.topic, ghost.branches())
+        .await
+        .unwrap();
+    for mut skill in ghost.branches().iter().flat_map(|b| b.skills.clone()) {
+        skill.level = SkillLevel::new(2).unwrap();
+        skill.peak_level = skill.level;
+        other
+            .update_skill(USER, s.env.f.topic, &skill)
+            .await
+            .unwrap();
+    }
+    let checks = Arc::new(crate::SurpriseChecks::new(
+        other.clone(),
+        other,
+        s.env.skill_evidence(),
+        s.env.f.clock.clone(),
+    ));
+    // The picker does choose a ghost skill for this topic: the "none" below
+    // comes from the skill being gone, not from the picker finding nothing.
+    let topic = s.env.f.repo.0.lock().unwrap().topics[0].clone();
+    let picked = checks
+        .pick_for_lesson(USER, &topic)
+        .await
+        .unwrap()
+        .expect("the picker finds a candidate");
+    assert!(picked.skill_key.as_str().starts_with('g'), "{picked:?}");
+    s.env.surprise = Some(checks);
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap() else {
+        panic!("a lesson start must answer with a job");
+    };
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("Controllo a sorpresa: nessuno."),
+        "{context}"
+    );
+}
+
+#[tokio::test]
+async fn a_diagnostic_reaches_the_generator_with_its_kind_and_is_stored_with_it() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let doc = diagnostic_doc(&["stop", "tempo", "diaframma", "iso"]);
+    let s = start_with(vec![say(&plan.to_string()), say(&doc.to_string())]).await;
+    s.levels(0).await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let StartOutcome::Lesson(job) = s
+        .go(action(NextStepKind::Diagnostic, Some("main"), None))
+        .await
+        .unwrap()
+    else {
+        panic!("a lesson start must answer with a job");
+    };
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let Some(JobResult::LessonGeneration { lesson_id, .. }) = job.result else {
+        panic!("no lesson in {job:?}");
+    };
+    let lesson = s.env.lesson(lesson_id);
+    assert_eq!(lesson.kind, domain::LessonKind::Diagnostic);
+    assert_eq!(lesson.branch_key, Some(key("main")));
+    assert_eq!(
+        lesson.skill_keys,
+        ["stop", "tempo", "diaframma", "iso"].map(key).to_vec()
+    );
+    let context = s.env.f.llm.requests.lock().unwrap()[1].system[1]
+        .text
+        .clone();
+    assert!(
+        context.contains("\n\n## Tipo di lezione\nTipo: diagnostic\nRamo: [main]"),
+        "{context}"
+    );
+    let step = s.steps.next(USER, s.env.f.topic).await.unwrap();
+    assert_eq!(
+        (step.kind, step.lesson_id),
+        (NextStepKind::Diagnostic, Some(lesson_id))
+    );
+}
+
+#[tokio::test]
+async fn the_final_assessment_gets_the_weakest_skill_of_each_branch() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    // The document is not a valid assessment: only the Generator's context
+    // is read.
+    let bad = lesson_doc().to_string();
+    let s = start_with(vec![
+        say(&plan.to_string()),
+        say(&bad),
+        say(&bad),
+        say(&bad),
+    ])
+    .await;
+    s.levels(4).await;
+    // Lowest level wins, the first by position on a tie: tempo.
+    let branches = s.env.f.repo.branches(USER, s.env.f.topic).await.unwrap();
+    for mut skill in branches.into_iter().flat_map(|b| b.skills) {
+        if ["stop", "iso"].contains(&skill.key.as_str()) {
+            skill.level = SkillLevel::new(5).unwrap();
+            skill.peak_level = skill.level;
+            s.env
+                .f
+                .repo
+                .update_skill(USER, s.env.f.topic, &skill)
+                .await
+                .unwrap();
+        }
+    }
+    s.set_branch(BranchStatus::Passed).await;
+    s.go(action(NextStepKind::FinalAssessment, None, None))
+        .await
+        .unwrap();
+    assert!(s.env.runner().run_next().await.unwrap());
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(context.contains("Tipo: final_assessment"), "{context}");
+    assert!(
+        context.contains("- Ramo [main] Fotografia: [tempo] Abilità tempo:"),
+        "{context}"
+    );
+}
+
+#[tokio::test]
+async fn a_standard_topic_with_a_tree_gets_the_skill_rules() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    // `lesson_doc()`'s exercises name no skill.
+    let bad = lesson_doc().to_string();
+    let s = start_with(vec![
+        say(&plan.to_string()),
+        say(&bad),
+        say(&bad),
+        say(&bad),
+    ])
+    .await;
+    s.standard();
+    let job = s
+        .env
+        .lessons()
+        .request_generation(USER, s.env.f.topic)
+        .await
+        .unwrap();
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, domain::JobErrorCode::InvalidOutput);
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    assert!(
+        format!("{:?}", calls[2].messages).contains("skill_missing"),
+        "{:?}",
+        calls[2].messages
+    );
+}
+
+#[tokio::test]
+async fn a_lesson_requested_outside_start_takes_the_lesson_steps_branch() {
+    let s = start().await;
+    let lessons = s.env.lessons().with_next_step(s.steps.clone());
+    let job = lessons
+        .request_generation_on_path(USER, s.env.f.topic)
+        .await
+        .unwrap();
+    assert_eq!(
+        Start::spec_of(&job),
+        (domain::LessonKind::Lesson, Some("main".to_owned()))
+    );
+    // Not a lesson step: branchless, as before.
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let lessons = s.env.lessons().with_next_step(s.steps.clone());
+    let job = lessons
+        .request_generation_on_path(USER, s.env.f.topic)
+        .await
+        .unwrap();
+    assert_eq!(Start::spec_of(&job), (domain::LessonKind::Lesson, None));
+}
+
+#[tokio::test]
+async fn a_standard_final_assessment_in_progress_is_a_conflict() {
+    let s = start().await;
+    s.standard();
+    s.levels(4).await;
+    s.env
+        .store_open_lesson(domain::LessonKind::FinalAssessment, None)
+        .await;
+    let e = s
+        .refusal(action(
+            NextStepKind::FinalAssessment,
+            None,
+            Some(CheckVia::Lesson),
+        ))
+        .await;
+    assert!(is_conflict(&e, ConflictReason::StepInProgress), "{e:?}");
+    assert_eq!(s.jobs_of_generation(), 0);
+}
+
+impl Start {
+    /// A finished assessment lesson with a stored result that ended `ended`.
+    async fn assessment_result(
+        &self,
+        kind: domain::LessonKind,
+        status: domain::AssessmentStatus,
+        ended: time::OffsetDateTime,
+    ) {
+        let branch = (kind == domain::LessonKind::BranchAssessment).then_some("main");
+        let lesson = self.env.store_open_lesson(kind, branch).await;
+        self.env
+            .f
+            .repo
+            .0
+            .lock()
+            .unwrap()
+            .lessons
+            .last_mut()
+            .unwrap()
+            .lesson
+            .status = domain::LessonStatus::Completed;
+        let result = domain::AssessmentResult {
+            status,
+            failed_skill_keys: vec![],
+            integrated_passed: None,
+        };
+        assert!(
+            LessonRepository::set_assessment_result(&*self.env.f.repo, lesson.id, &result, ended)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_branch_assessment_is_refused_in_its_cooldown_and_accepted_at_exactly_24_hours() {
+    let s = start().await;
+    s.levels(4).await;
+    let now = datetime!(2026-11-30 10:00:00 UTC);
+    s.env.f.clock.set(now);
+    s.assessment_result(
+        domain::LessonKind::BranchAssessment,
+        domain::AssessmentStatus::Failed,
+        now - time::Duration::hours(23) - time::Duration::minutes(59),
+    )
+    .await;
+    let e = s
+        .refusal(action(
+            NextStepKind::BranchAssessment,
+            Some("main"),
+            Some(CheckVia::Lesson),
+        ))
+        .await;
+    assert!(is_conflict(&e, ConflictReason::NotNextStep), "{e:?}");
+
+    s.env.f.clock.set(now + time::Duration::minutes(1));
+    let started = s
+        .starter
+        .start(
+            USER,
+            s.env.f.topic,
+            action(
+                NextStepKind::BranchAssessment,
+                Some("main"),
+                Some(CheckVia::Lesson),
+            ),
+        )
+        .await;
+    assert!(started.is_ok(), "{started:?}");
+}
+
+#[tokio::test]
+async fn a_standard_final_assessment_is_refused_in_its_cooldown_and_accepted_at_exactly_24_hours() {
+    let s = start().await;
+    s.standard();
+    s.levels(4).await;
+    let now = datetime!(2026-11-30 10:00:00 UTC);
+    s.env.f.clock.set(now);
+    s.assessment_result(
+        domain::LessonKind::FinalAssessment,
+        domain::AssessmentStatus::Failed,
+        now - time::Duration::hours(2),
+    )
+    .await;
+    let final_action = || action(NextStepKind::FinalAssessment, None, Some(CheckVia::Lesson));
+    let e = s.refusal(final_action()).await;
+    assert!(is_conflict(&e, ConflictReason::AssessmentLocked), "{e:?}");
+
+    s.env.f.clock.set(now + time::Duration::hours(22));
+    let started = s.starter.start(USER, s.env.f.topic, final_action()).await;
+    assert!(started.is_ok(), "{started:?}");
 }

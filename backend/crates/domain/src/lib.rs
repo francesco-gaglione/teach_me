@@ -1,5 +1,6 @@
 //! Domain layer: entities, rules and ports. No framework dependencies.
 
+pub mod assessing;
 pub mod audio;
 pub mod backfill;
 pub mod chat;
@@ -30,6 +31,10 @@ pub mod tutor_session;
 pub mod user;
 pub mod validation;
 
+pub use assessing::{
+    apply_placement, assessment_outcome, failed_assessments, final_assessment_passed,
+    lesson_placement,
+};
 pub use audio::{
     AudioRequest, BlockAudioState, CLIP_MAX_IDLE, Clip, EngineInfo, GRANT_REFRESH, QueuedAudio,
     SpeechError, SynthesizedClip, Voice, clip_key, text_hash,
@@ -64,25 +69,26 @@ pub use ids::{
 };
 pub use job::{
     Job, JobCursor, JobError, JobErrorCode, JobKind, JobProgress, JobResult, JobRuleError,
-    JobStatus, UnknownJobValue,
+    JobStatus, LessonSpec, LessonSpecError, UnknownJobValue,
 };
 pub use language::{ContentLanguage, UnknownContentLanguage};
 pub use learning::{
-    Answer, Attempt, AttemptRuleError, COMPONENT_REQUEST_EXAMPLES, CardDraft, CardKind, CardOrigin,
-    CardSchedule, CardStatus, CardTarget, CardVotes, CompletionSave, CompletionSummary,
-    ComponentRequest, ComponentRequestCursor, ComponentRequestDraft, ComponentRequestExample,
-    ComponentRequestGroup, DueCursor, DueStats, DueTopic, Exercise, ExerciseKind,
-    FEEDBACK_MAX_CHARS, FIRST_REVIEW_DELAY, FollowUp, GeneratedLesson, GlossaryTerm, Grade,
-    InProgressCursor, InProgressLesson, LearningRecord, Lesson, LessonCursor, LessonExercises,
-    LessonMeta, LessonOutputs, LessonQualityWarning, LessonStatus, MISCONCEPTION_MAX_CHARS,
-    MemoryBasis, MemoryValues, NewCard, NewRecord, OptimizationAttempt, OptimizationOutcome,
-    Outcome, Rating, RatingIntervals, RecordCursor, RecordDraft, RecordKind, RecordStatus,
-    RecorderContext, RecorderDraft, ReviewCard, ReviewEvent, ReviewItem, ReviewLog, ReviewSample,
-    ReviewState, SECONDS_PER_CARD, SOCRATIC_MAX_ATTEMPTS, SchedulerParameters, StoredLesson,
-    SuspendedCursor, Suspension, SuspensionReason, TermCursor, TermDraft, TermUpsert, UNDO_WINDOW,
-    UnknownLearningValue, UserWeights, Verdict, VoteRecord, component_request_drafts,
-    derive_flashcard_outcome, estimated_minutes, has_passed_attempt, is_to_consolidate,
-    term_sort_key, validate_recorder,
+    Answer, AssessmentLesson, AssessmentResult, AssessmentStatus, Attempt, AttemptRuleError,
+    COMPONENT_REQUEST_EXAMPLES, CardDraft, CardKind, CardOrigin, CardSchedule, CardStatus,
+    CardTarget, CardVotes, CompletionSave, CompletionSummary, ComponentRequest,
+    ComponentRequestCursor, ComponentRequestDraft, ComponentRequestExample, ComponentRequestGroup,
+    DueCursor, DueStats, DueTopic, Exercise, ExerciseKind, FEEDBACK_MAX_CHARS, FIRST_REVIEW_DELAY,
+    FollowUp, GeneratedLesson, GlossaryTerm, Grade, InProgressCursor, InProgressLesson,
+    LearningRecord, Lesson, LessonCursor, LessonExercises, LessonKind, LessonMeta, LessonOutputs,
+    LessonQualityWarning, LessonStatus, MISCONCEPTION_MAX_CHARS, MemoryBasis, MemoryValues,
+    NewCard, NewRecord, OptimizationAttempt, OptimizationOutcome, Outcome, Rating, RatingIntervals,
+    RecordCursor, RecordDraft, RecordKind, RecordStatus, RecorderContext, RecorderDraft,
+    ReviewCard, ReviewEvent, ReviewItem, ReviewLog, ReviewSample, ReviewState, SECONDS_PER_CARD,
+    SOCRATIC_MAX_ATTEMPTS, SchedulerParameters, StoredLesson, SuspendedCursor, Suspension,
+    SuspensionReason, TermCursor, TermDraft, TermUpsert, UNDO_WINDOW, UnknownLearningValue,
+    UserWeights, Verdict, VoteRecord, component_request_drafts, derive_flashcard_outcome,
+    estimated_minutes, has_passed_attempt, is_to_consolidate, term_sort_key,
+    validate_record_skills, validate_recorder,
 };
 pub use lesson::{
     BLOCK_TYPES, Highlight, HighlightColor, HighlightDraft, HighlightIssue, HighlightTargets,
@@ -99,8 +105,8 @@ pub use mission::{
 };
 pub use next_step::{
     ActionRefusal, AssessmentScope, FailedAssessment, FinalAvailability, NextStep, NextStepInput,
-    NextStepKind, NextStepReason, NoActiveSkills, OpenLesson, OpenLessonKind, RequestedAction,
-    check_action, final_availability, next_step,
+    NextStepKind, NextStepReason, NoActiveSkills, OpenLesson, RequestedAction, check_action,
+    final_availability, next_step,
 };
 pub use pagination::{Page, PageRequest};
 pub use placement::{

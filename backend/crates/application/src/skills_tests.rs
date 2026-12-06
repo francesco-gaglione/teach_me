@@ -20,6 +20,7 @@ struct Fixture {
     skills: SkillService,
     topics: TopicService,
     topic: TopicId,
+    clock: Arc<TestClock>,
 }
 
 async fn fixture() -> Fixture {
@@ -48,13 +49,15 @@ async fn fixture() -> Fixture {
         .await
         .unwrap()
         .id;
-    let skills = SkillService::new(repo.clone(), repo.clone(), events.clone(), clock);
+    let skills = SkillService::new(repo.clone(), repo.clone(), events.clone(), clock.clone())
+        .with_assessments(repo.clone());
     Fixture {
         repo,
         events,
         skills,
         topics,
         topic,
+        clock,
     }
 }
 
@@ -816,4 +819,122 @@ async fn a_completed_socratic_topic_does_not_offer_the_final_assessment() {
         .unwrap();
     let map = f.skills.map(USER, f.topic).await.unwrap();
     assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+}
+
+// ----------------------------------------------------- stored assessments
+
+impl Fixture {
+    /// A finished final assessment with a stored result.
+    async fn final_assessment(
+        &self,
+        status: domain::AssessmentStatus,
+        ended: time::OffsetDateTime,
+    ) {
+        let job = domain::JobId::new(uuid::Uuid::from_u128(
+            900 + u128::from(ended.unix_timestamp().unsigned_abs()),
+        ));
+        let new = domain::GeneratedLesson {
+            quality_warnings: vec![],
+            id: domain::LessonId::new(uuid::Uuid::from_u128(job.as_uuid().as_u128() + 1)),
+            topic_id: self.topic,
+            job_id: job,
+            meta: domain::LessonMeta {
+                title: "L".into(),
+                objective: "o".into(),
+                estimated_minutes: 5,
+                catalog_version: 1,
+            },
+            mission_version: 1,
+            tutoring_mode: TopicMode::Socratic,
+            kind: domain::LessonKind::FinalAssessment,
+            branch_key: None,
+            skill_keys: vec![],
+            document: serde_json::json!({}),
+            plan: serde_json::json!({}),
+            component_requests: vec![],
+            created_at: ended,
+        };
+        let lesson = domain::LessonRepository::insert_generated(&*self.repo, &new)
+            .await
+            .unwrap();
+        let result = domain::AssessmentResult {
+            status,
+            failed_skill_keys: vec![],
+            integrated_passed: None,
+        };
+        assert!(
+            domain::LessonRepository::set_assessment_result(&*self.repo, lesson.id, &result, ended)
+                .await
+                .unwrap()
+        );
+    }
+
+    /// A socratic topic whose branch is passed and every skill at target.
+    async fn ready_for_the_final(&self) {
+        self.store(&flat_tree(), SkillsState::Confirmed).await;
+        self.repo
+            .set_branch_status(
+                USER,
+                self.topic,
+                &SkillKey::parse("main").unwrap(),
+                BranchStatus::Passed,
+            )
+            .await
+            .unwrap();
+        for k in ["a", "b", "c", "d"] {
+            self.set_level(k, 4).await;
+        }
+        self.topics
+            .update(
+                USER,
+                self.topic,
+                UpdateTopic {
+                    tutoring_mode: Some("socratic".to_owned()),
+                    ..UpdateTopic::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_final_assessment_cools_down_for_24_hours_then_is_available() {
+    let f = fixture().await;
+    f.ready_for_the_final().await;
+    let ended = datetime!(2026-11-08 12:00:00 UTC);
+    f.final_assessment(domain::AssessmentStatus::Failed, ended)
+        .await;
+
+    f.clock
+        .set(ended + time::Duration::hours(23) + time::Duration::minutes(59));
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Cooldown);
+    assert_eq!(
+        map.final_assessment_available_at,
+        Some(ended + time::Duration::hours(24))
+    );
+    // At exactly 24 hours the assessment is available again.
+    f.clock.set(ended + time::Duration::hours(24));
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Available);
+    assert_eq!(map.final_assessment_available_at, None);
+}
+
+#[tokio::test]
+async fn a_passed_final_assessment_stays_passed_even_if_a_skill_is_demoted() {
+    let f = fixture().await;
+    f.ready_for_the_final().await;
+    let ended = datetime!(2026-11-08 12:00:00 UTC);
+    f.final_assessment(domain::AssessmentStatus::Passed, ended)
+        .await;
+    assert_eq!(
+        f.skills.map(USER, f.topic).await.unwrap().final_assessment,
+        FinalAssessmentStatus::Passed
+    );
+    f.set_level("a", 2).await;
+    let map = f.skills.map(USER, f.topic).await.unwrap();
+    assert_eq!(map.final_assessment, FinalAssessmentStatus::Passed);
+    // The branch keeps its status through the demotion too (§4).
+    assert_eq!(map.branches[0].status, BranchStatus::Passed);
 }

@@ -94,6 +94,8 @@ pub fn visible_strings(doc: &Value) -> Vec<String> {
                     key,
                     "id" | "type"
                         | "rubric"
+                        // Backend-only, like `rubric`: the app never gets it.
+                        | "rubric_points"
                         | "url"
                         | "language"
                         | "lesson_id"

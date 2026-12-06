@@ -1,14 +1,16 @@
 //! Starting the next step (`POST /topics/{id}/next-step/start`,
 //! `docs/contracts/skills.md` §10): the checks in the contract's order, then
-//! the action. Only the lesson is wired; the other kinds answer
-//! `NotImplemented` until the diagnostic, assessment and Tutor flows exist.
+//! the action. Every startable kind begins a `lesson_generation` job with
+//! `via = lesson`; with `via = chat` the diagnostic and the recheck open a
+//! Tutor session, and the assessments answer `NotImplemented` until the
+//! Tutor flow for them exists (issue #40).
 
 use std::sync::Arc;
 
 use domain::{
-    CheckVia, Clock, FinalAvailability, IssueKind, Job, NextStepKind, RequestedAction,
-    SkillRepository, SkillStatus, SkillsState, TopicId, TopicMode, TopicRepository, TutorSession,
-    UserId, ValidationIssue, check_action, final_availability,
+    CheckVia, Clock, FinalAvailability, IssueKind, Job, LessonKind, LessonSpec, NextStepKind,
+    RequestedAction, SkillRepository, SkillStatus, SkillsState, TopicId, TopicMode,
+    TopicRepository, TutorSession, UserId, ValidationIssue, check_action, final_availability,
 };
 
 use crate::error::{AppError, ConflictReason};
@@ -87,16 +89,25 @@ impl StepStarter {
             if action.kind != NextStepKind::FinalAssessment {
                 return Err(AppError::Conflict(ConflictReason::AssessmentLocked));
             }
+            let failed = self.steps.failed_assessments(user, topic_id).await?;
             let availability = final_availability(
                 topic.tutoring_mode,
                 topic.skills_state == SkillsState::Confirmed,
                 &branches,
                 topic.target_level,
-                &[],
+                &failed,
                 self.clock.now(),
             );
             if availability != FinalAvailability::Available {
                 return Err(AppError::Conflict(ConflictReason::AssessmentLocked));
+            }
+            // 5. Standard mode has no step to carry the lesson: resume it.
+            if self
+                .steps
+                .has_open_lesson(topic_id, LessonKind::FinalAssessment)
+                .await?
+            {
+                return Err(AppError::Conflict(ConflictReason::StepInProgress));
             }
         } else {
             // 4. Socratic: the kind and the mode must be the step's.
@@ -109,9 +120,9 @@ impl StepStarter {
                 return Err(AppError::Conflict(ConflictReason::StepInProgress));
             }
         }
-        // 6. Temporary: only the lesson, and the diagnostic and the recheck in
-        // chat, are wired (assessments in chat: issue #40; the other kinds as
-        // a lesson: issue #15). A missing `via` means lesson.
+        // 6. Temporary: in chat only the diagnostic and the recheck are wired
+        // (assessments in chat: issue #40); a recheck is a chat-only step. A
+        // missing `via` means lesson.
         let chat = action.via == Some(CheckVia::Chat);
         if chat
             && matches!(
@@ -150,16 +161,37 @@ impl StepStarter {
             }
             return Ok(StartOutcome::Chat(session));
         }
-        if action.kind != NextStepKind::Lesson {
+        if chat || action.kind == NextStepKind::Recheck {
             return Err(AppError::NotImplemented);
         }
-        // 7. `check_action` already refused `chat`; a missing `via` means lesson.
-        // The choice is saved first: a failed write must not leave a running
-        // job behind a 500.
+        // The branch is the step's, never the client's: standard mode skips
+        // `check_action`, and its final assessment has no branch.
+        let branch_key = match topic.tutoring_mode {
+            TopicMode::Socratic => step.branch_key,
+            TopicMode::Standard => None,
+        };
+        let spec = LessonSpec::new(lesson_kind(action.kind), branch_key)
+            .map_err(|_| AppError::Conflict(ConflictReason::NotNextStep))?;
+        // 7. The choice is saved first: a failed write must not leave a
+        // running job behind a 500.
         self.topics
             .update_last_check_via(user, topic_id, CheckVia::Lesson)
             .await?;
-        let job = self.lessons.request_generation(user, topic_id).await?;
+        let job = self
+            .lessons
+            .request_generation_for(user, topic_id, spec)
+            .await?;
         Ok(StartOutcome::Lesson(job))
+    }
+}
+
+/// The lesson kind of a startable step kind. Only the kinds `is_startable`
+/// lets through reach it; the others are refused by check 1.
+const fn lesson_kind(kind: NextStepKind) -> LessonKind {
+    match kind {
+        NextStepKind::Diagnostic => LessonKind::Diagnostic,
+        NextStepKind::BranchAssessment => LessonKind::BranchAssessment,
+        NextStepKind::FinalAssessment => LessonKind::FinalAssessment,
+        _ => LessonKind::Lesson,
     }
 }

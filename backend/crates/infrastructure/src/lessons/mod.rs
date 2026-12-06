@@ -10,7 +10,7 @@ use crate::repositories::{constraint, corrupt};
 macro_rules! lesson_select {
     () => {
         "SELECT id, topic_id, number, title, objective, estimated_minutes, status, \
-         catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode FROM lessons"
+         catalog_version, mission_version, created_at, completed_at, quality_warnings, tutoring_mode, kind, branch_key, skill_keys, assessment_result FROM lessons"
     };
 }
 

@@ -39,13 +39,13 @@ impl MapStatus {
     }
 }
 
-/// `SkillMap.final_assessment.status`. `passed` does not appear: there is no
-/// stored assessment outcome yet.
+/// `SkillMap.final_assessment.status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinalAssessmentStatus {
     Locked,
     Available,
     Cooldown,
+    Passed,
 }
 
 impl FinalAssessmentStatus {
@@ -55,6 +55,7 @@ impl FinalAssessmentStatus {
             Self::Locked => "locked",
             Self::Available => "available",
             Self::Cooldown => "cooldown",
+            Self::Passed => "passed",
         }
     }
 }
@@ -112,6 +113,8 @@ pub struct SkillService {
     clock: Arc<dyn Clock>,
     jobs: Option<Arc<crate::JobService>>,
     catch_up: Option<Arc<crate::DecompositionCatchUp>>,
+    /// Where the assessments are read (cooldown, `passed`); `None` shows none.
+    lessons: Option<Arc<dyn domain::LessonRepository>>,
 }
 
 impl SkillService {
@@ -129,7 +132,16 @@ impl SkillService {
             clock,
             jobs: None,
             catch_up: None,
+            lessons: None,
         }
+    }
+
+    /// Lets the map read the stored assessments: the final assessment's
+    /// `passed` and its cooldown.
+    #[must_use]
+    pub fn with_assessments(mut self, lessons: Arc<dyn domain::LessonRepository>) -> Self {
+        self.lessons = Some(lessons);
+        self
     }
 
     /// Lets the map say which job is generating the decomposition.
@@ -204,7 +216,12 @@ impl SkillService {
 
     async fn view(&self, topic: &Topic) -> Result<SkillMapView, AppError> {
         let branches = self.skills.branches(topic.user_id, topic.id).await?;
-        let mut view = build_map(topic, &branches, self.clock.now());
+        // Standard mode has assessments too: the final one is optional.
+        let assessments = match &self.lessons {
+            Some(lessons) => lessons.assessments(topic.user_id, topic.id).await?,
+            None => Vec::new(),
+        };
+        let mut view = build_map(topic, &branches, &assessments, self.clock.now());
         if view.status == MapStatus::Generating
             && let Some(jobs) = &self.jobs
         {
@@ -214,7 +231,12 @@ impl SkillService {
     }
 }
 
-fn build_map(topic: &Topic, branches: &[SkillBranch], now: OffsetDateTime) -> SkillMapView {
+fn build_map(
+    topic: &Topic,
+    branches: &[SkillBranch],
+    assessments: &[domain::AssessmentLesson],
+    now: OffsetDateTime,
+) -> SkillMapView {
     let target = topic.target_level;
     let (status, version) = match topic.skills_state {
         SkillsState::None | SkillsState::Generating => (MapStatus::Generating, None),
@@ -227,13 +249,13 @@ fn build_map(topic: &Topic, branches: &[SkillBranch], now: OffsetDateTime) -> Sk
         .filter(|b| b.skills.iter().any(|s| s.status == SkillStatus::Active))
         .collect();
     let structure = crate::plan_skills::structure_of(branches);
-    // No failed assessment is stored yet (issue #15), so no cooldown shows.
+    let failed = domain::failed_assessments(assessments);
     let availability = final_availability(
         topic.tutoring_mode,
         topic.skills_state == SkillsState::Confirmed,
         branches,
         target,
-        &[],
+        &failed,
         now,
     );
     // A completed socratic topic has no next step to start: `start` would
@@ -246,6 +268,8 @@ fn build_map(topic: &Topic, branches: &[SkillBranch], now: OffsetDateTime) -> Sk
         availability
     };
     let (final_assessment, final_assessment_available_at) = match availability {
+        // Sticky: a passed final assessment wins over everything else (§3).
+        _ if domain::final_assessment_passed(assessments) => (FinalAssessmentStatus::Passed, None),
         FinalAvailability::Locked => (FinalAssessmentStatus::Locked, None),
         FinalAvailability::Available => (FinalAssessmentStatus::Available, None),
         FinalAvailability::Cooldown { available_at } => {
@@ -302,12 +326,7 @@ fn branch_view(branch: &SkillBranch, target: TargetLevel) -> BranchView {
         .filter(|s| s.skill.status == SkillStatus::Active)
         .collect();
     let average_percent = mean_percent(active.iter().map(|s| s.percent));
-    // Lowest level wins; `min_by_key` keeps the first of equals, and the
-    // skills come in `position` order.
-    let weakest_skill_key = active
-        .iter()
-        .min_by_key(|s| s.skill.level)
-        .map(|s| s.skill.key.clone());
+    let weakest_skill_key = branch.weakest_active_skill().map(|s| s.key.clone());
     BranchView {
         key: branch.key.clone(),
         name: branch.name.clone(),

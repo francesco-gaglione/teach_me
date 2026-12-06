@@ -101,6 +101,9 @@ pub(super) fn generated(env: &Env, n: u128) -> GeneratedLesson {
         meta: LessonMeta::from_document(&document()).unwrap(),
         mission_version: 2,
         tutoring_mode: domain::TopicMode::Standard,
+        kind: domain::LessonKind::Lesson,
+        branch_key: None,
+        skill_keys: vec![],
         document: document(),
         plan: json!({"objective": "Saper compensare."}),
         component_requests: vec![ComponentRequest {

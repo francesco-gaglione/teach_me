@@ -8,6 +8,58 @@ use time::OffsetDateTime;
 
 use crate::ContentLanguage;
 use crate::ids::{DocumentId, JobId, LessonId, TopicId};
+use crate::learning::LessonKind;
+use crate::skill::SkillKey;
+
+/// What a `lesson_generation` job writes: the kind of lesson and the branch
+/// it belongs to (`skills.md` §10). Mirrors the CHECKs of `lessons.kind` and
+/// `lessons.branch_key`, so a bad pair is refused when the job is queued and
+/// not after the model has been paid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonSpec {
+    kind: LessonKind,
+    branch_key: Option<SkillKey>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LessonSpecError {
+    #[error("a diagnostic and a branch assessment need a branch")]
+    BranchRequired,
+    #[error("a final assessment spans every branch: it has none")]
+    BranchNotAllowed,
+}
+
+impl LessonSpec {
+    /// A normal lesson: the branch is the step's one, or none outside the
+    /// socratic path.
+    #[must_use]
+    pub fn lesson(branch_key: Option<SkillKey>) -> Self {
+        Self {
+            kind: LessonKind::Lesson,
+            branch_key,
+        }
+    }
+
+    pub fn new(kind: LessonKind, branch_key: Option<SkillKey>) -> Result<Self, LessonSpecError> {
+        match (kind, &branch_key) {
+            (LessonKind::Diagnostic | LessonKind::BranchAssessment, None) => {
+                Err(LessonSpecError::BranchRequired)
+            }
+            (LessonKind::FinalAssessment, Some(_)) => Err(LessonSpecError::BranchNotAllowed),
+            _ => Ok(Self { kind, branch_key }),
+        }
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> LessonKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub fn branch_key(&self) -> Option<&SkillKey> {
+        self.branch_key.as_ref()
+    }
+}
 
 /// What a job does. The string forms are part of the API contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -359,6 +411,9 @@ pub struct Job {
     pub lesson_id: Option<LessonId>,
     /// Only `document_import` jobs: the document being imported.
     pub document_id: Option<DocumentId>,
+    /// Only `lesson_generation` jobs: what to write. `None` is a normal
+    /// lesson of no branch (a job queued before issue #15 has none either).
+    pub lesson_spec: Option<LessonSpec>,
     pub kind: JobKind,
     pub status: JobStatus,
     pub progress: Option<JobProgress>,
@@ -381,6 +436,7 @@ impl Job {
             topic_id,
             lesson_id: None,
             document_id: None,
+            lesson_spec: None,
             kind,
             status: JobStatus::Queued,
             progress: None,
@@ -404,6 +460,19 @@ impl Job {
     ) -> Self {
         let mut job = Self::queued(id, topic_id, kind, now);
         job.lesson_id = Some(lesson_id);
+        job
+    }
+
+    /// A queued `lesson_generation` job that writes `spec`.
+    #[must_use]
+    pub fn queued_for_generation(
+        id: JobId,
+        topic_id: TopicId,
+        spec: LessonSpec,
+        now: OffsetDateTime,
+    ) -> Self {
+        let mut job = Self::queued(id, topic_id, JobKind::LessonGeneration, now);
+        job.lesson_spec = Some(spec);
         job
     }
 
@@ -523,6 +592,26 @@ mod tests {
     use uuid::Uuid;
 
     const T0: OffsetDateTime = datetime!(2026-11-09 10:00:00 UTC);
+
+    #[test]
+    fn a_lesson_spec_follows_the_checks_of_the_lesson_row() {
+        let main = || Some(SkillKey::parse("main").unwrap());
+        for kind in [LessonKind::Diagnostic, LessonKind::BranchAssessment] {
+            assert_eq!(
+                LessonSpec::new(kind, None),
+                Err(LessonSpecError::BranchRequired)
+            );
+            assert!(LessonSpec::new(kind, main()).is_ok());
+        }
+        assert_eq!(
+            LessonSpec::new(LessonKind::FinalAssessment, main()),
+            Err(LessonSpecError::BranchNotAllowed)
+        );
+        assert!(LessonSpec::new(LessonKind::FinalAssessment, None).is_ok());
+        // A normal lesson may carry a branch or not.
+        assert!(LessonSpec::new(LessonKind::Lesson, None).is_ok());
+        assert!(LessonSpec::new(LessonKind::Lesson, main()).is_ok());
+    }
 
     #[test]
     fn credit_exhausted_code_round_trips_and_has_the_fixed_message() {
