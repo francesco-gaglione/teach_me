@@ -222,6 +222,7 @@ fn assert_shape(session: &Value) {
             "id",
             "mode",
             "opened_from",
+            "preparation_job_id",
             "result",
             "status",
             "topic_id"
@@ -541,6 +542,96 @@ async fn a_final_assessment_in_chat_answers_201_preparing() {
         "{}",
         jobs.body
     );
+}
+
+#[tokio::test]
+async fn a_final_assessment_session_carries_its_job_id_for_life() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    at_target(&f).await;
+    f.branch_status(BranchStatus::Passed).await;
+    let r = f
+        .start(json!({"kind": "final_assessment", "via": "chat"}))
+        .await;
+    let session = &r.body["session"];
+    assert_shape(session);
+    let job_id = session["preparation_job_id"].as_str().unwrap().to_owned();
+    let jobs = f.call(Method::GET, &f.path("/jobs"), None).await;
+    let job = jobs.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["kind"] == "assessment_preparation")
+        .unwrap();
+    assert_eq!(job["id"], job_id);
+    assert_eq!(f.current().await.body["preparation_job_id"], job_id);
+
+    // While preparing, a message is refused before anything is stored.
+    let refused = f.send("ciao").await;
+    assert_error(&refused, StatusCode::CONFLICT, "session_preparing");
+    let stored = f.call(Method::GET, &f.path("/messages"), None).await;
+    assert_eq!(stored.body["items"], json!([]));
+
+    // The job succeeding is simulated: the session becomes active and keeps
+    // the id, and messages are accepted again.
+    sqlx::query("UPDATE tutor_sessions SET status = 'active' WHERE status = 'preparing'")
+        .execute(&f.h.pool)
+        .await
+        .unwrap();
+    assert_eq!(f.current().await.body["preparation_job_id"], job_id);
+    assert_eq!(f.current().await.body["status"], "active");
+    assert_eq!(f.send("ciao").await.status, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn retrying_a_failed_reply_while_the_session_is_preparing_is_refused() {
+    let f = Fixture::with_scripts(vec![vec![Step::Fail(domain::llm::LlmError::RateLimited {
+        retry_after: None,
+    })]])
+    .await;
+    f.learning().await;
+    at_target(&f).await;
+    f.branch_status(BranchStatus::Passed).await;
+    let sent = f.send("uno").await;
+    let id = sent.body["assistant_message"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for _ in 0..400 {
+        let r = f.call(Method::GET, &f.path("/messages"), None).await;
+        if r.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == id.as_str() && m["status"] == "failed")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let before = f.call(Method::GET, &f.path("/messages"), None).await.body;
+    let r = f
+        .start(json!({"kind": "final_assessment", "via": "chat"}))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+
+    let retry = f
+        .call(
+            Method::POST,
+            &f.path(&format!("/messages/{id}/retry")),
+            None,
+        )
+        .await;
+    assert_error(&retry, StatusCode::CONFLICT, "session_preparing");
+    let after = f.call(Method::GET, &f.path("/messages"), None).await.body;
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn a_session_without_a_preparation_job_has_a_null_id() {
+    let f = Fixture::new().await;
+    let r = f.open("topic").await;
+    assert_eq!(r.body["preparation_job_id"], Value::Null);
 }
 
 #[tokio::test]

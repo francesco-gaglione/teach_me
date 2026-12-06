@@ -86,7 +86,8 @@ fn plan_from_json(raw: &str) -> Option<Vec<SkillKey>> {
 macro_rules! session_select {
     () => {
         "SELECT id, user_id, topic_id, mode, assessment_kind, branch_key, \
-    opened_from, status, result, for_recheck, plan, created_at, finished_at, last_message_at \
+    opened_from, status, result, for_recheck, plan, preparation_job_id, created_at, \
+    finished_at, last_message_at \
     FROM tutor_sessions"
     };
 }
@@ -117,6 +118,9 @@ fn session_from_row(row: &SqliteRow) -> Result<(UserId, TutorSession), Repositor
             .transpose()?,
         for_recheck: for_recheck != 0,
         plan: plan_from_json(&get("plan")?).ok_or_else(|| bad("session plan"))?,
+        preparation_job_id: opt("preparation_job_id")?
+            .map(|j| parse_id(&j).map(domain::JobId::new))
+            .transpose()?,
         created_at: parse_ts(&get("created_at")?)?,
         finished_at: opt("finished_at")?.as_deref().map(parse_ts).transpose()?,
         last_message_at: parse_ts(&get("last_message_at")?)?,
@@ -247,8 +251,9 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         }
         sqlx::query(
             "INSERT INTO tutor_sessions (id, topic_id, user_id, mode, assessment_kind, \
-             branch_key, opened_from, status, result, for_recheck, plan, created_at, finished_at, \
-             last_message_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch_key, opened_from, status, result, for_recheck, plan, preparation_job_id, \
+             created_at, finished_at, last_message_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(s.id.to_string())
         .bind(s.topic_id.to_string())
@@ -266,6 +271,7 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
                 .map(|k| k.as_str().to_owned())
                 .collect::<Vec<_>>(),
         ))
+        .bind(s.preparation_job_id.map(|j| j.to_string()))
         .bind(format_ts(s.created_at))
         .bind(s.finished_at.map(format_ts))
         .bind(format_ts(s.last_message_at))
@@ -319,12 +325,15 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
             "active"
         };
         let done = sqlx::query(
-            "UPDATE tutor_sessions SET status = ?, result = ?, finished_at = ? \
+            "UPDATE tutor_sessions SET status = ?, result = ?, finished_at = ?, \
+             preparation_job_id = ? \
              WHERE user_id = ? AND id = ? AND status IN ('preparing', ?)",
         )
         .bind(s.status.as_str())
         .bind(s.result.as_ref().map(result_to_json))
         .bind(s.finished_at.map(format_ts))
+        // Written so a start whose job was refused can clear the id it stored.
+        .bind(s.preparation_job_id.map(|j| j.to_string()))
         .bind(user.to_string())
         .bind(s.id.to_string())
         .bind(other)
@@ -826,6 +835,41 @@ mod tests {
         let back = f.repo.open_session(ALICE, tid(1)).await.unwrap().unwrap();
         assert!(back.for_recheck);
         assert_eq!(back, surprise);
+    }
+
+    #[tokio::test]
+    async fn the_preparation_job_id_is_written_by_create_and_update() {
+        let f = fixture().await;
+        let job = domain::JobId::new(Uuid::from_u128(0x10b));
+        let mut s = TutorSession::assessment(
+            sid(20),
+            tid(1),
+            AssessmentKind::Final,
+            None,
+            OpenedFrom::NextStep,
+            true,
+            T0,
+        )
+        .unwrap()
+        .with_preparation_job(job)
+        .unwrap();
+        f.repo.create_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, Some(job));
+
+        // Kept when the session becomes active.
+        s.activate().unwrap();
+        f.repo.update_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, Some(job));
+
+        // Cleared by an update (a session abandoned because its job was refused).
+        s.preparation_job_id = None;
+        s.abandon(None, T0 + Duration::minutes(1)).unwrap();
+        f.repo.update_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, None);
+        assert_eq!(back, s);
     }
 
     #[tokio::test]

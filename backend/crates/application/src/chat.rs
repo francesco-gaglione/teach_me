@@ -298,6 +298,13 @@ impl ChatService {
             Some(sessions) => sessions.live_session(owner, topic_id).await?,
             None => None,
         };
+        // Before anything is stored: no message, no turn (`chat.md` §2).
+        if session
+            .as_ref()
+            .is_some_and(|s| s.status == domain::TutorSessionStatus::Preparing)
+        {
+            return Err(AppError::Conflict(ConflictReason::SessionPreparing));
+        }
         let now = now_millis(inner.clock.as_ref());
         let mut user = ChatMessage::user(MessageId::new(inner.ids.new_id()), topic_id, text, now);
         let mut assistant =
@@ -369,6 +376,15 @@ impl ChatService {
         let inner = &self.inner;
         let topic = inner.require_topic(user, topic_id).await?;
         let key = inner.keys.require(user).await?;
+        // Same refusal as a new message, before anything is written.
+        if let Some(sessions) = &inner.sessions
+            && sessions
+                .live_session(user, topic_id)
+                .await?
+                .is_some_and(|s| s.status == domain::TutorSessionStatus::Preparing)
+        {
+            return Err(AppError::Conflict(ConflictReason::SessionPreparing));
+        }
         let mut message = inner
             .messages
             .get(topic_id, message_id)

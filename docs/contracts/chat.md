@@ -1,6 +1,7 @@
 # Contratto: Chat con il Tutor ed eventi SSE
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.11** (2026-12-06), v1.10 (2026-12-06), v1.9 (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.12** (2026-12-06), v1.11 (2026-12-06), v1.10 (2026-12-06), v1.9 (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> **v1.12:** `TutorSession` gets `preparation_job_id`, the id of the session's `assessment_preparation` job, kept for the life of the session (§6.1); sending a chat message, or retrying a failed assistant message, while the Topic's open Tutor session is `preparing` answers `409 session_preparing` with no turn run and nothing changed (§2, `api-conventions.md` §7).
 > **v1.11:** `result.passed` of a chat assessment is `false` as soon as any slot is failed, even while other slots are `pending`; it stays `null` only while no slot is failed and `pending_count > 0` (decided for #40 (v1.11), §6.1, §6.3, §6.5).
 > **v1.10:** summary of `next_question` with `done: true` for assessment sessions (branch and final): `graded`, `pending`, `passed`, `skills_to_review` (decided for #40, §6.3).
 > **v1.9:** chat assessments: lazy slot creation along the plan, `open`/`pending` slot statuses, `remaining` and the finish rule, unanswered slot failed without evidence, `pending` `integrated` regraded from `rubric_points`; the v1.8.1 pending/passed wording is reverted (decided for #40, §6.1, §6.2, §6.3, §6.5).
@@ -49,8 +50,8 @@
 | Metodo | Path | Successo | Errori specifici |
 |---|---|---|---|
 | GET | `/topics/{id}/messages` | `200` lista paginata di `ChatMessage` | `400`, `404` (Topic) |
-| POST | `/topics/{id}/messages` | `202` `SendMessageResponse` | `400 invalid_id`, `404`, `409 conflict`, `422` |
-| POST | `/topics/{id}/messages/{message_id}/retry` | `202` `ChatMessage` (l'assistant rimesso in `streaming`) | `400 invalid_id`, `404`, `409 conflict` |
+| POST | `/topics/{id}/messages` | `202` `SendMessageResponse` | `400 invalid_id`, `404`, `409 conflict`, `409 session_preparing`, `422` |
+| POST | `/topics/{id}/messages/{message_id}/retry` | `202` `ChatMessage` (l'assistant rimesso in `streaming`) | `400 invalid_id`, `404`, `409 conflict`, `409 session_preparing` |
 | GET | `/topics/{id}/events` | `200` `text/event-stream` (§4) | `400 invalid_id`, `404` |
 
 ### Lista dei messaggi
@@ -79,6 +80,7 @@ POST /topics/{id}/messages
 ```
 
 - **Un solo turno alla volta per Topic**: se c'è già un messaggio `assistant` in `streaming` → `409 conflict`.
+- (v1.12) Sending a message, or retrying a failed assistant message through the retry endpoint, while the Topic's open Tutor session is `preparing` (§6.1) → `409 session_preparing`. No turn runs and nothing changes: neither the user message nor any reply is stored, and the failed message stays as it is.
 - I due casi di `409 conflict` della chat (turno già in corso; messaggio non riprovabile) hanno lo stesso `code`; l'app li distingue dall'endpoint chiamato.
 - Primo messaggio in un Topic `new` → il Topic passa a `interviewing` (evento `topic_updated`, `docs/mvp.md` §5). Nessun'altra transizione di stato.
 
@@ -137,6 +139,7 @@ Branch and final assessments in chat (`assessment_preparation`, slots `branch`/`
 | Field | Values |
 |---|---|
 | `id`, `topic_id`, `created_at`, `finished_at` | |
+| `preparation_job_id` | string \| `null` (v1.12) id of the `assessment_preparation` job (`jobs.md` §1–3) of the session. Set when the session is created in `preparing` (final assessment) and kept for the life of the session, including after it becomes `active` or closes; `null` for sessions that never had a preparation job, and also when the session was abandoned at creation because its preparation job could not be queued. |
 | `mode` | `interview` \| `free` \| `diagnostic` \| `assessment` \| `surprise` |
 | `assessment_kind` | `branch` \| `final` \| `null` |
 | `branch_key` | key \| `null` |
@@ -145,6 +148,7 @@ Branch and final assessments in chat (`assessment_preparation`, slots `branch`/`
 | `result` | `null` \| `{passed: bool\|null, level_changes: [{skill_key, from, to}], pending_count: int}` |
 
 - One chat per Topic is kept, with one turn at a time. `ChatMessage` gets `session_id` (§1). At most one session with `status` `active` or `preparing` per Topic. A `preparing` session is waiting for its `assessment_preparation` job (`jobs.md` §1): it becomes `active` when the job succeeds; if the job fails the session stays `preparing` and the job is retried through the retry endpoint (`jobs.md` §3), with no automatic retry (decided for #40). A `preparing` session can be abandoned with `abandon`, like an active one. A `preparing` session with no activity is abandoned after 24 hours counted from its creation, with the lazy rule of the idle abandon below (decided for #40).
+- (v1.12) `preparation_job_id` never changes: a retry of that job keeps the same id (the POST retry reuses the job). It is returned wherever a `TutorSession` is returned: the tutor-sessions endpoints, `next-step/start`, and the `session_updated` event (§3). The app uses it to retry the job without scanning `GET /jobs`.
 - `branch_key`: a `diagnostic` session carries the `branch_key` of the branch being diagnosed; a surprise session for a `recheck` carries no `branch_key`.
 
 Endpoints:

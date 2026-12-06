@@ -105,6 +105,7 @@ async fn a_final_assessment_starts_preparing_with_its_job_queued() {
     assert!(session.branch_key.is_none());
     let jobs = jobs(&e);
     assert_eq!(jobs.len(), 1);
+    assert_eq!(session.preparation_job_id, Some(jobs[0].id));
     assert_eq!(jobs[0].status, JobStatus::Queued);
     assert!(slots(&e).is_empty(), "the slot comes with the job");
 }
@@ -120,6 +121,7 @@ async fn the_job_stores_the_problem_and_activates_the_session() {
     assert_eq!(job.status, JobStatus::Succeeded);
     assert_eq!(job.result, Some(domain::JobResult::Empty));
     assert_eq!(e.session(session.id).status, TutorSessionStatus::Active);
+    assert_eq!(e.session(session.id).preparation_job_id, Some(job.id));
     // The integrated slot is made on its turn, not now (`chat.md` §6.2).
     assert_eq!(slots(&e).len(), 0);
     let problem = e
@@ -318,4 +320,10 @@ async fn a_start_refused_for_an_active_job_leaves_no_session() {
             .unwrap()
             .is_none()
     );
+    // The abandoned session does not point at the job that was never stored.
+    let stored = e.repo.0.lock().unwrap().tutor_sessions.clone();
+    let abandoned: Vec<_> = stored.iter().filter(|(_, s)| s.id != first.id).collect();
+    assert_eq!(abandoned.len(), 1);
+    assert_eq!(abandoned[0].1.status, TutorSessionStatus::Abandoned);
+    assert_eq!(abandoned[0].1.preparation_job_id, None);
 }
