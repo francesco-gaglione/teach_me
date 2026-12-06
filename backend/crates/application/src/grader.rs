@@ -92,6 +92,20 @@ pub struct GraderOutput {
     pub points_met: Option<Vec<usize>>,
 }
 
+/// What the Grader needs to know about the question, wherever it was asked.
+#[derive(Debug, Clone)]
+pub struct QuestionToGrade<'a> {
+    /// The context the prompt names the question under (a lesson's title; in
+    /// chat, the topic's).
+    pub title: &'a str,
+    pub objective: &'a str,
+    /// The question as the person read it, in plain text.
+    pub question: String,
+    /// Not needed by the `integrated` mode, which carries its own points.
+    pub rubric: Option<&'a str>,
+    pub max_chars: usize,
+}
+
 pub struct Grader {
     llm: Arc<dyn LlmProvider>,
     prompts: RolePrompts,
@@ -149,6 +163,25 @@ impl Grader {
         language: ContentLanguage,
         mode: &GraderMode,
     ) -> Result<GraderOutput, GradeError> {
+        let question = QuestionToGrade {
+            title: &lesson.title,
+            objective: &lesson.objective,
+            question: plain_question(exercise),
+            rubric: exercise.rubric.as_deref(),
+            max_chars: exercise.max_chars,
+        };
+        self.grade_question(&question, answer, language, mode).await
+    }
+
+    /// Grades an answer to a question that is not an exercise of a lesson (a
+    /// question asked in the chat). Same call, same prompt, same checks.
+    pub async fn grade_question(
+        &self,
+        question: &QuestionToGrade<'_>,
+        answer: &str,
+        language: ContentLanguage,
+        mode: &GraderMode,
+    ) -> Result<GraderOutput, GradeError> {
         let rubric = match mode {
             GraderMode::Integrated { points } => {
                 if points.is_empty() {
@@ -161,7 +194,7 @@ impl Grader {
                     .collect::<Vec<_>>()
                     .join("\n")
             }
-            _ => rubric_text(exercise.rubric.as_deref().ok_or(GradeError::NoRubric)?),
+            _ => rubric_text(question.rubric.ok_or(GradeError::NoRubric)?),
         };
         if mode.attempt_number() > MAX_ATTEMPTS {
             return Err(GradeError::InvalidMode("more than four attempts"));
@@ -173,16 +206,16 @@ impl Grader {
             self.prompts.context_template,
             language,
             &[
-                ("lesson_title", &crate::context::one_line(&lesson.title)),
+                ("lesson_title", &crate::context::one_line(question.title)),
                 (
                     "lesson_objective",
-                    &crate::context::one_line(&lesson.objective),
+                    &crate::context::one_line(question.objective),
                 ),
                 ("mode", mode.name()),
                 ("attempt_number", &mode.attempt_number().to_string()),
-                ("question", &plain_question(exercise)),
+                ("question", &question.question),
                 ("rubric", &rubric),
-                ("max_chars", &exercise.max_chars.to_string()),
+                ("max_chars", &question.max_chars.to_string()),
                 ("earlier_attempts", &earlier_attempts_text(mode, language)),
                 ("answer", &answer),
             ],
@@ -218,10 +251,13 @@ impl Grader {
             &mut spent,
         )
         .await
-        .map_err(|_| {
-            // The code was already logged; the caller only needs to know
-            // it failed. Keep the typed error for a direct provider failure.
-            GradeError::Unusable("the call failed".to_owned())
+        .map_err(|code| match code {
+            // The code was already logged. A key or an account the provider
+            // refuses is not the answer's fault: the caller can tell it apart.
+            domain::JobErrorCode::LlmKeyRejected | domain::JobErrorCode::LlmCreditExhausted => {
+                GradeError::CallFailed(code.as_str())
+            }
+            _ => GradeError::Unusable("the call failed".to_owned()),
         })?;
         // A grade cut by the token limit is a JSON prefix: say so instead of
         // letting the parser report "no JSON object" (batch runs hit this).

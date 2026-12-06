@@ -283,7 +283,12 @@ pub fn case_problem(raw: &Value) -> Option<String> {
         }
         match slots.iter().find(|s| s["slot_id"] == id) {
             None => return Some(format!("`pending_slot` `{id}` is not in `slots`")),
-            Some(s) if s.get("question_text").and_then(Value::as_str).is_none() => {
+            // The production path does not seed the question text: it is the
+            // Tutor's own, in the history.
+            Some(s)
+                if !super::tutor_session::PRODUCTION_MODES.contains(&mode)
+                    && s.get("question_text").and_then(Value::as_str).is_none() =>
+            {
                 return Some(format!(
                     "`pending_slot` `{id}` needs `question_text`: the question already asked"
                 ));
@@ -913,7 +918,7 @@ mod tests {
         let bad_verdict = json!({"mode": "diagnostic", "slots": [
             {"slot_id": "a", "kind": "branch", "skill": {"key": "k"}, "grade": {"verdict": "ok"}}]});
         assert!(case_problem(&bad_verdict).unwrap().contains("verdict"));
-        let no_question = json!({"mode": "diagnostic", "pending_slot": "a", "slots": [
+        let no_question = json!({"mode": "assessment", "pending_slot": "a", "slots": [
             {"slot_id": "a", "kind": "branch", "skill": {"key": "k"}, "grade": {"verdict": "correct"}}]});
         assert!(
             case_problem(&no_question)

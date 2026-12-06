@@ -223,7 +223,7 @@ fn in_lesson(n: u128, attempt: u128) -> SurpriseSession {
 fn in_chat(session: u128, answer: u128) -> SurpriseSession {
     SurpriseSession::Chat {
         session: Uuid::from_u128(session),
-        answer: Uuid::from_u128(answer),
+        answer_message: domain::MessageId::new(Uuid::from_u128(answer)),
     }
 }
 
@@ -496,7 +496,7 @@ async fn nothing_is_recorded_in_standard_mode_or_before_the_map_is_confirmed() {
 }
 
 #[tokio::test]
-async fn a_chat_answer_is_dated_by_the_server_not_the_client() {
+async fn a_chat_answer_is_dated_by_its_message_not_by_the_time_of_the_grading() {
     let f = fixture(TargetLevel::Four).await;
     let recorded = f
         .checks
@@ -508,14 +508,18 @@ async fn a_chat_answer_is_dated_by_the_server_not_the_client() {
                 verdict: EvidenceVerdict::Incorrect,
                 probe: Probe::Standard,
                 session: in_chat(3, 100),
-                // A client claiming the answer is a week old, to open the chat gap.
-                answered_at: NOW - Duration::days(7),
+                // The time of the message the person wrote, an hour before the
+                // grading got done (a retry or the `tutor_grading` job).
+                answered_at: NOW - Duration::hours(1),
             },
         )
         .await
         .unwrap();
     assert!(recorded);
-    assert_eq!(f.evidence_of("s1").await[0].evidence.created_at, NOW);
+    assert_eq!(
+        f.evidence_of("s1").await[0].evidence.created_at,
+        NOW - Duration::hours(1)
+    );
     assert_eq!(f.pick_chat().await, None);
 }
 

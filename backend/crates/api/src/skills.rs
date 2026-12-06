@@ -1,5 +1,6 @@
 //! `/topics/{id}/skills` endpoints (contract: skills §3-§5, §10).
 
+use crate::tutor_sessions::TutorSessionDto;
 use application::{BranchView, SkillMapView, SkillView, StartOutcome};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -265,6 +266,12 @@ struct StartDto {
     job: JobDto,
 }
 
+#[derive(Serialize)]
+struct StartChatDto {
+    via: &'static str,
+    session: TutorSessionDto,
+}
+
 async fn start_step(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -282,6 +289,14 @@ async fn start_step(
             Json(StartDto {
                 via: "lesson",
                 job: JobDto::from(&job),
+            }),
+        )
+            .into_response()),
+        StartOutcome::Chat(session) => Ok((
+            StatusCode::CREATED,
+            Json(StartChatDto {
+                via: "chat",
+                session: TutorSessionDto::from(&session),
             }),
         )
             .into_response()),

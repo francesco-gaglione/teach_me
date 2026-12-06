@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.12** (2026-11-29).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.13** (2026-12-06).
+> **v1.13:** in socratic mode the Tutor's `request_lesson` tool applies the same checks as `POST /topics/{id}/lessons` (`skills_not_confirmed`, `not_next_step`) and answers with refusal texts instead of HTTP errors (§3, `chat.md` §6.3). Additive change.
 > **v1.12:** follow-up format and guarantees, late grading, diagnostic re-send (§5.1, §6).
 > **v1.11 (ADR 0022):** the rubric of the integrated problem is `rubric_points` (2-6 points, §6.4), kept in the saved document and never in the document the app receives (`sdui.md` §7, §11.4). Modifica minore: nessun campo rimosso per le altre lezioni.
 > **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4) (superseded in v1.11: see §6.4).
@@ -202,6 +203,8 @@ Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiorn
 `POST /topics/{id}/lessons` non ha corpo (un corpo vuoto o `{}` è accettato). Il job `lesson_generation` corrente è il primo con quel `kind` di `GET /topics/{id}/jobs` (`jobs.md` §3); il retry di un job fallito è quello di `jobs.md`.
 
 (v1.10) In socratic mode, `POST /topics/{id}/lessons` answers `409 skills_not_confirmed` if the decomposition is not confirmed, and `409 not_next_step` if the next step is not `lesson` (`api-conventions.md` §7; `skills.md` §10). It remains for `kind = lesson`. The kinds `diagnostic`, `branch_assessment` and `final_assessment` are created only by `POST /topics/{id}/next-step/start` with `via = lesson` (`skills.md` §10).
+
+(v1.13) In socratic mode, the Tutor's `request_lesson` tool applies the same checks (`skills_not_confirmed`, `not_next_step`) and answers with refusal texts instead of HTTP errors; nothing is queued (`chat.md` §6.3).
 
 ### 3.1 `LessonView`
 

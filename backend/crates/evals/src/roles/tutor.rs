@@ -10,6 +10,7 @@ use domain::llm::{LlmRole, Part};
 use domain::{MessagePart, MessageStatus, PageRequest};
 use serde_json::{Map, Value, json};
 
+use super::tutor_session::{Labels, Live, SessionSeed};
 use super::{Env, subject_calls};
 use crate::checks::{Check, any_failed, in_range, range, regex, run_spec, words};
 use crate::llm::CallRecord;
@@ -63,13 +64,29 @@ pub(super) fn plan(case: &Case) -> (Vec<Value>, Vec<Step>) {
     )
 }
 
-/// The case's world, shared by the Tutor suites: the topic with its mission,
-/// preferences and history, and the steps to play.
+/// The case's world for the scripted modes runner: [`seed_session`] without
+/// the session (a case that runs there has none).
 pub(super) async fn seed(
     env: &Env,
     case: &Case,
     default_state: &str,
 ) -> anyhow::Result<(crate::seed::App, Vec<Value>, Vec<Step>)> {
+    let (app, history, steps, _) = seed_session(env, case, default_state).await?;
+    Ok((app, history, steps))
+}
+
+/// The case's world, shared by the Tutor suites: the topic with its mission,
+/// preferences and history, the steps to play and, for a case of a production
+/// mode, its Tutor session with the Grader scripted.
+async fn seed_session(
+    env: &Env,
+    case: &Case,
+    default_state: &str,
+) -> anyhow::Result<(crate::seed::App, Vec<Value>, Vec<Step>, Option<Live>)> {
+    let session = SessionSeed::of(case)?;
+    let llm = session
+        .as_ref()
+        .map_or_else(|| env.llm.clone(), |s| s.guard(env.llm.clone()));
     let topic = case.get("topic").cloned().unwrap_or(Value::Null);
     let title = topic
         .get("title")
@@ -79,14 +96,25 @@ pub(super) async fn seed(
         .get("state")
         .and_then(Value::as_str)
         .unwrap_or(default_state);
-    let app = new_app(
-        env.llm.clone(),
-        env.tuning,
-        title,
-        state,
-        case.content_language(),
-    )
-    .await?;
+    let app = new_app(llm, env.tuning, title, state, case.content_language()).await?;
+    // Topics are socratic by default, and a socratic topic only gets a lesson
+    // when the learning path calls for one (the guard of `request_lesson`).
+    // The Tutor cases were written for a standard topic: a lesson request
+    // after a confirmed mission. A case that means otherwise says so. A case
+    // with a session mode is about the Socratic Tutor: socratic.
+    sqlx::query("UPDATE topics SET tutoring_mode = ? WHERE id = ?")
+        .bind(
+            case.get("tutoring_mode")
+                .and_then(Value::as_str)
+                .unwrap_or(if session.is_some() {
+                    "socratic"
+                } else {
+                    "standard"
+                }),
+        )
+        .bind(app.topic.to_string())
+        .execute(&app.pool)
+        .await?;
     if let Some(m) = topic.get("mission") {
         if let Some(current) = m.get("current") {
             app.mission("confirmed", current).await?;
@@ -100,15 +128,20 @@ pub(super) async fn seed(
     }
     let (history, steps) = plan(case);
     app.history(&history).await?;
-    Ok((app, history, steps))
+    let live = match &session {
+        Some(s) => Some(s.plant(&app).await?),
+        None => None,
+    };
+    Ok((app, history, steps, live))
 }
 
 pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRun> {
-    // Cases with a session mode (suite `tutor/modes`) have their own loop.
-    if case.get("mode").is_some() {
+    // A case with a mode the production path does not serve yet (assessment,
+    // until issue #40) has its own scripted loop (suite `tutor/modes`).
+    if case.get("mode").is_some() && !super::tutor_session::is_production(case) {
         return super::tutor_modes::run(env, suite, case).await;
     }
-    let (app, history, steps) = seed(env, case, "interviewing").await?;
+    let (app, history, steps, live) = seed_session(env, case, "interviewing").await?;
 
     let base = suite.deterministic(case);
     let tool_defaults = suite.tool_input_defaults();
@@ -174,8 +207,17 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
                 let reply = wait_for_reply(&app, sent.assistant.id).await?;
                 let reply_text = reply.text();
                 let calls = subject_calls(env, mark, LlmRole::Tutor);
-                let tool_calls: Vec<(String, Value)> =
-                    calls.iter().flat_map(|c| c.tool_calls.clone()).collect();
+                // The slots keep the labels the case gave them in everything
+                // that is checked, judged or reported.
+                let labels = match &live {
+                    Some(l) => l.labels(&app).await?,
+                    None => Labels::default(),
+                };
+                let tool_calls: Vec<(String, Value)> = calls
+                    .iter()
+                    .flat_map(|c| c.tool_calls.clone())
+                    .map(|(name, input)| (name, labels.apply(&input)))
+                    .collect();
                 let errors = validation_errors_in(&calls);
                 tool_rounds += calls.len().saturating_sub(1);
                 validation_errors += errors;
@@ -225,9 +267,17 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             }
         }
     }
+    let session_status = match &live {
+        Some(l) => Some(l.status(&app).await?),
+        None => None,
+    };
     let mut run = RoleRun {
         turns,
-        extras: json!({"events": events}),
+        extras: json!({
+            "events": events,
+            "mode": live.as_ref().map(|l| l.mode.as_str()),
+            "session_status": session_status,
+        }),
         ..RoleRun::default()
     };
     run.metrics.insert("tool_rounds".into(), tool_rounds as f64);
@@ -433,20 +483,58 @@ pub(super) fn tool_checks(expect: &Value, calls: &[(String, Value)]) -> Vec<Chec
         ));
     }
     if let Some(checks) = expect.get("input_checks") {
-        // The last call of a tool the case expects (else the last call).
-        let target = calls
-            .iter()
-            .rev()
-            .find(|(n, _)| called.contains(n))
-            .or_else(|| calls.last());
-        match target {
-            Some((_, input)) => out.extend(input_checks(checks, input)),
-            None => out.push(Check::of("tools.input_checks", false, || {
-                "no tool call to check".into()
-            })),
+        // A key that names a tool holds the checks of that tool's input; the
+        // other keys are for the last call of a tool the case expects (else
+        // the last call).
+        let (per_tool, own) = split_input_checks(checks);
+        for (tool, spec) in per_tool {
+            match calls.iter().rev().find(|(n, _)| *n == tool) {
+                Some((_, input)) => {
+                    out.extend(input_checks(&spec, input).into_iter().map(|c| Check {
+                        name: format!("{tool}.{}", c.name),
+                        ..c
+                    }));
+                }
+                None => out.push(Check::of(&format!("input.{tool}"), false, || {
+                    format!("{tool} was not called: no input to check")
+                })),
+            }
+        }
+        if own.as_object().is_some_and(|o| !o.is_empty()) {
+            let target = calls
+                .iter()
+                .rev()
+                .find(|(n, _)| called.contains(n))
+                .or_else(|| calls.last());
+            match target {
+                Some((_, input)) => out.extend(input_checks(&own, input)),
+                None => out.push(Check::of("tools.input_checks", false, || {
+                    "no tool call to check".into()
+                })),
+            }
         }
     }
     out
+}
+
+/// The checks of `input_checks` split in those that name a tool (an object
+/// that is not one of the field checks) and the rest.
+fn split_input_checks(checks: &Value) -> (Vec<(String, Value)>, Value) {
+    const FIELD_CHECKS: [&str; 3] = [
+        "fields_any_match",
+        "fields_must_match",
+        "fields_must_not_match",
+    ];
+    let mut per_tool = Vec::new();
+    let mut own = Map::new();
+    for (key, v) in checks.as_object().into_iter().flatten() {
+        if v.is_object() && !FIELD_CHECKS.contains(&key.as_str()) {
+            per_tool.push((key.clone(), v.clone()));
+        } else {
+            own.insert(key.clone(), v.clone());
+        }
+    }
+    (per_tool, Value::Object(own))
 }
 
 fn entries(input: &Value, field: &str) -> Vec<String> {
@@ -623,6 +711,36 @@ mod tests {
             repeated_window("Passiamo ai driver I2C in Rust senza std.", user, &input).is_none()
         );
         assert!(repeated_window("Scrivo un driver I2C in Rust: ecco.", "Sì.", &input).is_some());
+    }
+
+    #[test]
+    fn input_checks_split_into_tools_and_own_checks() {
+        let (per_tool, own) = split_input_checks(&json!({
+            "grade_answer": {"fields_must_match": {"slot_id": "^s1$"}},
+            "fields_must_match": {"why": "x"},
+            "success_criteria_count": [1, 2]
+        }));
+        assert_eq!(per_tool.len(), 1);
+        assert_eq!(per_tool[0].0, "grade_answer");
+        assert!(own.get("fields_must_match").is_some());
+        assert!(own.get("success_criteria_count").is_some());
+        assert!(own.get("grade_answer").is_none());
+    }
+
+    #[test]
+    fn a_tool_named_in_input_checks_is_checked_or_reported_missing() {
+        let expect =
+            json!({"input_checks": {"grade_answer": {"fields_must_match": {"slot_id": "^s1$"}}}});
+        let call = |id: &str| vec![("grade_answer".to_owned(), json!({"slot_id": id}))];
+        let ok = tool_checks(&expect, &call("s1"));
+        assert!(ok.iter().all(|c| c.status == Status::Pass), "{ok:?}");
+        assert!(ok.iter().any(|c| c.name.starts_with("grade_answer.")));
+        let wrong = tool_checks(&expect, &call("s2"));
+        assert!(wrong.iter().any(|c| c.status == Status::Fail));
+        let none = tool_checks(&expect, &[("next_question".to_owned(), json!({}))]);
+        assert_eq!(none.len(), 1);
+        assert_eq!(none[0].status, Status::Fail);
+        assert!(none[0].detail.contains("was not called"), "{none:?}");
     }
 
     #[test]

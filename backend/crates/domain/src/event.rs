@@ -8,6 +8,7 @@ use crate::job::Job;
 use crate::mission::Mission;
 use crate::preference::{Preference, PreferenceScope};
 use crate::topic::Topic;
+use crate::tutor_session::TutorSession;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TopicEventPayload {
@@ -33,6 +34,9 @@ pub enum TopicEventPayload {
         id: PreferenceId,
         scope: PreferenceScope,
     },
+    /// A Tutor session was created, finished or abandoned: always the full
+    /// resource, so applying it is an idempotent upsert.
+    SessionUpdated(TutorSession),
     /// A decomposition waiting for the person's confirmation was saved.
     SkillsProposed,
     /// Skills changed in a way the app should re-read (`mission.md` §5).

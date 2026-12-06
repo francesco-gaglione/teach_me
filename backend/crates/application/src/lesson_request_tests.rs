@@ -16,8 +16,14 @@ fn request() -> Step {
     tool("request_lesson", json!({}))
 }
 
+/// A standard topic: these tests are about the tool itself, and the guard of
+/// socratic topics has its own tests (`tutor_mode_tests`).
 async fn fixture(scripts: Vec<Vec<Step>>) -> Fixture {
-    fixture_with(scripts, SLOW, 4, |llm| llm).await
+    let f = fixture_with(scripts, SLOW, 4, |llm| llm).await;
+    for topic in &mut f.repo.0.lock().unwrap().topics {
+        topic.tutoring_mode = domain::TopicMode::Standard;
+    }
+    f
 }
 
 impl Fixture {

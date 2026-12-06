@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use domain::{
-    AttemptId, Clock, EvidenceRepository, EvidenceVerdict, LessonId, Probe, SessionKind,
+    AttemptId, Clock, EvidenceRepository, EvidenceVerdict, LessonId, MessageId, Probe, SessionKind,
     SessionRef, Skill, SkillKey, SkillRepository, SkillsState, Topic, TopicMode, UserId,
     chat_surprise_due, surprise_candidate, surprise_probe,
 };
@@ -36,9 +36,10 @@ pub enum SurpriseSession {
     Chat {
         /// The `TutorSession`.
         session: Uuid,
-        /// The learner's answer: recording it twice writes nothing. Minted by
-        /// the backend (the chat message id), never taken from the client.
-        answer: Uuid,
+        /// The learner's answer message in the chat (`skills.md` §6): the
+        /// evidence row takes its id, so recording an answer twice writes
+        /// nothing. Read from the stored chat, never taken from the client.
+        answer_message: MessageId,
     },
 }
 
@@ -120,6 +121,39 @@ impl SurpriseChecks {
         let Some(skill) = surprise_candidate(&skills, now_millis(self.clock.as_ref())) else {
             return Ok(None);
         };
+        self.choice_for(user, topic, skill).await.map(Some)
+    }
+
+    /// The check for one given skill, with the probe it still needs. Used by
+    /// the recheck step, which names its skill: the 48 hour rule of chat does
+    /// not apply to it. `None` when the skill is not an active skill of the
+    /// topic, or outside socratic mode.
+    pub async fn choice_of_skill(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        skill_key: &SkillKey,
+    ) -> Result<Option<SurpriseChoice>, AppError> {
+        if !is_socratic_confirmed(topic) {
+            return Ok(None);
+        }
+        let branches = self.skills.branches(user, topic.id).await?;
+        let found = branches
+            .iter()
+            .flat_map(|b| &b.skills)
+            .find(|s| s.key == *skill_key && s.status == domain::SkillStatus::Active);
+        match found {
+            Some(skill) => self.choice_for(user, topic, skill).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn choice_for(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        skill: &Skill,
+    ) -> Result<SurpriseChoice, AppError> {
         let target = topic.target_level.level();
         // The history only matters for the one case that needs a specific probe.
         let history = if skill.level.get() == 4 && target.get() == 5 {
@@ -132,10 +166,10 @@ impl SurpriseChecks {
         } else {
             Vec::new()
         };
-        Ok(Some(SurpriseChoice {
+        Ok(SurpriseChoice {
             skill_key: skill.key.clone(),
             probe: surprise_probe(skill, target, &history),
-        }))
+        })
     }
 
     /// Records the verdict of a surprise check as `surprise_check` evidence
@@ -159,7 +193,7 @@ impl SurpriseChecks {
         if !is_socratic_confirmed(topic) {
             return Ok(false);
         }
-        let mut answered_at = outcome.answered_at;
+        let answered_at = outcome.answered_at;
         let (session, origin, lesson_id, block_id) = match outcome.session {
             SurpriseSession::Lesson {
                 lesson,
@@ -174,16 +208,20 @@ impl SurpriseChecks {
                 Some(lesson),
                 Some(block_id),
             ),
-            SurpriseSession::Chat { session, answer } => {
-                // A chat answer is dated by the server: the 48 h chat gap is
-                // read from this time, so a client time must not move it.
-                answered_at = now_millis(self.clock.as_ref());
+            SurpriseSession::Chat {
+                session,
+                answer_message,
+            } => {
+                // A chat answer is dated by its message, which the server
+                // wrote (the caller passes that time): the 48 h chat gap is
+                // read from it, so a client time cannot move it, and a
+                // grading that comes later does not push it forward.
                 (
                     SessionRef {
                         kind: SessionKind::Chat,
                         id: session,
                     },
-                    EvidenceOrigin::ChatAnswer(answer),
+                    EvidenceOrigin::ChatAnswer(answer_message.as_uuid()),
                     None,
                     None,
                 )

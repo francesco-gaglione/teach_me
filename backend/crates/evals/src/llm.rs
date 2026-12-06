@@ -717,7 +717,7 @@ impl PlannedLlm {
 /// Not retryable: the job ends at once.
 const REFUSED_GENERATOR: LlmError = LlmError::Unsupported(String::new());
 
-struct Replay(VecDeque<LlmEvent>);
+pub(crate) struct Replay(pub(crate) VecDeque<LlmEvent>);
 
 #[async_trait]
 impl LlmEventStream for Replay {

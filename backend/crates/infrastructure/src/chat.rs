@@ -141,7 +141,7 @@ fn parts_from_json(raw: &str, row_id: &str) -> Result<Vec<MessagePart>, Reposito
 
 macro_rules! message_select {
     () => {
-        "SELECT id, topic_id, role, status, parts, error_code, error_message, \
+        "SELECT id, topic_id, session_id, role, status, parts, error_code, error_message, \
          created_at, last_event_id, updated_at FROM chat_messages"
     };
 }
@@ -149,6 +149,7 @@ macro_rules! message_select {
 fn message_from_row(row: &SqliteRow) -> Result<ChatMessage, RepositoryError> {
     let id: String = row.try_get("id").map_err(storage)?;
     let topic_id: String = row.try_get("topic_id").map_err(storage)?;
+    let session_id: Option<String> = row.try_get("session_id").map_err(storage)?;
     let role: String = row.try_get("role").map_err(storage)?;
     let status: String = row.try_get("status").map_err(storage)?;
     let parts: String = row.try_get("parts").map_err(storage)?;
@@ -169,6 +170,10 @@ fn message_from_row(row: &SqliteRow) -> Result<ChatMessage, RepositoryError> {
     Ok(ChatMessage {
         id: MessageId::new(parse_id(&id)?),
         topic_id: TopicId::new(parse_id(&topic_id)?),
+        session_id: session_id
+            .as_deref()
+            .map(|s| parse_id(s).map(domain::TutorSessionId::new))
+            .transpose()?,
         role: match role.as_str() {
             "user" => MessageRole::User,
             "assistant" => MessageRole::Assistant,
@@ -201,8 +206,8 @@ impl SqliteChatRepository {
 }
 
 const INSERT: &str = "INSERT INTO chat_messages \
-    (id, topic_id, role, status, parts, error_code, error_message, created_at, last_event_id, \
-     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    (id, topic_id, session_id, role, status, parts, error_code, error_message, created_at, \
+     last_event_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 /// A uniqueness violation here can only be the one-streaming-per-topic index
 /// (ids are generated), so it is reported as a conflict.
@@ -225,6 +230,7 @@ impl ChatRepository for SqliteChatRepository {
             sqlx::query(INSERT)
                 .bind(m.id.to_string())
                 .bind(m.topic_id.to_string())
+                .bind(m.session_id.map(|s| s.to_string()))
                 .bind(m.role.as_str())
                 .bind(m.status.as_str())
                 .bind(parts_to_json(&m.parts))

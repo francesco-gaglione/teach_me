@@ -24,6 +24,7 @@ pub mod secret;
 pub mod skills;
 pub mod sqlite;
 pub mod tts;
+pub mod tutor_sessions;
 pub mod users;
 
 pub use self::fsrs::FsrsScheduler;
@@ -52,4 +53,5 @@ pub use reviews::SqliteReviewRepository;
 pub use secret::Secret;
 pub use skills::{SqliteEvidenceRepository, SqliteSkillRepository};
 pub use tts::{Qwen3TtsBuildError, Qwen3TtsConfig, Qwen3TtsSynthesizer, parse_voices};
+pub use tutor_sessions::SqliteTutorSessionRepository;
 pub use users::{SqliteSessionRepository, SqliteUserRepository};

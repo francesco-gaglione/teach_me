@@ -9,22 +9,27 @@ use std::sync::Arc;
 
 use domain::llm::ToolDef;
 use domain::{
-    Clock, IdGenerator, JobId, Mission, MissionContent, MissionRepository, Preference,
+    Clock, IdGenerator, JobId, MessageId, Mission, MissionContent, MissionRepository, Preference,
     PreferenceId, PreferenceRepository, PreferenceScope, PreferenceText, RepositoryError,
-    ScopeKind, Topic, TopicId, TopicRepository,
+    ScopeKind, Topic, TopicId, TopicMode, TopicRepository, TutorMode, TutorSession,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::error::{AppError, ConflictReason};
+use crate::exam_tools::{ExamCall, ExamOutcome, ExamTools, GradeAnswerInput, UnavailableExamTools};
 use crate::lessons::LessonService;
+use crate::next_step::NextStepService;
 use crate::prompts::{TutorPrompts, render_template};
 use crate::time_util::now_millis;
+use crate::tutor_mode::mode_allows;
 
 pub const SAVE_MISSION_DRAFT: &str = "save_mission_draft";
 pub const PROPOSE_MISSION_CHANGE: &str = "propose_mission_change";
 pub const SAVE_PREFERENCE: &str = "save_preference";
 pub const REQUEST_LESSON: &str = "request_lesson";
+pub const NEXT_QUESTION: &str = "next_question";
+pub const GRADE_ANSWER: &str = "grade_answer";
 
 /// Preferences kept per scope (global, or one topic). Past it the tool refuses,
 /// so a looping model cannot grow the table without bound.
@@ -38,6 +43,8 @@ pub fn loggable_tool_name(name: &str) -> &'static str {
         PROPOSE_MISSION_CHANGE => PROPOSE_MISSION_CHANGE,
         SAVE_PREFERENCE => SAVE_PREFERENCE,
         REQUEST_LESSON => REQUEST_LESSON,
+        NEXT_QUESTION => NEXT_QUESTION,
+        GRADE_ANSWER => GRADE_ANSWER,
         _ => "unknown",
     }
 }
@@ -86,6 +93,8 @@ impl ToolKit {
             PROPOSE_MISSION_CHANGE,
             SAVE_PREFERENCE,
             REQUEST_LESSON,
+            NEXT_QUESTION,
+            GRADE_ANSWER,
         ] {
             if !defs.iter().any(|(n, _, _)| n == name) {
                 return Err(ToolKitError::Tools(format!("tool `{name}` is missing")));
@@ -465,7 +474,7 @@ pub enum ToolAbort {
 }
 
 /// State shared by the tools of one turn.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TurnState {
     /// When the assistant message started. A draft created at or after this
     /// instant was saved by an earlier attempt of the same message.
@@ -474,6 +483,35 @@ pub struct TurnState {
     pub mission_tool_done: bool,
     /// `request_lesson` already produced the card of this turn.
     pub lesson_requested: bool,
+    /// The open session of the turn, read once when it started. `None`:
+    /// today's rules apply and the exam tools are not admitted.
+    pub session: Option<TurnSession>,
+    /// Exam tools whose one call of the turn is spent: a call that passed the
+    /// mode check and the input validation (`chat.md` §6.3, "Tool rules").
+    pub exam_spent: Vec<&'static str>,
+}
+
+impl TurnState {
+    #[must_use]
+    pub const fn new(started_at: OffsetDateTime) -> Self {
+        Self {
+            started_at,
+            mission_tool_done: false,
+            lesson_requested: false,
+            session: None,
+            exam_spent: Vec::new(),
+        }
+    }
+}
+
+/// The session a turn belongs to.
+#[derive(Debug, Clone)]
+pub struct TurnSession {
+    pub session: TutorSession,
+    /// The mode the tools are checked against (`effective_mode`).
+    pub mode: TutorMode,
+    /// The person's message of the turn.
+    pub answer: Option<MessageId>,
 }
 
 pub struct TutorTools {
@@ -486,9 +524,21 @@ pub struct TutorTools {
     /// The use case behind `POST /topics/{id}/lessons`, so the tool cannot
     /// drift from the endpoint. Unset only in setups without lessons.
     lessons: Option<Arc<LessonService>>,
+    /// The guard of `POST /topics/{id}/lessons` for socratic topics.
+    next_step: Option<Arc<NextStepService>>,
+    exam: Arc<dyn ExamTools>,
 }
 
-fn storage_abort(error: &RepositoryError) -> ToolAbort {
+/// `chat.md` §6.4. Without a session today's rules apply to the tools that
+/// existed before, and the two exam tools are never admitted.
+fn tool_admitted(turn: &TurnState, tool: &str) -> bool {
+    match &turn.session {
+        Some(s) => mode_allows(s.mode, tool),
+        None => !matches!(tool, NEXT_QUESTION | GRADE_ANSWER),
+    }
+}
+
+pub(crate) fn storage_abort(error: &RepositoryError) -> ToolAbort {
     match error {
         RepositoryError::NotFound | RepositoryError::MissingParent => ToolAbort::Gone,
         other => {
@@ -498,7 +548,7 @@ fn storage_abort(error: &RepositoryError) -> ToolAbort {
     }
 }
 
-fn app_abort(error: &AppError) -> ToolAbort {
+pub(crate) fn app_abort(error: &AppError) -> ToolAbort {
     match error {
         AppError::NotFound => ToolAbort::Gone,
         other => {
@@ -526,11 +576,21 @@ impl TutorTools {
             clock,
             ids,
             lessons: None,
+            next_step: None,
+            exam: Arc::new(UnavailableExamTools),
         }
     }
 
     pub fn set_lessons(&mut self, lessons: Arc<LessonService>) {
         self.lessons = Some(lessons);
+    }
+
+    pub fn set_next_step(&mut self, next_step: Arc<NextStepService>) {
+        self.next_step = Some(next_step);
+    }
+
+    pub fn set_exam_tools(&mut self, exam: Arc<dyn ExamTools>) {
+        self.exam = exam;
     }
 
     #[must_use]
@@ -544,7 +604,17 @@ impl TutorTools {
         call: &ToolCall,
         turn: &mut TurnState,
     ) -> Result<ToolRun, ToolAbort> {
+        // Before anything else: a tool the session's mode does not admit has
+        // no effect and spends nothing (`chat.md` §6.3, "Tool rules").
+        if self.kit.schema(&call.name).is_some() && !tool_admitted(turn, &call.name) {
+            return Ok(self.kit.outcome(
+                "common",
+                "not_allowed_in_mode",
+                &[("tool", call.name.as_str())],
+            ));
+        }
         match call.name.as_str() {
+            NEXT_QUESTION | GRADE_ANSWER => self.exam_tool(topic_id, call, turn).await,
             SAVE_MISSION_DRAFT => self.mission_tool(topic_id, call, turn, false).await,
             PROPOSE_MISSION_CHANGE => self.mission_tool(topic_id, call, turn, true).await,
             SAVE_PREFERENCE => self.preference_tool(topic_id, call).await,
@@ -583,11 +653,18 @@ impl TutorTools {
             Ok(clean)
         } else {
             let text = self.kit.problems_text(&problems);
-            Err(Box::new(self.kit.outcome(
-                name,
-                "validation_error",
-                &[("problems", &text)],
-            )))
+            // The exam tools have no text of their own: the generic one.
+            let run = if self.kit.has_outcome(name, "validation_error") {
+                self.kit
+                    .outcome(name, "validation_error", &[("problems", &text)])
+            } else {
+                self.kit.outcome(
+                    "common",
+                    "invalid_input_shape",
+                    &[("tool", name), ("problems", &text)],
+                )
+            };
+            Err(Box::new(run))
         }
     }
 
@@ -700,7 +777,8 @@ impl TutorTools {
     }
 
     /// Same effect as `POST /topics/{id}/lessons` (`lessons.md` §12): the
-    /// admission rules live in [`LessonService::request_generation`].
+    /// admission rules live in [`LessonService::request_generation`], and in
+    /// a socratic topic the guard of the endpoint runs first.
     async fn lesson_tool(
         &self,
         topic_id: TopicId,
@@ -730,6 +808,31 @@ impl TutorTools {
             .await
             .map_err(|e| storage_abort(&e))?
             .ok_or(ToolAbort::Gone)?;
+        // The same guard as the endpoint, so a socratic topic cannot be given
+        // a lesson the learning path does not call for. Nothing is queued.
+        match &self.next_step {
+            Some(steps) => match steps.require_lesson_step(topic.user_id, topic_id).await {
+                Ok(()) => {}
+                Err(AppError::Conflict(ConflictReason::SkillsNotConfirmed)) => {
+                    return Ok(self
+                        .kit
+                        .outcome("request_lesson", "skills_not_confirmed", &[]));
+                }
+                // No active skill means no next step at all, so no lesson is
+                // the next step either.
+                Err(AppError::Conflict(
+                    ConflictReason::NotNextStep | ConflictReason::NoActiveSkills,
+                )) => {
+                    return Ok(self.kit.outcome("request_lesson", "not_next_step", &[]));
+                }
+                Err(e) => return Err(app_abort(&e)),
+            },
+            None if topic.tutoring_mode == TopicMode::Socratic => {
+                tracing::error!("request_lesson on a socratic topic without the step guard");
+                return Ok(self.kit.outcome("common", "internal_error", &[]));
+            }
+            None => {}
+        }
         let (key, job_id) = match lessons.request_generation(topic.user_id, topic_id).await {
             Ok(job) => ("ok", job.id),
             Err(AppError::Conflict(ConflictReason::JobActive)) => {
@@ -760,6 +863,66 @@ impl TutorTools {
         let mut run = self.kit.outcome(name, key, &[]);
         run.lesson_job = Some(job_id);
         Ok(run)
+    }
+
+    /// `next_question` and `grade_answer`: the mode check is done by
+    /// [`run`](Self::run); here the input is validated and `one_per_turn`
+    /// spent, then the call goes to [`ExamTools`].
+    async fn exam_tool(
+        &self,
+        topic_id: TopicId,
+        call: &ToolCall,
+        turn: &mut TurnState,
+    ) -> Result<ToolRun, ToolAbort> {
+        let name = call.name.as_str();
+        let clean = match self.validated(call) {
+            Ok(v) => v,
+            Err(run) => return Ok(*run),
+        };
+        let this = if name == NEXT_QUESTION {
+            NEXT_QUESTION
+        } else {
+            GRADE_ANSWER
+        };
+        if turn.exam_spent.contains(&this) {
+            return Ok(self
+                .kit
+                .outcome("common", "one_per_turn", &[("tool", name)]));
+        }
+        // Spent from here on, whatever the call answers.
+        turn.exam_spent.push(this);
+        // Admitted by the mode check, so there is a session.
+        let Some(turn_session) = &turn.session else {
+            return Ok(self.kit.outcome("common", "internal_error", &[]));
+        };
+        let topic = self
+            .topics
+            .get_system(topic_id)
+            .await
+            .map_err(|e| storage_abort(&e))?
+            .ok_or(ToolAbort::Gone)?;
+        let exam_call = ExamCall {
+            user: topic.user_id,
+            topic_id,
+            session: turn_session.session.clone(),
+            answer: turn_session.answer,
+        };
+        let outcome = if name == NEXT_QUESTION {
+            self.exam.next_question(&exam_call).await?
+        } else {
+            let input = GradeAnswerInput {
+                slot_id: clean["slot_id"].as_str().unwrap_or_default().to_owned(),
+                question_text: clean["question_text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            };
+            self.exam.grade_answer(&exam_call, input).await?
+        };
+        Ok(match outcome {
+            ExamOutcome::Done(result) => ToolRun::reply(result.to_string(), false),
+            ExamOutcome::Refused(refusal) => self.kit.outcome("common", refusal.key(), &[]),
+        })
     }
 
     /// Stores a new version. Only the first mission moves the topic along; a
@@ -1077,5 +1240,74 @@ mod tests {
         let run = kit().outcome("save_preference", "no_such_key", &[]);
         assert!(run.is_error);
         assert!(run.content.contains("Errore interno"), "{}", run.content);
+    }
+
+    #[test]
+    fn the_kit_needs_all_six_tools() {
+        assert_eq!(kit().definitions().len(), 6);
+        for missing in [NEXT_QUESTION, GRADE_ANSWER] {
+            let mut tools: Value = serde_json::from_str(TutorPrompts::embedded().tools).unwrap();
+            tools["tools"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|t| t["name"] != missing);
+            let leaked: &'static str = Box::leak(tools.to_string().into_boxed_str());
+            let prompts = TutorPrompts {
+                tools: leaked,
+                ..TutorPrompts::embedded()
+            };
+            let Err(ToolKitError::Tools(message)) = ToolKit::parse(&prompts) else {
+                panic!("a kit without {missing} must not parse");
+            };
+            assert!(message.contains(missing), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_exam_tools_are_known_to_the_logs() {
+        assert_eq!(loggable_tool_name("next_question"), "next_question");
+        assert_eq!(loggable_tool_name("grade_answer"), "grade_answer");
+        assert_eq!(loggable_tool_name("made up by the model"), "unknown");
+    }
+
+    #[test]
+    fn modes_admit_the_tools_of_the_contract() {
+        use crate::tutor_mode::mode_allows;
+        let all = [
+            SAVE_MISSION_DRAFT,
+            PROPOSE_MISSION_CHANGE,
+            REQUEST_LESSON,
+            SAVE_PREFERENCE,
+            NEXT_QUESTION,
+            GRADE_ANSWER,
+        ];
+        let admitted = |mode| {
+            all.into_iter()
+                .filter(|t| mode_allows(mode, t))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            admitted(TutorMode::Interview),
+            [
+                SAVE_MISSION_DRAFT,
+                PROPOSE_MISSION_CHANGE,
+                REQUEST_LESSON,
+                SAVE_PREFERENCE
+            ]
+        );
+        assert_eq!(
+            admitted(TutorMode::Free),
+            [PROPOSE_MISSION_CHANGE, REQUEST_LESSON, SAVE_PREFERENCE]
+        );
+        for exam in [
+            TutorMode::Diagnostic,
+            TutorMode::Assessment,
+            TutorMode::Surprise,
+        ] {
+            assert_eq!(
+                admitted(exam),
+                [SAVE_PREFERENCE, NEXT_QUESTION, GRADE_ANSWER]
+            );
+        }
     }
 }

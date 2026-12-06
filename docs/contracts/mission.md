@@ -1,6 +1,7 @@
 # Contratto: Mission e preferenze
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.6** (2026-11-29: `skills_proposed` in both tutoring modes, §5), v1.5 (2026-11-29: skill decomposition after research and after a mission change, §5), v1.4 (2026-11-18: tool `request_lesson`, §6), v1.3 (2026-11-15: proposta superata, §3 `replaces_version`), v1.2 (2026-11-11).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.7** (2026-12-05: `request_lesson` in socratic mode, §6), v1.6 (2026-11-29: `skills_proposed` in both tutoring modes, §5), v1.5 (2026-11-29: skill decomposition after research and after a mission change, §5), v1.4 (2026-11-18: tool `request_lesson`, §6), v1.3 (2026-11-15: proposta superata, §3 `replaces_version`), v1.2 (2026-11-11).
+> **v1.7:** `request_lesson` in socratic mode applies the checks of `POST /topics/{id}/lessons` (`chat.md` §6.3) (§6).
 > **v1.6:** `skills_proposed` is sent in both tutoring modes (`standard` and `socratic`), §5.
 > **v1.5:** skill decomposition after research and after a confirmed mission change, skill confirmation before the diagnosis in socratic mode (§5), new SSE events `skills_proposed` and `skills_updated` (§5); the Tutor modes and tools are normative in `chat.md` §6 (§6).
 > **v1.2:** nuovo campo `starting_point` della mission (che cosa la persona sa già), `null` per le versioni precedenti; il Tutor lo chiede sempre nell'intervista (§2, §6, §8).
@@ -150,7 +151,7 @@ Non fanno parte del contratto HTTP; fissano l'intento per `llm-engineer` e backe
 |---|---|---|
 | `save_mission_draft` | `why`, `starting_point`, `success_criteria[]`, `constraints[]`, `out_of_scope[]` | Ammesso solo se il Topic **non** ha una mission confermata. Nuova bozza + parte `mission_proposal` + stato `mission_proposed` |
 | `propose_mission_change` | come sopra | Ammesso solo se il Topic **ha** una mission confermata. Nuova bozza + parte `mission_proposal`, stato invariato |
-| `request_lesson` | nessuno | Ammesso solo con Topic `ready`. Mette in coda un job `lesson_generation` come `POST /topics/{id}/lessons` + parte `lesson_request` (`lessons.md` §12, v1.4) |
+| `request_lesson` | nessuno | Ammesso solo con Topic `ready`. Mette in coda un job `lesson_generation` come `POST /topics/{id}/lessons` + parte `lesson_request` (`lessons.md` §12, v1.4) (socratic mode: chat.md §6.3) |
 | `save_preference` | `scope`, `text` | Nuova preferenza (`topic_id` = Topic corrente se `scope: topic`); duplicati (stesso ambito, stesso testo a meno di maiuscole e spazi) non vengono salvati |
 
 L'ammissibilità dipende dai dati (c'è o no una mission confermata), non dallo stato del Topic. Al più un tool di mission per turno del Tutor.

@@ -178,6 +178,7 @@ impl Fixture {
                     format!("preference_saved:{}", p.text.as_str())
                 }
                 TopicEventPayload::PreferenceDeleted { .. } => "preference_deleted".into(),
+                TopicEventPayload::SessionUpdated(s) => format!("session:{}", s.status.as_str()),
                 TopicEventPayload::SkillsProposed => "skills_proposed".into(),
                 TopicEventPayload::SkillsUpdated => "skills_updated".into(),
                 TopicEventPayload::JobUpdated(j) => format!("job:{}:{}", j.kind, j.status.as_str()),

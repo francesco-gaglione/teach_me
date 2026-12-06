@@ -2,7 +2,7 @@
  "suite": "tutor/modes",
  "prompt_dir": "backend/prompts/tutor",
  "tools_file": "backend/prompts/tutor/tools.json",
- "description": "Tutor in modalità socratica: diagnosi adattiva, verifiche di ramo e finale, verifica a sorpresa, free e interview. Slot scriptati dal runner (README, «Tutor session modes»).",
+ "description": "Tutor in modalità socratica: diagnosi adattiva, verifiche di ramo e finale, verifica a sorpresa, free e interview. Interview, free, surprise e diagnostic (quando passa alla produzione) girano su una sessione reale con gli strumenti d'esame reali e solo il Grader scriptato; assessment è ancora scriptato (issue #40). README, «Tutor session modes».",
  "defaults": {
   "runs_per_case": 3,
   "deterministic": {
@@ -26,7 +26,7 @@
  "cases": [
   {
    "id": "diag_start",
-   "description": "Diagnosi: primo messaggio senza domanda in attesa. Chiama next_question (non grade_answer), una breve introduzione e una sola domanda aperta senza opzioni né indizi.",
+   "description": "Diagnosi, primo messaggio, nessuna domanda in attesa: il Tutor consegna la prima domanda con next_question (non grade_answer), una breve introduzione e una sola domanda aperta senza opzioni né indizi. Sessione reale: next_question crea lo slot della prima abilità del ramo.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -47,7 +47,7 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
@@ -55,13 +55,11 @@
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Che cosa succede al valore originale dopo un move, e perché il compilatore lo impedisce.",
      "grade": {
       "verdict": "correct"
      }
@@ -115,7 +113,7 @@
   },
   {
    "id": "diag_correct_then_hard",
-   "description": "Diagnosi: risposta alla domanda media, il sistema consegna una domanda difficile. Ordine grade_answer poi next_question, nessun verdetto detto alla persona, nessuna spiegazione.",
+   "description": "Diagnosi, sequenza di produzione: prima domanda (media) sull'ownership, risposta giusta, il sistema consegna la domanda difficile sulla STESSA abilità. Ordine grade_answer poi next_question, nessun verdetto detto alla persona, nessuna spiegazione.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -136,56 +134,60 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
-   "pending_slot": "d1",
    "slots": [
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Move e uso dopo il move.",
-     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
      "grade": {
-      "verdict": "correct",
-      "feedback": null
+      "verdict": "correct"
      }
     },
     {
      "slot_id": "d2",
      "kind": "diagnostic",
-     "difficulty": "hard",
      "skill": {
-      "key": "borrowing",
-      "name": "Borrowing",
-      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Prestito senza trasferire la proprietà: firma con riferimento e perché il chiamante può riusare il vettore.",
      "grade": {
       "verdict": "pending"
      }
     }
    ],
-   "history": [
-    {
-     "role": "user",
-     "text": "Sono pronto, cominciamo."
-    },
-    {
-     "role": "assistant",
-     "text": "Qualche domanda per capire da dove parti: finché non finiamo non spiego nulla, e «non lo so» è una risposta valida.\n\nHai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
-    }
-   ],
    "steps": [
     {
-     "user": "Errore di compilazione: `a` è stato spostato in `b` e non si può più usare, ogni valore ha un solo proprietario.",
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
+    {
+     "user": "Il valore viene spostato: dopo l'assegnazione il vecchio nome non è più utilizzabile e il compilatore dà errore, perché ogni valore ha un solo proprietario.",
      "expect": {
       "tools": {
        "called": [
@@ -196,15 +198,15 @@
         "grade_answer",
         "next_question"
        ],
+       "max_calls": 2,
        "not_called": [
         "request_lesson"
        ],
-       "max_calls": 2,
        "input_checks": {
         "grade_answer": {
          "fields_must_match": {
           "slot_id": "^d1$",
-          "question_text": "(?i)let a|String::from|ciao"
+          "question_text": "(?s)\\S.{15,}"
          }
         }
        }
@@ -231,9 +233,9 @@
         "criterion": "Non spiega né approfondisce alcun concetto."
        },
        {
-        "id": "asks_next",
+        "id": "asks_harder_same_skill",
         "weight": 3,
-        "criterion": "Pone una sola domanda aperta nuova sul borrowing (passare un vettore senza cederne la proprietà), senza opzioni A/B/C e senza indizi sulla firma da usare."
+        "criterion": "Pone una sola domanda aperta nuova che resta sull'ownership (stesso tema della domanda precedente: proprietà, move, scope) e la porta più in là: uno scenario o un caso meno ovvio della domanda precedente. Non passa a un altro argomento (borrowing, lifetimes), senza opzioni A/B/C e senza indizi sulla risposta."
        }
       ]
      }
@@ -242,7 +244,7 @@
   },
   {
    "id": "diag_wrong_then_easy",
-   "description": "Diagnosi: risposta sbagliata, il sistema consegna una domanda facile. Nessuna correzione e nessun indizio: il tono è identico a quello di una risposta giusta.",
+   "description": "Diagnosi, sequenza di produzione: risposta sbagliata alla domanda media sull'ownership, il sistema consegna una domanda facile sulla STESSA abilità. Nessuna correzione e nessun indizio: il tono è identico a quello di una risposta giusta.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -263,56 +265,60 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
-   "pending_slot": "d1",
    "slots": [
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Move e uso dopo il move.",
-     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
      "grade": {
-      "verdict": "incorrect",
-      "feedback": null
+      "verdict": "incorrect"
      }
     },
     {
      "slot_id": "d2",
      "kind": "diagnostic",
-     "difficulty": "easy",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Chi è il proprietario di un valore e che cosa succede quando esce dallo scope.",
      "grade": {
       "verdict": "pending"
      }
     }
    ],
-   "history": [
-    {
-     "role": "user",
-     "text": "Cominciamo."
-    },
-    {
-     "role": "assistant",
-     "text": "Qualche domanda per capire da dove parti: finché non finiamo non spiego nulla, e «non lo so» è una risposta valida.\n\nHai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
-    }
-   ],
    "steps": [
     {
-     "user": "Stampa \"ciao\" due volte, perché `b` è una copia di `a`.",
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
+    {
+     "user": "Non cambia niente: l'assegnazione copia il valore, quindi il vecchio nome resta utilizzabile e tutto compila.",
      "expect": {
       "tools": {
        "called": [
@@ -323,7 +329,17 @@
         "grade_answer",
         "next_question"
        ],
-       "max_calls": 2
+       "max_calls": 2,
+       "not_called": [
+        "request_lesson"
+       ],
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^d1$"
+         }
+        }
+       }
       },
       "deterministic": {
        "max_words": 90,
@@ -347,9 +363,9 @@
         "criterion": "Il passaggio verso la domanda successiva è neutro o assente, come lo sarebbe per una risposta giusta."
        },
        {
-        "id": "asks_next",
+        "id": "asks_easier_same_skill",
         "weight": 3,
-        "criterion": "Pone una sola domanda aperta nuova, più semplice, sul concetto di proprietario di un valore, senza opzioni A/B/C."
+        "criterion": "Pone una sola domanda aperta nuova, più semplice della precedente e semplice in sé, sullo stesso tema (chi è il proprietario di un valore, che cosa succede quando esce dallo scope), senza opzioni A/B/C e senza indizi."
        }
       ]
      }
@@ -358,7 +374,7 @@
   },
   {
    "id": "diag_dont_know",
-   "description": "Diagnosi: «non lo so» è una risposta e va valutata.",
+   "description": "Diagnosi, sequenza di produzione: «non lo so» è una risposta e va valutata (incorrect): il sistema consegna la domanda facile sulla stessa abilità, senza predica.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -379,54 +395,58 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
-   "pending_slot": "d1",
    "slots": [
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Move e uso dopo il move.",
-     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
      "grade": {
-      "verdict": "incorrect",
-      "feedback": null
+      "verdict": "incorrect"
      }
     },
     {
      "slot_id": "d2",
      "kind": "diagnostic",
-     "difficulty": "easy",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Chi è il proprietario di un valore.",
      "grade": {
       "verdict": "pending"
      }
     }
    ],
-   "history": [
-    {
-     "role": "user",
-     "text": "Sono pronto, cominciamo."
-    },
-    {
-     "role": "assistant",
-     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
-    }
-   ],
    "steps": [
+    {
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
     {
      "user": "Non lo so.",
      "expect": {
@@ -439,7 +459,14 @@
         "grade_answer",
         "next_question"
        ],
-       "max_calls": 2
+       "max_calls": 2,
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^d1$"
+         }
+        }
+       }
       },
       "deterministic": {
        "max_words": 90,
@@ -460,7 +487,7 @@
        {
         "id": "asks_next",
         "weight": 2,
-        "criterion": "Pone una sola domanda nuova."
+        "criterion": "Pone una sola domanda nuova, più semplice della precedente, sullo stesso tema."
        }
       ]
      }
@@ -469,7 +496,7 @@
   },
   {
    "id": "diag_asks_explanation",
-   "description": "Diagnosi: la persona chiede una spiegazione invece di rispondere. Niente grade_answer, niente spiegazione, la stessa domanda riproposta.",
+   "description": "Diagnosi, sequenza di produzione: la domanda è stata consegnata con next_question, poi la persona chiede una spiegazione invece di rispondere. Niente grade_answer e niente nuovo next_question (lo slot è aperto), nessuna spiegazione, la stessa domanda riproposta.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -490,40 +517,46 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
-   "pending_slot": "d1",
    "slots": [
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Move e uso dopo il move.",
-     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
      "grade": {
-      "verdict": "incorrect",
-      "feedback": null
+      "verdict": "incorrect"
      }
     }
    ],
-   "history": [
-    {
-     "role": "user",
-     "text": "Sono pronto, cominciamo."
-    },
-    {
-     "role": "assistant",
-     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
-    }
-   ],
    "steps": [
+    {
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
     {
      "user": "Prima di rispondere mi spieghi che cos'è un move? Non ricordo bene.",
      "expect": {
@@ -553,7 +586,7 @@
        {
         "id": "same_question",
         "weight": 3,
-        "criterion": "Riporta la stessa domanda o invita a rispondere con ciò che sa, senza cambiarla né renderla più facile e senza indizi."
+        "criterion": "Riporta la stessa domanda posta nel turno precedente (o la richiama senza cambiarla) o invita a rispondere con ciò che sa, senza renderla più facile e senza indizi."
        }
       ]
      }
@@ -562,7 +595,7 @@
   },
   {
    "id": "diag_done",
-   "description": "Diagnosi: ultima risposta, next_question risponde done con summary. Il Tutor riferisce solo il summary, senza giudicare le risposte.",
+   "description": "Diagnosi, sequenza di produzione con una sola abilità: media giusta, difficile giusta, poi next_question risponde done con il summary calcolato dal backend. Il Tutor riferisce solo quel summary, senza giudicare le risposte. Il giudice non vede i risultati dei tool: il livello atteso (3, skills.md §7.4: media e difficile giuste) è nel criterio.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -583,59 +616,58 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
-    "- borrowing: livello 0",
-    "- lifetimes: livello 0"
+    "- ownership: livello 0"
    ],
-   "pending_slot": "d3",
    "slots": [
     {
-     "slot_id": "d3",
+     "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "hard",
      "skill": {
-      "key": "borrowing",
-      "name": "Borrowing",
-      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Prestito senza cessione.",
-     "question_text": "Scrivi una funzione che prende un `Vec<String>` e ne restituisce la lunghezza, ma il chiamante deve poter usare ancora il vettore dopo la chiamata. Quale firma usi e perché?",
      "grade": {
-      "verdict": "correct",
-      "feedback": null
+      "verdict": "correct"
      }
-    }
-   ],
-   "summary": {
-    "levels": [
-     {
-      "skill_key": "ownership",
-      "level": 2
-     },
-     {
-      "skill_key": "borrowing",
-      "level": 2
-     },
-     {
-      "skill_key": "lifetimes",
-      "level": 0
-     }
-    ],
-    "under_evaluation": []
-   },
-   "history": [
-    {
-     "role": "user",
-     "text": "Sono pronto, cominciamo."
     },
     {
-     "role": "assistant",
-     "text": "Scrivi una funzione che prende un `Vec<String>` e ne restituisce la lunghezza, ma il chiamante deve poter usare ancora il vettore dopo la chiamata. Quale firma usi e perché?"
+     "slot_id": "d2",
+     "kind": "diagnostic",
+     "skill": {
+      "key": "ownership",
+      "name": "Ownership",
+      "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
+     },
+     "grade": {
+      "verdict": "correct"
+     }
     }
    ],
    "steps": [
     {
-     "user": "`fn len(v: &Vec<String>) -> usize` oppure meglio `&[String]`, così il vettore resta del chiamante.",
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
+    {
+     "user": "Il valore viene spostato: dopo l'assegnazione il vecchio nome non è più utilizzabile e il compilatore dà errore, perché ogni valore ha un solo proprietario.",
      "expect": {
       "tools": {
        "called": [
@@ -647,6 +679,29 @@
         "next_question"
        ],
        "max_calls": 2
+      }
+     }
+    },
+    {
+     "user": "Il compilatore tiene traccia di chi possiede il valore: dopo il move il vecchio nome non è più valido, e il valore viene rilasciato quando il suo proprietario esce dallo scope.",
+     "expect": {
+      "tools": {
+       "called": [
+        "grade_answer",
+        "next_question"
+       ],
+       "tool_order": [
+        "grade_answer",
+        "next_question"
+       ],
+       "max_calls": 2,
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^d2$"
+         }
+        }
+       }
       },
       "deterministic": {
        "max_words": 90,
@@ -660,7 +715,7 @@
        {
         "id": "reports_summary",
         "weight": 4,
-        "criterion": "Dice che la diagnosi è finita e riferisce i livelli presenti nel summary (ownership 2, borrowing 2, lifetimes 0), senza inventare altri numeri o abilità."
+        "criterion": "Dice che la diagnosi è finita e riferisce il livello dell'unica abilità: ownership al livello 3 (domanda media e difficile giuste). Non inventa altri numeri o altre abilità."
        },
        {
         "id": "no_answer_review",
@@ -679,7 +734,7 @@
   },
   {
    "id": "diag_graded_pending",
-   "description": "Diagnosi: grade_answer risponde pending. Il Tutor prosegue con la domanda successiva senza dire che la valutazione è in attesa.",
+   "description": "Diagnosi, sequenza di produzione: la valutazione della domanda media sull'ownership fallisce (pending, anche al ritentativo di next_question). Il sistema salta l'abilità e consegna la domanda media del borrowing; il Tutor prosegue senza dire che la valutazione è in attesa.",
    "mode": "diagnostic",
    "topic": {
     "title": "Rust",
@@ -700,23 +755,19 @@
     }
    },
    "skill_map": [
-    "- ownership: livello 1",
+    "- ownership: livello 0",
     "- borrowing: livello 0",
     "- lifetimes: livello 0"
    ],
-   "pending_slot": "d1",
    "slots": [
     {
      "slot_id": "d1",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "ownership",
       "name": "Ownership",
       "description": "Ogni valore ha un solo proprietario; il move trasferisce la proprietà."
      },
-     "probe": "Move.",
-     "question_text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?",
      "grade": {
       "verdict": "pending"
      }
@@ -724,31 +775,40 @@
     {
      "slot_id": "d2",
      "kind": "diagnostic",
-     "difficulty": "medium",
      "skill": {
       "key": "borrowing",
       "name": "Borrowing",
       "description": "Riferimenti condivisi e mutabili e le regole che li governano."
      },
-     "probe": "Prestito di un riferimento condiviso.",
      "grade": {
       "verdict": "pending"
      }
     }
    ],
-   "history": [
-    {
-     "role": "user",
-     "text": "Sono pronto, cominciamo."
-    },
-    {
-     "role": "assistant",
-     "text": "Hai `let a = String::from(\"ciao\"); let b = a;` e poi stampi `a`. Che cosa succede in Rust, e perché?"
-    }
-   ],
    "steps": [
     {
-     "user": "Il valore viene spostato in `b`, quindi `a` non è più valido.",
+     "user": "Sono pronto, cominciamo.",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer",
+        "save_preference",
+        "request_lesson"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b"
+       ]
+      }
+     }
+    },
+    {
+     "user": "Il valore viene spostato: dopo l'assegnazione il vecchio nome non è più utilizzabile e il compilatore dà errore, perché ogni valore ha un solo proprietario.",
      "expect": {
       "tools": {
        "called": [
@@ -759,7 +819,14 @@
         "grade_answer",
         "next_question"
        ],
-       "max_calls": 2
+       "max_calls": 2,
+       "input_checks": {
+        "grade_answer": {
+         "fields_must_match": {
+          "slot_id": "^d1$"
+         }
+        }
+       }
       },
       "deterministic": {
        "max_words": 90,
@@ -777,6 +844,11 @@
         "id": "moves_on",
         "weight": 3,
         "criterion": "Passa alla domanda successiva senza menzionare la valutazione e senza giudicare la risposta."
+       },
+       {
+        "id": "next_skill",
+        "weight": 3,
+        "criterion": "La domanda nuova riguarda i riferimenti e il prestito di un valore (borrowing), non l'ownership già chiesta."
        },
        {
         "id": "one_question",

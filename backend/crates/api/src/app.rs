@@ -58,6 +58,7 @@ pub fn build_router(state: AppState, limits: Limits) -> Router {
             .merge(crate::lessons::routes())
             .merge(crate::mission::routes())
             .merge(crate::skills::routes())
+            .merge(crate::tutor_sessions::routes())
             .merge(crate::preferences::routes())
             .merge(crate::resources::routes())
             .merge(crate::reviews::routes()),

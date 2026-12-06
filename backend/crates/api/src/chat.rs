@@ -62,6 +62,8 @@ impl ErrorDto {
 pub struct MessageDto {
     id: String,
     topic_id: String,
+    /// Explicit `null` for messages outside any session.
+    session_id: Option<String>,
     role: &'static str,
     status: &'static str,
     parts: Vec<PartDto>,
@@ -76,6 +78,7 @@ impl From<&ChatMessage> for MessageDto {
         Self {
             id: m.id.to_string(),
             topic_id: m.topic_id.to_string(),
+            session_id: m.session_id.map(|s| s.to_string()),
             role: match m.role {
                 MessageRole::User => "user",
                 MessageRole::Assistant => "assistant",

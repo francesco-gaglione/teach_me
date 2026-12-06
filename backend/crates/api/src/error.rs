@@ -175,6 +175,7 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         ConflictReason::NotNextStep => "not_next_step",
         ConflictReason::SkillsNotConfirmed => "skills_not_confirmed",
         ConflictReason::AssessmentLocked => "assessment_locked",
+        ConflictReason::SessionActive => "session_active",
         ConflictReason::TurnInProgress
         | ConflictReason::NotRetryable
         | ConflictReason::MissionNotOpen
@@ -188,11 +189,14 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         | ConflictReason::ImportInProgress
         | ConflictReason::ReadAloudOff
         | ConflictReason::StepInProgress
+        | ConflictReason::SessionClosed
         | ConflictReason::SkillsNotOpen => "conflict",
     }
 }
 
 /// `(italian, english)` sentence for a 409 reason.
+// One arm per reason: the match is the table, splitting it would hide it.
+#[allow(clippy::too_many_lines)]
 fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
     match reason {
         ConflictReason::TurnInProgress => (
@@ -279,6 +283,14 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::StepInProgress => (
             "Il passo è già avviato: aprilo dalla lezione o dall'operazione in corso.",
             "The step is already started: open its lesson or follow its job.",
+        ),
+        ConflictReason::SessionActive => (
+            "C'è già una sessione di verifica aperta su questo argomento: riprendila o abbandonala.",
+            "An examination session is already open on this topic: resume it or abandon it.",
+        ),
+        ConflictReason::SessionClosed => (
+            "La sessione è già conclusa.",
+            "The session has already ended.",
         ),
         ConflictReason::SkillsNotOpen => (
             "La scomposizione in abilità non è aperta alla conferma: ricarica la mappa.",

@@ -5,12 +5,14 @@ use crate::stream_limit::StreamLimiter;
 use application::{
     AccountService, AttemptService, AudioPreparer, AudioService, AudioSettings, AudioWorker,
     AuthService, ChatService, ChatSettings, ClipCache, ComponentRequestService,
-    DecompositionCatchUp, DocumentService, FolderService, GenerateLesson, Grader, HighlightService,
-    ImportDocument, JobHandler, JobRunner, JobService, JobSettings, KeyScopedLlm, LessonPrompts,
-    LessonService, LessonSettings, LlmBudget, LlmKeys, MissionService, NextStepService,
-    PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService, ReviewService,
-    RunLessonCompletion, RunResearch, RunSkillBackfill, RunSkillDecomposition, SkillDecomposer,
-    SkillEvidence, SkillService, StepStarter, StrokeService, TopicService, TutorPrompts,
+    DecompositionCatchUp, DiagnosticPlacement, DocumentService, FolderService, GenerateLesson,
+    Grader, HighlightService, ImportDocument, JobHandler, JobRunner, JobService, JobSettings,
+    KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget, LlmKeys, MissionService,
+    NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService,
+    ReviewService, RunLessonCompletion, RunResearch, RunSkillBackfill, RunSkillDecomposition,
+    RunTutorGrading, SessionExamTools, SkillDecomposer, SkillEvidence, SkillService, SlotGrading,
+    StepStarter, StrokeService, SurpriseChecks, TopicService, TutorGradingSettings, TutorPrompts,
+    TutorSessionService,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -26,7 +28,7 @@ use infrastructure::{
     SqliteLearningRepository, SqliteLessonRepository, SqliteLlmUsageRepository,
     SqliteMissionRepository, SqlitePreferenceRepository, SqliteResourceRepository,
     SqliteReviewRepository, SqliteSessionRepository, SqliteSkillRepository, SqliteStrokeRepository,
-    SqliteTopicRepository, SqliteUserRepository, XChaChaSecretCipher,
+    SqliteTopicRepository, SqliteTutorSessionRepository, SqliteUserRepository, XChaChaSecretCipher,
 };
 
 /// Knobs that have contract-mandated defaults but that tests need to turn.
@@ -155,6 +157,7 @@ pub struct AppState {
     pub skills: Arc<SkillService>,
     pub next_step: Arc<NextStepService>,
     pub step_starter: Arc<StepStarter>,
+    pub tutor_sessions: Arc<TutorSessionService>,
     pub preferences: Arc<PreferenceService>,
     pub jobs: Arc<JobService>,
     pub resources: Arc<ResourceService>,
@@ -176,6 +179,9 @@ pub struct AppState {
     research: Arc<RunResearch>,
     skill_decomposition: Arc<RunSkillDecomposition>,
     skill_backfill: Arc<RunSkillBackfill>,
+    tutor_grading: Arc<RunTutorGrading>,
+    /// Queues the `tutor_grading` jobs nobody queued, with the runner's sweeps.
+    tutor_grading_sweep: Arc<application::TutorGradingSweep>,
     generation: Arc<GenerateLesson>,
     completion: Arc<RunLessonCompletion>,
     job_settings: JobSettings,
@@ -464,21 +470,86 @@ impl AppState {
             Some(audio) => lessons.with_audio(audio.clone()),
             None => lessons,
         });
+        let evidence_repo = Arc::new(SqliteEvidenceRepository::new(pool.clone()));
+        let skill_evidence = Arc::new(SkillEvidence::new(
+            skill_repo.clone(),
+            evidence_repo.clone(),
+            clock.clone(),
+            ids.clone(),
+        ));
+        let tutor_session_repo = Arc::new(SqliteTutorSessionRepository::new(pool.clone()));
+        let surprise_checks = Arc::new(SurpriseChecks::new(
+            skill_repo.clone(),
+            evidence_repo.clone(),
+            skill_evidence.clone(),
+            clock.clone(),
+        ));
+        let diagnostic = Arc::new(DiagnosticPlacement::new(
+            tutor_session_repo.clone(),
+            skill_repo.clone(),
+            evidence_repo,
+            lesson_repo.clone(),
+            skill_evidence.clone(),
+            events.clone(),
+            clock.clone(),
+            ids.clone(),
+        ));
+        let tutor_sessions = Arc::new(TutorSessionService::new(
+            tutor_session_repo.clone(),
+            topic_repo.clone(),
+            mission_repo.clone(),
+            skill_repo.clone(),
+            surprise_checks.clone(),
+            events.clone(),
+            clock.clone(),
+            ids.clone(),
+            jobs.clone(),
+        ));
+        let slot_grading = Arc::new(SlotGrading::new(
+            tutor_session_repo.clone(),
+            chat_repo.clone(),
+            skill_repo.clone(),
+            surprise_checks,
+            diagnostic.clone(),
+            grader.clone(),
+            keys.clone(),
+            tutor_sessions.clone(),
+            clock.clone(),
+            options.lessons.grader_timeout,
+        ));
+        let tutor_grading = Arc::new(RunTutorGrading::new(
+            topic_repo.clone(),
+            tutor_session_repo.clone(),
+            slot_grading.clone(),
+            diagnostic.clone(),
+            tutor_sessions.clone(),
+            keys.clone(),
+            clock.clone(),
+            TutorGradingSettings::default(),
+        ));
+        let tutor_grading_sweep = Arc::new(application::TutorGradingSweep::new(
+            tutor_session_repo.clone(),
+            jobs.clone(),
+        ));
+        let exam_tools = Arc::new(SessionExamTools::new(
+            tutor_session_repo,
+            topic_repo.clone(),
+            chat_repo.clone(),
+            slot_grading,
+            diagnostic,
+            tutor_sessions.clone(),
+            clock.clone(),
+        ));
         let step_starter = Arc::new(StepStarter::new(
             next_step.clone(),
             lessons.clone(),
             topic_repo.clone(),
             skill_repo.clone(),
+            tutor_sessions.clone(),
             clock.clone(),
         ));
         let highlights = Arc::new(HighlightService::new(lesson_repo.clone(), highlight_repo));
         let strokes = Arc::new(StrokeService::new(lesson_repo.clone(), stroke_repo));
-        let skill_evidence = Arc::new(SkillEvidence::new(
-            skill_repo.clone(),
-            Arc::new(SqliteEvidenceRepository::new(pool.clone())),
-            clock.clone(),
-            ids.clone(),
-        ));
         let attempts = Arc::new(
             AttemptService::new(
                 lesson_repo.clone(),
@@ -558,6 +629,9 @@ impl AppState {
             )
             .with_lessons(lesson_repo)
             .with_lesson_requests(lessons.clone())
+            .with_next_step(next_step.clone())
+            .with_sessions(tutor_sessions.clone())
+            .with_exam_tools(exam_tools)
             .with_documents(document_repo),
         );
         Self {
@@ -574,6 +648,7 @@ impl AppState {
             skills,
             next_step,
             step_starter,
+            tutor_sessions,
             preferences,
             jobs,
             resources,
@@ -593,6 +668,8 @@ impl AppState {
             research,
             skill_decomposition,
             skill_backfill,
+            tutor_grading,
+            tutor_grading_sweep,
             generation,
             completion,
             job_settings: options.jobs,
@@ -625,6 +702,12 @@ impl AppState {
     #[must_use]
     pub fn skill_backfill_handler(&self) -> Arc<dyn JobHandler> {
         self.skill_backfill.clone()
+    }
+
+    /// The handler of `tutor_grading` jobs.
+    #[must_use]
+    pub fn tutor_grading_handler(&self) -> Arc<dyn JobHandler> {
+        self.tutor_grading.clone()
     }
 
     /// The handler of `document_import` jobs.
@@ -675,10 +758,19 @@ impl AppState {
     /// Kinds without a handler are not executed: their jobs wait in the queue.
     #[must_use]
     pub fn job_runner(&self, handlers: Vec<(JobKind, Arc<dyn JobHandler>)>) -> JobRunner {
-        handlers.into_iter().fold(
+        let grades = handlers
+            .iter()
+            .any(|(kind, _)| *kind == JobKind::TutorGrading);
+        let runner = handlers.into_iter().fold(
             JobRunner::new(self.jobs.clone(), self.job_settings)
                 .with_heartbeat(self.heartbeat.clone()),
             |runner, (kind, handler)| runner.with_handler(kind, handler),
-        )
+        );
+        // Stranded slots are only worth a job where something runs it.
+        if grades {
+            runner.with_sweep(self.tutor_grading_sweep.clone())
+        } else {
+            runner
+        }
     }
 }

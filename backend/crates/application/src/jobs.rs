@@ -214,6 +214,32 @@ impl JobService {
         Ok(job)
     }
 
+    /// Queues a job of `kind` for work that already happened (a Tutor session
+    /// that closed with answers still to grade), whoever caused it. Unlike
+    /// [`enqueue`](Self::enqueue) it does not require the owner's key: the
+    /// work is owed either way, and a job that finds no key fails with
+    /// `llm_key_missing` and is retried by the owner. `Ok(None)` when the topic
+    /// already has an active job of the kind: the running or queued one picks
+    /// the new work up, so the request is idempotent.
+    pub async fn enqueue_pending(
+        &self,
+        topic_id: TopicId,
+        kind: JobKind,
+    ) -> Result<Option<Job>, AppError> {
+        let job = self.new_job(topic_id, kind);
+        match self.jobs.insert(&job).await {
+            Ok(()) => {
+                self.announce(&job);
+                Ok(Some(job))
+            }
+            Err(RepositoryError::Conflict) => Ok(None),
+            Err(RepositoryError::MissingParent | RepositoryError::NotFound) => {
+                Err(AppError::NotFound)
+            }
+            Err(other) => Err(other.into()),
+        }
+    }
+
     /// Whether `user` has a model key, so a job that needs one can be queued.
     pub(crate) async fn llm_key_available(&self, user: UserId) -> bool {
         self.keys.require(user).await.is_ok()
@@ -439,8 +465,20 @@ pub trait JobHandler: Send + Sync {
     async fn on_failed(&self, _job: &Job, _error: &JobError) {}
 }
 
+/// Work no job was queued for, found by looking at the stored state: queues
+/// the jobs it needs. Run by the runner at startup and when it is idle, so it
+/// must be cheap, idempotent and never fail the loop (log and go on).
+#[async_trait]
+pub trait JobSweep: Send + Sync {
+    async fn sweep(&self);
+}
+
+/// Least time between two sweeps of an idle runner.
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
+
 pub struct JobRunner {
     service: Arc<JobService>,
+    sweeps: Vec<Arc<dyn JobSweep>>,
     handlers: HashMap<JobKind, Arc<dyn JobHandler>>,
     settings: JobSettings,
     /// Finished jobs whose outcome could not be stored (storage failure):
@@ -455,6 +493,7 @@ impl JobRunner {
     pub fn new(service: Arc<JobService>, settings: JobSettings) -> Self {
         Self {
             service,
+            sweeps: Vec::new(),
             handlers: HashMap::new(),
             settings,
             unsettled: std::sync::Mutex::new(Vec::new()),
@@ -475,6 +514,20 @@ impl JobRunner {
         }
     }
 
+    /// Adds work to look for at startup and whenever the runner is idle.
+    #[must_use]
+    pub fn with_sweep(mut self, sweep: Arc<dyn JobSweep>) -> Self {
+        self.sweeps.push(sweep);
+        self
+    }
+
+    /// Runs every sweep once.
+    pub async fn sweep(&self) {
+        for sweep in &self.sweeps {
+            sweep.sweep().await;
+        }
+    }
+
     #[must_use]
     pub fn with_handler(mut self, kind: JobKind, handler: Arc<dyn JobHandler>) -> Self {
         self.handlers.insert(kind, handler);
@@ -491,6 +544,8 @@ impl JobRunner {
     /// still running then is settled by the next startup's recovery.
     pub async fn run(self: Arc<Self>) {
         let permits = Arc::new(Semaphore::new(self.settings.max_concurrent.max(1)));
+        // Startup, then at most once per `SWEEP_EVERY` when the queue is idle.
+        let mut last_sweep: Option<tokio::time::Instant> = None;
         loop {
             self.beat();
             self.settle_unsettled().await;
@@ -513,6 +568,10 @@ impl JobRunner {
                 }
                 Ok(None) => {
                     drop(permit);
+                    if last_sweep.is_none_or(|at| at.elapsed() >= SWEEP_EVERY) {
+                        last_sweep = Some(tokio::time::Instant::now());
+                        self.sweep().await;
+                    }
                     if self.has_unsettled() {
                         tokio::select! {
                             () = self.service.wake.notified() => {},

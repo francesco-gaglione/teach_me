@@ -6,7 +6,7 @@ use std::str::FromStr;
 use time::OffsetDateTime;
 
 use crate::ContentLanguage;
-use crate::ids::{JobId, MessageId, TopicId};
+use crate::ids::{JobId, MessageId, TopicId, TutorSessionId};
 use crate::mission::Mission;
 use crate::validation::{ValidationIssue, normalize_text};
 
@@ -208,6 +208,9 @@ pub enum ChatRuleError {
 pub struct ChatMessage {
     pub id: MessageId,
     pub topic_id: TopicId,
+    /// The Tutor session the message belongs to (`chat.md` §1). `None` for
+    /// messages written before sessions existed.
+    pub session_id: Option<TutorSessionId>,
     pub role: MessageRole,
     pub status: MessageStatus,
     pub parts: Vec<MessagePart>,
@@ -227,6 +230,7 @@ impl ChatMessage {
         Self {
             id,
             topic_id,
+            session_id: None,
             role: MessageRole::User,
             status: MessageStatus::Complete,
             parts: vec![MessagePart::Text(text.0)],
@@ -243,6 +247,7 @@ impl ChatMessage {
         Self {
             id,
             topic_id,
+            session_id: None,
             role: MessageRole::Assistant,
             status: MessageStatus::Streaming,
             parts: Vec::new(),
@@ -251,6 +256,13 @@ impl ChatMessage {
             last_event_id: None,
             updated_at: now,
         }
+    }
+
+    /// Attaches the message to a Tutor session.
+    #[must_use]
+    pub const fn in_session(mut self, session_id: TutorSessionId) -> Self {
+        self.session_id = Some(session_id);
+        self
     }
 
     /// All text parts concatenated.

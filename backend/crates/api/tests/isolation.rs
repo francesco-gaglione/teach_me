@@ -167,6 +167,7 @@ fn fill(template: &str, ids: &Ids) -> String {
         .replace("{id}", id)
         .replace("{message_id}", MESSAGE)
         .replace("{job_id}", JOB)
+        .replace("{session_id}", "00000000-0000-7000-8000-0000000000a9")
         .replace("{card_id}", CARD)
         .replace("{clip_id}", CLIP)
 }
@@ -179,6 +180,7 @@ fn body_of(method: &Method, template: &str) -> Option<Value> {
             json!({"title": "intruso"})
         }
         "POST /api/v1/topics/{id}/messages" => json!({"text": "intruso"}),
+        "POST /api/v1/topics/{id}/tutor-sessions" => json!({"opened_from": "ask_agent"}),
         "POST /api/v1/topics/{id}/next-step/start" => {
             json!({"kind": "lesson", "branch_key": "main", "via": "lesson"})
         }
@@ -196,6 +198,7 @@ fn body_of(method: &Method, template: &str) -> Option<Value> {
         "POST /api/v1/reviews/{card_id}" => json!({"rating": "good", "review_count": 0}),
         "POST /api/v1/topics/{id}/messages/{message_id}/retry"
         | "POST /api/v1/topics/{id}/jobs/{job_id}/retry"
+        | "POST /api/v1/topics/{id}/tutor-sessions/{session_id}/abandon"
         | "POST /api/v1/topics/{id}/resources/research"
         | "POST /api/v1/topics/{id}/lessons"
         | "POST /api/v1/lessons/{id}/complete"
@@ -224,6 +227,9 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
         "GET /api/v1/topics/{id}/messages",
         "POST /api/v1/topics/{id}/messages",
         "POST /api/v1/topics/{id}/messages/{message_id}/retry",
+        "POST /api/v1/topics/{id}/tutor-sessions",
+        "GET /api/v1/topics/{id}/tutor-sessions/current",
+        "POST /api/v1/topics/{id}/tutor-sessions/{session_id}/abandon",
         "GET /api/v1/topics/{id}/events",
         "GET /api/v1/topics/{id}/mission",
         "GET /api/v1/topics/{id}/mission/versions",
@@ -922,8 +928,12 @@ async fn the_lesson_tool_of_a_creates_the_job_only_on_the_topic_of_a() {
         h.topic(&b, &f, "T").await
     };
     for topic in [&a_topic, &b_topic] {
-        h.sql("UPDATE topics SET state = 'ready' WHERE id = ?", &[topic])
-            .await;
+        // Standard mode: a socratic topic needs a confirmed skill map first.
+        h.sql(
+            "UPDATE topics SET state = 'ready', tutoring_mode = 'standard' WHERE id = ?",
+            &[topic],
+        )
+        .await;
     }
 
     let sent = h
