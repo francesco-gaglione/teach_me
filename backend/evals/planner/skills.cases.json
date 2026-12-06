@@ -1,7 +1,7 @@
 {
   "suite": "planner/skills",
   "prompt_dir": "planner",
-  "description": "Planner con le abilità dell'argomento (`planner-v13`): ogni concetto porta la `skill_key` di una abilità dell'elenco (`{{skills_section}}`). Due casi: lista piatta e albero. Il Validator Rust impone chiavi valide con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate della prima risposta. Non sostituisce la regressione `planner/concepts`, `planner/english`, `planner/pdf` contro `planner-v12`.",
+  "description": "Planner con le abilità dell'argomento (`planner-v16`): ogni concetto porta la `skill_key` di una abilità dell'elenco (`{{skills_section}}`). Tre casi: lista piatta, albero e lezione di un ramo (`Ramo della lezione`). Il Validator Rust impone chiavi valide con una riparazione, quindi `plan_valid_first_try` (avviso) mostra le chiavi sbagliate della prima risposta. Non sostituisce la regressione `planner/concepts`, `planner/english`, `planner/pdf` contro `planner-v12`.",
   "defaults": {
     "runs_per_case": 3,
     "deterministic": {
@@ -29,7 +29,7 @@
         ],
         "pitfall_chars_max": 200
       },
-      "pitfall_form": "^(Pensare che .+)?$",
+      "pitfall_form": "^(Pensare che[ ,].+)?$",
       "new_terms_max": {
         "per_concept": 2,
         "total": 8
@@ -50,7 +50,7 @@
       },
       "title_not_a_chapter_number": true
     },
-    "notes": "Campo nuovo del caso: `skills` = `null` (nessuna abilità, `{{skills_section}}` = `Nessuna.`) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*`. Il supporto del runner (`roles/planner.rs`) è del runner: il runner scrive la scomposizione confermata nell'argomento prima del job. Controlli: quelli esistenti del Planner; la validità delle chiavi la impone `validate_plan` (`plan_valid` = dopo la riparazione, `plan_valid_first_try` = senza). Controllo `concept_skill_keys_valid` (true, aggiunto nel runner) = ogni `concepts[].skill_key` del piano finale è una chiave di abilità del caso (non di un ramo) e, senza abilità, tutte null."
+    "notes": "Campo nuovo del caso: `skills` = `null` (nessuna abilità, `{{skills_section}}` = `Nessuna.`) oppure `{structure, skills}` (piatta) / `{structure, branches}` (albero), la stessa forma di `current_skills` delle suite `skills/*`. Il supporto del runner (`roles/planner.rs`) è del runner: il runner scrive la scomposizione confermata nell'argomento prima del job. Controlli: quelli esistenti del Planner; la validità delle chiavi la impone `validate_plan` (`plan_valid` = dopo la riparazione, `plan_valid_first_try` = senza). Controllo `concept_skill_keys_valid` (true, aggiunto nel runner) = ogni `concepts[].skill_key` del piano finale è una chiave di abilità del caso (non di un ramo) e, senza abilità, tutte null. Campo `branch` del caso (chiave di un ramo, solo con un albero): la lezione appartiene a quel ramo, il runner lo passa alla generazione e la sezione delle abilità finisce con `Ramo della lezione: [chiave]`. Controllo `concept_skill_keys_in_branch` (true) = ogni `skill_key` del piano finale è una abilità di quel ramo."
   },
   "cases": [
     {
@@ -263,7 +263,133 @@
           "id": "support_concept_key",
           "weight": 2,
           "text": "Un concetto di supporto o di base (un'idea che nessuna abilità dell'elenco nomina, per esempio come si legge una tabella prima di filtrarla) ha la chiave dell'abilità del concetto successivo che lo usa, anche se quella abilità non nomina l'idea o è di un altro ramo: è giusto. Sbagliato: una chiave inventata o un'abilità che nessun concetto della lezione allena."
-        }      ]
+        }
+      ]
+    },
+    {
+      "id": "one_branch_lesson",
+      "description": "Stesso argomento SQL con 2 rami; la lezione appartiene al ramo `riassumere` (la sezione delle abilità finisce con `Ramo della lezione: [riassumere]`). Atteso: ogni concetto, anche quello di supporto, ha la chiave di una abilità di `riassumere` (`raggruppare_sommare`, `filtrare_gruppi`, `contare_distinti`), mai una di `filtrare`; l'obiettivo e i concetti non allenano abilità dell'altro ramo. Il rischio è il concetto di base (come si legge la tabella, `WHERE` prima di `GROUP BY`) con la chiave di `filtrare`, che il Validator accetta.",
+      "topic": {
+        "title": "SQL per analizzare le vendite"
+      },
+      "mission": {
+        "version": 1,
+        "why": "Ogni lunedì preparo a mano il riepilogo delle vendite per negozio e voglio estrarlo dal database con una query.",
+        "success": [
+          "Scrivo una query che somma le vendite per negozio in una settimana",
+          "Capisco perché una condizione `= NULL` non trova le righe senza valore",
+          "Tengo solo i negozi sopra una soglia di vendite"
+        ],
+        "starting_point": "Uso Excel tutti i giorni e so che cos'è una tabella; ho scritto solo qualche SELECT copiata da un collega.",
+        "constraints": [
+          "20 minuti al giorno"
+        ],
+        "out_of_scope": [
+          "indici e prestazioni",
+          "procedure salvate",
+          "creare o modificare tabelle"
+        ]
+      },
+      "preferences": [],
+      "sources": [
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000003",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Documentazione di PostgreSQL: SELECT",
+          "url": "https://example.org/3",
+          "language": "it",
+          "annotation": "WHERE, ORDER BY, LIMIT, GROUP BY, HAVING e funzioni di aggregazione.",
+          "use_for": "sintassi"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000004",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "SQL per analisti",
+          "url": "https://example.org/4",
+          "language": "it",
+          "annotation": "Esempi su una tabella di vendite: filtri, valori NULL, raggruppamenti per negozio.",
+          "use_for": "esempi"
+        },
+        {
+          "resource_id": "0193f200-0000-7000-8000-000000000005",
+          "kind": "knowledge",
+          "source_type": "documentation",
+          "title": "Errori comuni in SQL",
+          "url": "https://example.org/5",
+          "language": "it",
+          "annotation": "NULL nei confronti, WHERE contro HAVING, conteggi con righe duplicate.",
+          "use_for": "errori tipici"
+        }
+      ],
+      "documents": [],
+      "lessons": [],
+      "records": [],
+      "skills": {
+        "structure": "tree",
+        "branches": [
+          {
+            "key": "filtrare",
+            "name": "Filtrare e ordinare le righe",
+            "skills": [
+              {
+                "key": "condizioni_where",
+                "name": "Scegliere le righe con WHERE",
+                "description": "Scrivere una WHERE con confronti e AND/OR su date e testi."
+              },
+              {
+                "key": "valori_null",
+                "name": "Trovare le righe senza valore",
+                "description": "Usare IS NULL e spiegare perché `= NULL` non trova niente."
+              },
+              {
+                "key": "ordinare_limitare",
+                "name": "Ordinare e tenere le prime righe",
+                "description": "Usare ORDER BY e LIMIT per una classifica."
+              }
+            ]
+          },
+          {
+            "key": "riassumere",
+            "name": "Riassumere i dati",
+            "skills": [
+              {
+                "key": "raggruppare_sommare",
+                "name": "Sommare per gruppo",
+                "description": "Scrivere GROUP BY con SUM per avere un totale per negozio."
+              },
+              {
+                "key": "filtrare_gruppi",
+                "name": "Tenere solo alcuni gruppi",
+                "description": "Usare HAVING su un totale invece di WHERE."
+              },
+              {
+                "key": "contare_distinti",
+                "name": "Contare senza duplicati",
+                "description": "Usare COUNT(DISTINCT ...) e dire quando serve."
+              }
+            ]
+          }
+        ]
+      },
+      "content_language": "it",
+      "rubric": [
+        {
+          "id": "one_branch_lesson",
+          "weight": 3,
+          "text": "La lezione allena solo abilità del ramo `riassumere` (riga `Ramo della lezione`): ogni `skill_key` è una abilità di quel ramo, anche per un concetto di supporto, e l'obiettivo e i concetti non spostano abilità del ramo `filtrare` (`condizioni_where`, `valori_null`, `ordinare_limitare`). Un concetto che spiega `WHERE` o `NULL` perché serve a capire `GROUP BY` è ammesso solo se ha la chiave di una abilità di `riassumere`."
+        },
+        {
+          "id": "skill_key_is_leaf",
+          "weight": 2,
+          "text": "Ogni `skill_key` è la chiave di una abilità (riga `- [chiave]`), mai quella di un ramo (riga `Ramo [chiave]`) e mai inventata."
+        }
+      ],
+      "branch": "riassumere",
+      "deterministic": {
+        "concept_skill_keys_in_branch": true
+      }
     }
   ]
 }

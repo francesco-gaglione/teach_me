@@ -359,7 +359,7 @@ impl GenerateLesson {
                 .with_message(lang.pick("Ho letto la mission", "I read the mission")),
         )
         .await;
-        let plan = self.plan(job, &brief, &mut spent).await?;
+        let plan = self.plan(job, &brief, &resolved, &mut spent).await?;
 
         if !plan.document_sections.is_empty() || self.settings.max_web_fetches > 0 {
             ctx.progress(
@@ -585,6 +585,7 @@ impl GenerateLesson {
         &self,
         job: &Job,
         brief: &Brief,
+        resolved: &Resolved,
         spent: &mut Spent,
     ) -> Result<ValidPlan, JobErrorCode> {
         let role = &self.prompts.planner;
@@ -630,7 +631,10 @@ impl GenerateLesson {
                 ("glossary_section", &glossary_section(&brief.glossary)),
                 (
                     "skills_section",
-                    &crate::plan_skills::skills_section(&brief.skill_branches),
+                    &crate::plan_skills::skills_section(
+                        &brief.skill_branches,
+                        resolved.branch_key.as_ref(),
+                    ),
                 ),
                 (
                     "lessons_section",
@@ -767,7 +771,10 @@ impl GenerateLesson {
         } else {
             (
                 crate::socratic_input::with_rules(
-                    crate::socratic_input::skills_block(&brief.skill_branches),
+                    crate::socratic_input::skills_block(
+                        &brief.skill_branches,
+                        resolved.branch_key.as_ref(),
+                    ),
                     role.skills_rules,
                 ),
                 crate::socratic_input::with_rules(

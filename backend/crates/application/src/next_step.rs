@@ -120,6 +120,73 @@ impl NextStepService {
         })
     }
 
+    /// The unfinished lessons of the topic as the decision reads them.
+    async fn open_lessons(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        branches: &[domain::SkillBranch],
+    ) -> Result<Vec<OpenLesson>, AppError> {
+        let mut open = Vec::new();
+        for l in self
+            .lessons
+            .all_in_topic(topic_id)
+            .await?
+            .into_iter()
+            .filter(|l| l.status != LessonStatus::Completed)
+        {
+            let branch_key = match l.branch_key.clone() {
+                None if l.kind == domain::LessonKind::Lesson => {
+                    self.inferred_branch(user, &l, branches).await?
+                }
+                other => other,
+            };
+            open.push(OpenLesson {
+                branch_key,
+                kind: l.kind,
+                lesson_id: l.id,
+                created_at: l.created_at,
+            });
+        }
+        Ok(open)
+    }
+
+    /// The branch of an open lesson stored without one (a row from before the
+    /// branch was kept, or a lesson queued outside a lesson step): the one
+    /// branch all its skills belong to, read from `skill_keys` or, when empty,
+    /// from the skills its exercises cite. Skills in several branches, or
+    /// none known, leave it unmatched: a wrong guess would hide the step.
+    async fn inferred_branch(
+        &self,
+        user: UserId,
+        lesson: &domain::Lesson,
+        branches: &[domain::SkillBranch],
+    ) -> Result<Option<SkillKey>, AppError> {
+        let mut keys = lesson.skill_keys.clone();
+        if keys.is_empty()
+            && let Some(stored) = self.lessons.get(user, lesson.id).await?
+        {
+            keys = domain::LessonExercises::from_document(&stored.document)
+                .iter()
+                .filter_map(|e| e.skill.clone())
+                .collect();
+        }
+        let mut found: Option<&SkillKey> = None;
+        for key in &keys {
+            let Some(branch) = branches
+                .iter()
+                .find(|b| b.skills.iter().any(|s| s.key == *key))
+            else {
+                return Ok(None);
+            };
+            match found {
+                Some(prev) if *prev != branch.key => return Ok(None),
+                _ => found = Some(&branch.key),
+            }
+        }
+        Ok(found.cloned())
+    }
+
     /// Like [`next`](Self::next), with the topic and its mode. The one place
     /// that gathers the input of the decision, shared with `start` and the
     /// lesson request guard.
@@ -202,19 +269,8 @@ impl NextStepService {
         } else {
             None
         };
-        let open_lessons: Vec<OpenLesson> = if socratic {
-            self.lessons
-                .all_in_topic(topic_id)
-                .await?
-                .into_iter()
-                .filter(|l| l.status != LessonStatus::Completed)
-                .map(|l| OpenLesson {
-                    branch_key: l.branch_key,
-                    kind: l.kind,
-                    lesson_id: l.id,
-                    created_at: l.created_at,
-                })
-                .collect()
+        let open_lessons = if socratic {
+            self.open_lessons(user, topic_id, &branches).await?
         } else {
             Vec::new()
         };

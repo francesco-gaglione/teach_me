@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.15** (2026-12-06).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.16** (2026-12-06).
+> **v1.16:** a `kind = lesson` lesson generated for a lesson step carries the step's `branch_key`, and generation trains only skills of that branch: the Planner receives the branch (§4).
 > **v1.15:** `LearningRecord.skill_key` is checked by the backend: `null` or the key of an `active` skill of the Topic; when the cited exercises have a `skill`, one of their skills (§2, §6.3).
 > **v1.14:** `assessment_result` is `null` until the `assessing` step succeeds, then `{status: passed|failed, failed_skill_keys, integrated_passed}` (no `pending`) (§2, §6); an unanswered assessment question counts as failed, and only the first attempt of each block counts (§6).
 > **v1.13:** the job grades each attempt in the Grader mode of the request purpose (`strict` for `assessment` and `surprise_check`, `integrated` for `integrated`, standard otherwise), never the socratic practice mode (§6).
@@ -262,6 +263,7 @@ Solo le lezioni `in_progress` dei Topic dell'utente, ordinate per `last_activity
 - (v1.7, decisioni del tech lead) Tenuta della riparazione per punteggio: `explanation_run_too_long` vale 2, gli altri avvisi 1. Si tiene il documento riparato solo se è valido e con punteggio strettamente minore; altrimenti si tiene quello di partenza.
 - (v1.7) Limite riparazioni: la riparazione per soli avvisi parte solo da un documento già valido, quindi non sottrae tentativi a un errore. Se il riparato ha errori si tiene il precedente valido, senza altre riparazioni. Massimo una riparazione per avvisi per lezione, sempre dentro `max_document_repairs`.
 - (v1.10) Socratic mode: the Planner receives from the backend the current branch and the skills below target (`below_target`, `skills.md` §5). Every concept and every exercise in the document points to exactly one skill.
+- (v1.16) A `kind = lesson` lesson generated for a lesson step carries the step's `branch_key` (§2), and generation trains only the skills of that branch: the Planner receives that branch, not the other ones.
 - Il documento è autosufficiente: ogni `[[key]]` e `glossary_term.key` deve stare nel `glossary` del documento. Per i termini già nel glossario del Topic il Generator ne riusa `key` e `definition`. (Questo restringe `sdui.md` §6 `unknown_glossary_key`: il glossario del Topic non basta più.)
 
 ## 5. Tentativi

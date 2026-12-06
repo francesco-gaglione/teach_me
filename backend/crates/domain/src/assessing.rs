@@ -65,7 +65,9 @@ pub fn apply_placement(
         placed.peak_level = skill.peak_level.max(placement);
     }
     placed.estimated = false;
-    if overrides || placed.level != skill.level {
+    // A placement that leaves the level where it was is no change: it must not
+    // restart the progress clock toward the next level.
+    if placed.level != skill.level {
         placed.level_changed_at = Some(since);
     }
     placed
@@ -155,6 +157,45 @@ pub fn final_assessment_passed(lessons: &[AssessmentLesson]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn skill(level: u8, estimated: bool) -> Skill {
+        let key = |k: &str| SkillKey::parse(k).unwrap();
+        Skill {
+            key: key("a"),
+            branch_key: key("main"),
+            name: "A".into(),
+            description: "d".into(),
+            position: 0,
+            status: crate::SkillStatus::Active,
+            level: SkillLevel::new(level).unwrap(),
+            peak_level: SkillLevel::new(level).unwrap(),
+            estimated,
+            last_checked_at: None,
+            level_changed_at: None,
+            recheck_due_at: None,
+            last_demoted_at: None,
+        }
+    }
+
+    #[test]
+    fn a_placement_that_keeps_the_level_does_not_reset_level_changed_at() {
+        let since = time::macros::datetime!(2026-12-01 10:00 UTC);
+        let earlier = time::macros::datetime!(2026-11-01 10:00 UTC);
+        let mut held = skill(2, false);
+        held.level_changed_at = Some(earlier);
+        let placed = apply_placement(&held, SkillLevel::new(2).unwrap(), true, since);
+        assert_eq!(placed.level.get(), 2);
+        assert_eq!(placed.level_changed_at, Some(earlier));
+        // An estimate confirmed at the same level is no change either.
+        let mut estimated = skill(2, true);
+        estimated.level_changed_at = Some(earlier);
+        let placed = apply_placement(&estimated, SkillLevel::new(2).unwrap(), true, since);
+        assert!(!placed.estimated);
+        assert_eq!(placed.level_changed_at, Some(earlier));
+        // A level that moves still stamps it.
+        let placed = apply_placement(&held, SkillLevel::new(3).unwrap(), true, since);
+        assert_eq!(placed.level_changed_at, Some(since));
+    }
 
     #[test]
     fn placement_follows_the_two_questions() {

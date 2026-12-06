@@ -506,7 +506,7 @@ impl RunLessonCompletion {
                 ("plan_section", &recorder_plan_section(plan)),
                 (
                     "skills_section",
-                    &crate::socratic_input::skills_block(&skill_branches),
+                    &crate::socratic_input::skills_block(&skill_branches, None),
                 ),
                 (
                     "lesson_glossary_section",

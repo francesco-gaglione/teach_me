@@ -5,7 +5,7 @@ Titolo: "{{topic_title}}"
 ## Lingua dei contenuti
 {{content_language}}
 
-Apertura di `pitfall` per lingua: italiano «Pensare che…», inglese «Thinking that…». Apertura di `objective` per lingua: italiano «Saper…», inglese «Be able to…». Usa quelle della lingua qui sopra.
+Apertura di `pitfall` per lingua: italiano «Pensare che…» (mai «Pensare di…» né «Credere che…»: la frase è una convinzione, quindi «che» e un verbo al congiuntivo), inglese «Thinking that…». Apertura di `objective` per lingua: italiano «Saper…», inglese «Be able to…». Usa quelle della lingua qui sopra.
 
 ## Mission confermata (versione {{mission_version}})
 

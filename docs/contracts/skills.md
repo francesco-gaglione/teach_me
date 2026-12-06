@@ -1,6 +1,7 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.13** (2026-12-06).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.14** (2026-12-06).
+> **v1.14:** an open socratic `kind = lesson` lesson with `branch_key = null` (rows before the lesson kind existed) belongs to a branch when all its skills (`skill_keys`, or the skills cited by its exercises when empty) belong to that one branch; otherwise it matches no lesson step (§9).
 > **v1.13:** first placement of a skill with no earlier diagnostic evidence (§7.4): a non-estimated skill takes `max(level, placement)` and `max(peak_level, placement)`; repeated diagnosis unchanged.
 > **v1.12:** `estimated` cleared by a promotion (§7.1) or a placement (§7.4), kept by a demotion (§7.3); branch `passed` (§4) and final assessment `passed` / `cooldown` (§3) from the assessment lessons; `start` answers `501 not_implemented` only for `via = chat` (§10).
 > **v1.11:** skill map without a model key served as `status = generating` with `job_id = null` until a job starts (§9, §10).
@@ -260,6 +261,7 @@ Response of `GET /topics/{id}/next-step` (§10).
 - Branches are taken in position order. A branch with no active skill is skipped even when it is not passed. A confirmed Topic with no `active` skill at all has no next step: `GET /topics/{id}/next-step` and `POST /topics/{id}/next-step/start` answer `409 no_active_skills` (§10).
 - A passed branch whose skill drops below target becomes the current branch again; its next step is a lesson, not a diagnostic.
 - `lesson_id` points only at a lesson of the step's own kind (diagnostic, lesson, branch assessment, final assessment) on that branch; when several are open, the most recently created.
+- An open socratic lesson with `kind = lesson` and `branch_key = null` (rows created before the lesson kind existed) counts as belonging to a branch when all its skills (`skill_keys`, or the skills cited by its exercises when `skill_keys` is empty) belong to that one branch; otherwise it matches no lesson step.
 - §10 `check_action` also refuses a request whose `via` the step does not offer (409 `not_next_step`). Kinds that §10 marks as not startable are refused as §10 says, before the path check.
 - The 24-hour cooldown after a failed branch assessment is shown only by the next step: `kind = wait`, `reason = assessment_cooldown`, `available_at`. `SkillBranch` has no cooldown field (§4). The final assessment cooldown is also shown in `SkillMap.final_assessment` (§3).
 - `lesson_id` and `job_id` on a step: the app opens the lesson in `lesson_id` (or follows the job in `job_id`) directly; `start` is not called to resume. `start` on a step that already has a `lesson_id` or `job_id` answers `409 conflict`.

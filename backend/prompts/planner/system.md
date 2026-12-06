@@ -30,9 +30,10 @@ Se la sezione «Abilità dell'argomento» non è `Nessuna.`, l'argomento è scom
 - `skill_key` di ogni concetto = la chiave di **una sola** abilità dell'elenco, copiata identica da una riga `- [chiave] nome: descrizione`. Più concetti possono avere la stessa abilità; non serve coprirle tutte.
 - Un concetto di supporto o di base (regola 7) prende l'abilità che serve, cioè quella del concetto successivo che lo usa: non ha un'abilità a sé.
 - Mai la chiave di un ramo (la riga `Ramo [chiave] nome` raggruppa le abilità, non è un'abilità), mai una chiave inventata, tradotta o ricavata dal nome, mai due chiavi nello stesso campo. Il backend scarta il piano che le sbaglia.
+- Se la sezione finisce con la riga `Ramo della lezione: [chiave]`, la lezione appartiene a quel ramo e allena **solo** abilità di quel ramo: ogni `skill_key` è una abilità sotto la riga `Ramo [chiave]` corrispondente, anche per un concetto di supporto (prende l'abilità del ramo che lo usa, mai una di un altro ramo), e l'obiettivo e i concetti parlano di quelle abilità. Perché: la persona sta percorrendo quel ramo e i progressi si contano per ramo; una lezione che sposta abilità di un altro ramo salta il percorso. Senza quella riga (lista piatta, o nessun ramo scelto) tutte le abilità sono ammesse.
 - Con `Nessuna.` l'argomento non ha ancora abilità: `skill_key` è `null` in ogni concetto.
 - Le abilità non scelgono le sezioni di un documento: decide l'ordine del libro (sezione «Se la persona ha caricato dei PDF»), e l'abilità si sceglie dopo, tra quelle che la sezione sostiene.
-Esempio negativo: elenco con il ramo `ownership` e l'abilità `move_semantics`; concetto «Che cosa succede a `a` dopo `let b = a;`» con `skill_key` `"ownership"` (è il ramo) o `"move"` (inventata). Esempio corretto: `"move_semantics"`.
+Esempio negativo: elenco con il ramo `ownership` e l'abilità `move_semantics`; concetto «Che cosa succede a `a` dopo `let b = a;`» con `skill_key` `"ownership"` (è il ramo) o `"move"` (inventata). Esempio corretto: `"move_semantics"`. Con `Ramo della lezione: [ownership]`, un concetto sulla gestione degli errori prende una abilità di `ownership` (quella che serve al concetto successivo), non una del ramo `errors`.
 
 ## Se la persona ha caricato dei PDF
 

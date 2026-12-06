@@ -58,7 +58,7 @@ pub const fn probe_name(probe: Probe) -> &'static str {
 /// skills, one line each, or the empty string when the Topic has none.
 /// `branches` come ordered by position.
 #[must_use]
-pub fn skills_block(branches: &[SkillBranch]) -> String {
+pub fn skills_block(branches: &[SkillBranch], lesson_branch: Option<&SkillKey>) -> String {
     let lines: Vec<String> = branches
         .iter()
         .flat_map(|b| b.skills.iter())
@@ -75,7 +75,12 @@ pub fn skills_block(branches: &[SkillBranch]) -> String {
     if lines.is_empty() {
         return String::new();
     }
-    format!("\n\n## Skill attive dell'argomento\n{}", lines.join("\n"))
+    let branch_line = crate::plan_skills::lesson_branch_line(branches, lesson_branch)
+        .map_or_else(String::new, |l| format!("\n{l}"));
+    format!(
+        "\n\n## Skill attive dell'argomento\n{}{branch_line}",
+        lines.join("\n")
+    )
 }
 
 /// A non-empty section followed by the rules that go with it, as one block;
@@ -452,7 +457,7 @@ mod tests {
             crate::LessonPrompts::embedded().generator.context_template,
             &["skills_section", "socratic_section", "lesson_kind_section"],
             &[
-                ("skills_section", skills_block(&[])),
+                ("skills_section", skills_block(&[], None)),
                 (
                     "socratic_section",
                     socratic_block(&SocraticInput::default()),
@@ -468,20 +473,20 @@ mod tests {
         assert_context_unchanged(
             crate::LessonPrompts::embedded().recorder.context_template,
             &["skills_section"],
-            &[("skills_section", skills_block(&[]))],
+            &[("skills_section", skills_block(&[], None))],
             "## Termini presentati dalla lezione",
         );
     }
 
     #[test]
     fn no_skills_and_default_input_render_nothing() {
-        assert_eq!(skills_block(&[]), "");
+        assert_eq!(skills_block(&[], None), "");
         assert_eq!(socratic_block(&SocraticInput::default()), "");
     }
 
     #[test]
     fn skills_are_one_line_each_with_their_branch() {
-        let text = skills_block(&tree());
+        let text = skills_block(&tree(), None);
         assert!(text.starts_with(
             "\n\n## Skill attive dell'argomento\n- [own_a] Abilità own_a (branch: own)\n"
         ));
@@ -490,10 +495,20 @@ mod tests {
     }
 
     #[test]
+    fn the_lessons_branch_closes_the_skills_of_a_tree() {
+        let key = SkillKey::parse("tr").unwrap();
+        let text = skills_block(&tree(), Some(&key));
+        assert!(
+            text.ends_with("(branch: tr)\nRamo della lezione: [tr]"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn retired_skills_are_left_out() {
         let mut branches = tree();
         branches[0].skills[0].status = SkillStatus::Retired;
-        assert!(!skills_block(&branches).contains("own_a"));
+        assert!(!skills_block(&branches, None).contains("own_a"));
     }
 
     #[test]

@@ -12,8 +12,8 @@ use application::completion::parse_draft;
 use application::structured::{OutputSchema, check_schema, parse_object};
 use domain::llm::LlmRole;
 use domain::{
-    Attempt, AttemptRepository, JobKind, LessonExercises, Outcome, RecorderContext,
-    validate_recorder,
+    Attempt, AttemptRepository, JobKind, LessonExercises, Outcome, RecorderContext, SkillKey,
+    SkillStatus, validate_record_skills, validate_recorder,
 };
 use infrastructure::{SqliteAttemptRepository, SqliteSkillRepository};
 use serde_json::{Map, Value, json};
@@ -132,19 +132,32 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
                 .and_then(|n| u32::try_from(n).ok())
         })
         .collect();
+    // The skills a record may name: the active ones of the case's tree, as the
+    // use case builds them (`application/src/completion.rs`).
+    let active_skills: HashSet<SkillKey> = socratic
+        .branches()
+        .iter()
+        .flat_map(|b| b.skills.iter())
+        .filter(|s| s.status == SkillStatus::Active)
+        .map(|s| s.key.clone())
+        .collect();
     let errors_per_call: Vec<Vec<String>> = calls
         .iter()
         .map(
             |c| match parse_draft(&c.text, schema.as_ref().map(|s| &s.schema)) {
                 Err(e) => e,
-                Ok(draft) => validate_recorder(
-                    &draft,
-                    &RecorderContext {
-                        attempts: &attempts,
-                        exercises: &exercises,
-                        active_record_numbers: &active_numbers,
-                    },
-                ),
+                Ok(draft) => {
+                    let mut errors = validate_recorder(
+                        &draft,
+                        &RecorderContext {
+                            attempts: &attempts,
+                            exercises: &exercises,
+                            active_record_numbers: &active_numbers,
+                        },
+                    );
+                    errors.extend(validate_record_skills(&draft, &exercises, &active_skills));
+                    errors
+                }
             },
         )
         .collect();

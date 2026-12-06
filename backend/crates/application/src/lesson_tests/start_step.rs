@@ -668,6 +668,67 @@ async fn the_surprise_check_is_picked_for_the_job_and_checked_by_the_validator()
 }
 
 #[tokio::test]
+async fn a_surprise_skill_missing_from_the_tree_means_no_surprise_check_and_the_job_succeeds() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let mut s = start_with(vec![
+        say(&plan.to_string()),
+        say(&socratic_doc(Some("stop")).to_string()),
+    ])
+    .await;
+    // The picker reads another map than the brief does, as when the map
+    // changes between the pick and the brief: its only candidates are skills
+    // the topic's tree does not have.
+    let other = Arc::new(crate::fakes::MemRepo::default());
+    let title = domain::TopicTitle::parse("Fotografia").unwrap();
+    let draft = |k: &str| domain::SkillDraft {
+        key: k.into(),
+        name: format!("Abilità {k}"),
+        description: "d".into(),
+    };
+    let ghost =
+        domain::SkillTree::flat(&title, ["g1", "g2", "g3", "g4"].map(draft).to_vec()).unwrap();
+    other.0.lock().unwrap().topics = s.env.f.repo.0.lock().unwrap().topics.clone();
+    other
+        .replace_tree(USER, s.env.f.topic, ghost.branches())
+        .await
+        .unwrap();
+    for mut skill in ghost.branches().iter().flat_map(|b| b.skills.clone()) {
+        skill.level = SkillLevel::new(2).unwrap();
+        skill.peak_level = skill.level;
+        other
+            .update_skill(USER, s.env.f.topic, &skill)
+            .await
+            .unwrap();
+    }
+    let checks = Arc::new(crate::SurpriseChecks::new(
+        other.clone(),
+        other,
+        s.env.skill_evidence(),
+        s.env.f.clock.clone(),
+    ));
+    // The picker does choose a ghost skill for this topic: the "none" below
+    // comes from the skill being gone, not from the picker finding nothing.
+    let topic = s.env.f.repo.0.lock().unwrap().topics[0].clone();
+    let picked = checks
+        .pick_for_lesson(USER, &topic)
+        .await
+        .unwrap()
+        .expect("the picker finds a candidate");
+    assert!(picked.skill_key.as_str().starts_with('g'), "{picked:?}");
+    s.env.surprise = Some(checks);
+    let StartOutcome::Lesson(job) = s.go(lesson_action()).await.unwrap();
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = s.env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("Controllo a sorpresa: nessuno."),
+        "{context}"
+    );
+}
+
+#[tokio::test]
 async fn a_diagnostic_reaches_the_generator_with_its_kind_and_is_stored_with_it() {
     let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
     let doc = diagnostic_doc(&["stop", "tempo", "diaframma", "iso"]);

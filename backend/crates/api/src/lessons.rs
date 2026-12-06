@@ -602,3 +602,36 @@ async fn records(
         next_cursor: page.next.as_ref().map(cursor::encode_record),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::{LearningRecordId, RecordKind, RecordStatus, SkillKey};
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    fn record(skill_key: Option<&str>) -> LearningRecord {
+        LearningRecord {
+            id: LearningRecordId::new(Uuid::from_u128(1)),
+            topic_id: TopicId::new(Uuid::from_u128(2)),
+            number: 1,
+            kind: RecordKind::Demonstrated,
+            title: "t".into(),
+            body: "b".into(),
+            evidence: "e".into(),
+            status: RecordStatus::Active,
+            superseded_by: None,
+            skill_key: skill_key.map(|k| SkillKey::parse(k).unwrap()),
+            lesson_id: LessonId::new(Uuid::from_u128(3)),
+            created_at: datetime!(2026-12-01 10:00 UTC),
+        }
+    }
+
+    #[test]
+    fn a_records_skill_key_is_in_the_dto_or_null() {
+        let with = serde_json::to_value(RecordDto::from(&record(Some("stop")))).unwrap();
+        assert_eq!(with["skill_key"], "stop");
+        let without = serde_json::to_value(RecordDto::from(&record(None))).unwrap();
+        assert_eq!(without["skill_key"], Value::Null);
+    }
+}

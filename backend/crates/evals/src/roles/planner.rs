@@ -43,9 +43,13 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let topic_title = domain::TopicTitle::parse(title)
         .map_err(|e| anyhow!("the case's topic title is not valid: {e:?}"))?;
     let mut skills_text = String::from("none (the section said `Nessuna.`)");
+    // The branch the lesson belongs to (a tree only): the backend then ends the
+    // Planner's skills section with `Ramo della lezione: [key]`.
+    let lesson_branch = case_branch(case)?;
     if let Some(tree) = super::skills::tree_of(case, "skills", &topic_title)? {
         use domain::SkillRepository;
-        skills_text = application::plan_skills::skills_section(tree.branches());
+        skills_text =
+            application::plan_skills::skills_section(tree.branches(), lesson_branch.as_ref());
         infrastructure::SqliteSkillRepository::new(app.pool.clone())
             .replace_tree(UserId::OWNER, app.topic, tree.branches())
             .await
@@ -106,7 +110,11 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let started = app
         .state
         .lessons
-        .request_generation(UserId::OWNER, app.topic)
+        .request_generation_for(
+            UserId::OWNER,
+            app.topic,
+            domain::LessonSpec::lesson(lesson_branch),
+        )
         .await
         .map_err(|e| anyhow!("{e:?}"));
     let job = match started {
@@ -239,6 +247,18 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     Ok(run)
 }
 
+/// The `branch` of the case: the key of the branch the lesson belongs to.
+fn case_branch(case: &Case) -> anyhow::Result<Option<domain::SkillKey>> {
+    case.get("branch")
+        .filter(|b| !b.is_null())
+        .map(|b| {
+            let key = b.as_str().unwrap_or_default();
+            domain::SkillKey::parse(key)
+                .map_err(|e| anyhow!("the case's `branch` {key:?} is not a valid key: {e:?}"))
+        })
+        .transpose()
+}
+
 /// A document as the Planner sees it: no text, only title and sections.
 fn index_of(d: &Value) -> Value {
     json!({"document_id": d.get("document_id"), "resource_id": d.get("resource_id"), "title": d.get("title"), "sections": d.get("sections")})
@@ -253,6 +273,8 @@ pub struct World {
     glossary_keys: HashSet<String>,
     /// Keys of the skills the case gives the topic; `None` when it has none.
     skill_keys: Option<HashSet<String>>,
+    /// Keys of the skills of the case's `branch`; `None` when it has none.
+    branch_skill_keys: Option<HashSet<String>>,
     plan_documents: Vec<PlanDocument>,
     /// Resource id of each document, by document id.
     documents: HashMap<String, DocInfo>,
@@ -324,6 +346,7 @@ impl World {
                 .map(|t| s(t, "key"))
                 .collect(),
             skill_keys: case_skill_keys(case),
+            branch_skill_keys: case_branch_skill_keys(case),
             plan_documents,
             documents: docs,
         }
@@ -409,6 +432,22 @@ fn case_skill_keys(case: &Case) -> Option<HashSet<String>> {
         .map(str::to_owned)
         .collect();
     (!keys.is_empty()).then_some(keys)
+}
+
+/// The skill keys under the case's `branch` (tree only); `None` without one.
+fn case_branch_skill_keys(case: &Case) -> Option<HashSet<String>> {
+    let branch = case.get("branch").and_then(Value::as_str)?;
+    let skills = case.get("skills")?;
+    let found = list(skills, "branches")
+        .iter()
+        .find(|b| field(b, "key") == branch)?;
+    Some(
+        list(found, "skills")
+            .iter()
+            .filter_map(|s| s.get("key").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -700,6 +739,23 @@ pub fn plan_checks(spec: &Map<String, Value>, plan: &Value, world: &World) -> Ve
                     .collect();
                 Check::of(key, wrong.is_empty(), || format!("{wrong:?}"))
             }
+            // The lesson's branch is closed: no concept trains a skill of another.
+            "concept_skill_keys_in_branch" => {
+                v.as_bool()?;
+                let keys = world.branch_skill_keys.as_ref()?;
+                let wrong: Vec<String> = list(plan, "concepts")
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| {
+                        let key = c.get("skill_key").and_then(Value::as_str);
+                        (!key.is_some_and(|k| keys.contains(k)))
+                            .then(|| format!("concepts[{i}].skill_key = {key:?}"))
+                    })
+                    .collect();
+                Check::of(key, wrong.is_empty(), || {
+                    format!("outside the lesson's branch: {wrong:?}")
+                })
+            }
             "document_sections_include_one_of" => {
                 let want = ids(v);
                 Check::of(
@@ -839,9 +895,10 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
         | "general_prerequisites_max"
         | "document_sections_max"
         | "document_sections_max_pages" => top(key, v, Want::UInt),
-        "document_sections_empty" | "primary_is_document" | "concept_skill_keys_valid" => {
-            top(key, v, Want::Bool)
-        }
+        "document_sections_empty"
+        | "primary_is_document"
+        | "concept_skill_keys_valid"
+        | "concept_skill_keys_in_branch" => top(key, v, Want::Bool),
         "document_sections_include_one_of"
         | "document_sections_exclude"
         | "document_sections_only_from" => top(key, v, Want::StrList),
@@ -890,6 +947,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "document_resource_in_sources_when_chosen",
     "title_not_a_chapter_number",
     "concept_skill_keys_valid",
+    "concept_skill_keys_in_branch",
     "exercises_not_about_layout",
     "concepts_count",
     "concepts_max_when_general",
@@ -1264,6 +1322,38 @@ mod tests {
         assert_eq!(world_of(&flat).skill_keys.unwrap().len(), 1);
         assert!(world_of(&skills_case(Value::Null)).skill_keys.is_none());
         assert!(world().skill_keys.is_none());
+    }
+
+    #[test]
+    fn concept_skill_keys_in_branch_flags_a_skill_of_another_branch() {
+        let case = Case {
+            id: "c".into(),
+            raw: json!({"branch": "own", "skills": {"structure": "tree", "branches": [
+                {"key": "own", "name": "n", "skills": [{"key": "own_move"}]},
+                {"key": "err", "name": "n", "skills": [{"key": "err_result"}]}]}}),
+        };
+        let w = world_of(&case);
+        let spec = json!({"concept_skill_keys_in_branch": true});
+        let plan_with = |key: &str| {
+            let mut p = good_plan();
+            for c in p["concepts"].as_array_mut().unwrap() {
+                c["skill_key"] = json!(key);
+            }
+            p
+        };
+        let run = |p: &Value| plan_checks(spec.as_object().unwrap(), p, &w);
+        assert_eq!(
+            status_of(&run(&plan_with("own_move")), "concept_skill_keys_in_branch"),
+            Status::Pass
+        );
+        assert_eq!(
+            status_of(
+                &run(&plan_with("err_result")),
+                "concept_skill_keys_in_branch"
+            ),
+            Status::Fail
+        );
+        assert_eq!(case_branch(&case).unwrap().unwrap().as_str(), "own");
     }
 
     #[test]
