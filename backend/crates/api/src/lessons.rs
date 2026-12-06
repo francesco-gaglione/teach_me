@@ -97,6 +97,18 @@ struct LessonDto {
     mission_version: u32,
     created_at: String,
     completed_at: Option<String>,
+    kind: &'static str,
+    tutoring_mode: &'static str,
+    branch_key: Option<String>,
+    skill_keys: Vec<String>,
+    assessment_result: Option<AssessmentResultDto>,
+}
+
+#[derive(Serialize)]
+struct AssessmentResultDto {
+    status: &'static str,
+    failed_skill_keys: Vec<String>,
+    integrated_passed: Option<bool>,
 }
 
 impl LessonDto {
@@ -119,6 +131,19 @@ impl LessonDto {
             mission_version: l.mission_version,
             created_at: format_instant(l.created_at),
             completed_at: l.completed_at.map(format_instant),
+            kind: l.kind.as_str(),
+            tutoring_mode: l.tutoring_mode.as_str(),
+            branch_key: l.branch_key.as_ref().map(ToString::to_string),
+            skill_keys: l.skill_keys.iter().map(ToString::to_string).collect(),
+            assessment_result: l.assessment_result.as_ref().map(|r| AssessmentResultDto {
+                status: r.status.as_str(),
+                failed_skill_keys: r
+                    .failed_skill_keys
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                integrated_passed: r.integrated_passed,
+            }),
         }
     }
 }
@@ -251,6 +276,7 @@ struct RecordDto {
     status: &'static str,
     superseded_by: Option<String>,
     lesson_id: String,
+    skill_key: Option<String>,
     created_at: String,
 }
 
@@ -266,6 +292,7 @@ impl From<&LearningRecord> for RecordDto {
             status: r.status.as_str(),
             superseded_by: r.superseded_by.map(|b| b.to_string()),
             lesson_id: r.lesson_id.to_string(),
+            skill_key: r.skill_key.as_ref().map(ToString::to_string),
             created_at: format_instant(r.created_at),
         }
     }
@@ -360,8 +387,12 @@ async fn generate(
     // No body is read: an empty one and `{}` are both fine.
     let topic_id = TopicId::new(path_id(&topic_id)?);
     // Socratic mode: a lesson only when the next step is one (`lessons.md` §3).
-    state.next_step.require_lesson_step(user, topic_id).await?;
-    let job = state.lessons.request_generation(user, topic_id).await?;
+    let branch = state.next_step.require_lesson_step(user, topic_id).await?;
+    // The lesson belongs to the step's branch, so the step finds it open.
+    let job = state
+        .lessons
+        .request_generation_for(user, topic_id, domain::LessonSpec::lesson(branch))
+        .await?;
     Ok((StatusCode::ACCEPTED, Json(JobDto::from(&job))).into_response())
 }
 

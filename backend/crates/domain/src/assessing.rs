@@ -1,0 +1,168 @@
+//! What a finished diagnostic or assessment lesson decides: the placement of a
+//! skill (`docs/contracts/skills.md` §7.4) and the `assessment_result` (§7.8).
+//!
+//! Pure functions: the use case reads the attempts and the skills and stores
+//! the outcome.
+
+use time::OffsetDateTime;
+
+use crate::learning::{
+    AssessmentLesson, AssessmentResult, AssessmentStatus, Attempt, ExerciseKind, LessonExercises,
+    LessonKind, Outcome,
+};
+use crate::lesson::OpenAnswerPurpose;
+use crate::next_step::{AssessmentScope, FailedAssessment};
+use crate::skill::{Skill, SkillKey, SkillLevel};
+
+fn level(n: u8) -> SkillLevel {
+    // 0..=3 are always valid levels; the fallback is unreachable.
+    SkillLevel::new(n).unwrap_or(SkillLevel::ZERO)
+}
+
+/// Placement of a skill from a diagnostic lesson (§7.4): one medium and, when
+/// the skill has one, one hard question. `partial` counts as wrong, so the
+/// caller passes only `correct` as right. A skill with the medium question
+/// alone is placed 2 or 0.
+#[must_use]
+pub fn lesson_placement(medium_right: bool, hard_right: Option<bool>) -> SkillLevel {
+    match (medium_right, hard_right) {
+        (true, Some(true)) => level(3),
+        (true, Some(false) | None) | (false, Some(true)) => level(2),
+        (false, Some(false) | None) => SkillLevel::ZERO,
+    }
+}
+
+/// The skill after a placement (§7.4). `first` is a skill never placed by an
+/// earlier diagnostic lesson: the formula `max(level, min(placement, peak))`
+/// would keep its 0, so the placement raises it (never lowers it); only an
+/// `estimated` skill takes a lower placement.
+///
+/// `since` is the `created_at` of the earliest diagnostic evidence of the
+/// skill in this lesson: the new `level_changed_at` when the placement
+/// changes the level (a repeat that changes nothing keeps the progress
+/// already made toward the next level).
+#[must_use]
+pub fn apply_placement(
+    skill: &Skill,
+    placement: SkillLevel,
+    first: bool,
+    since: OffsetDateTime,
+) -> Skill {
+    let mut placed = skill.clone();
+    let overrides = skill.estimated || first;
+    placed.level = if skill.estimated {
+        // An estimate is confirmed or lowered, never kept.
+        placement
+    } else if first {
+        // A level already held (a topic switched from standard mode) is not
+        // taken away by a first diagnostic.
+        skill.level.max(placement)
+    } else {
+        skill.level.max(placement.min(skill.peak_level))
+    };
+    if overrides {
+        // A placement is a level gained: a repeat can restore up to it.
+        placed.peak_level = skill.peak_level.max(placement);
+    }
+    placed.estimated = false;
+    if overrides || placed.level != skill.level {
+        placed.level_changed_at = Some(since);
+    }
+    placed
+}
+
+/// `assessment_result` of an assessment lesson (§7.8), from the first attempt
+/// of each question: a wrong, partial or missing answer fails the assessment,
+/// and so does an integrated problem that did not get every point of its
+/// rubric (`Outcome::Correct`).
+#[must_use]
+pub fn assessment_outcome(exercises: &LessonExercises, attempts: &[Attempt]) -> AssessmentResult {
+    let first = |block: &str| {
+        attempts
+            .iter()
+            .find(|a| a.block_id == block && a.attempt_number == 1)
+    };
+    let mut failed: Vec<SkillKey> = Vec::new();
+    let mut checked = 0_usize;
+    let mut any_wrong = false;
+    let mut integrated_passed = None;
+    for e in exercises.iter() {
+        let correct = first(&e.id).is_some_and(|a| a.outcome == Outcome::Correct);
+        if e.purpose == OpenAnswerPurpose::Integrated {
+            integrated_passed = Some(correct);
+            continue;
+        }
+        if e.kind == ExerciseKind::Flashcard {
+            continue;
+        }
+        checked += 1;
+        if !correct {
+            any_wrong = true;
+            if let Some(skill) = &e.skill
+                && !failed.contains(skill)
+            {
+                failed.push(skill.clone());
+            }
+        }
+    }
+    let passed = checked > 0 && !any_wrong && integrated_passed != Some(false);
+    AssessmentResult {
+        status: if passed {
+            AssessmentStatus::Passed
+        } else {
+            AssessmentStatus::Failed
+        },
+        failed_skill_keys: failed,
+        integrated_passed,
+    }
+}
+
+/// The failed assessments with their end, for the cooldown (§7.8): a branch
+/// assessment is scoped to its branch, the final one to the topic. Results
+/// not computed yet, passed ones and diagnostics are no failure.
+#[must_use]
+pub fn failed_assessments(lessons: &[AssessmentLesson]) -> Vec<FailedAssessment> {
+    lessons
+        .iter()
+        .filter(|l| {
+            l.result
+                .as_ref()
+                .is_some_and(|r| r.status == AssessmentStatus::Failed)
+        })
+        .filter_map(|l| {
+            let ended_at = l.ended_at?;
+            let scope = match (l.kind, &l.branch_key) {
+                (LessonKind::BranchAssessment, Some(b)) => AssessmentScope::Branch(b.clone()),
+                (LessonKind::FinalAssessment, _) => AssessmentScope::Final,
+                _ => return None,
+            };
+            Some(FailedAssessment { scope, ended_at })
+        })
+        .collect()
+}
+
+/// Whether a final assessment was ever passed: sticky (§3).
+#[must_use]
+pub fn final_assessment_passed(lessons: &[AssessmentLesson]) -> bool {
+    lessons.iter().any(|l| {
+        l.kind == LessonKind::FinalAssessment
+            && l.result
+                .as_ref()
+                .is_some_and(|r| r.status == AssessmentStatus::Passed)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_follows_the_two_questions() {
+        assert_eq!(lesson_placement(true, Some(true)).get(), 3);
+        assert_eq!(lesson_placement(true, Some(false)).get(), 2);
+        assert_eq!(lesson_placement(false, Some(true)).get(), 2);
+        assert_eq!(lesson_placement(false, Some(false)).get(), 0);
+        assert_eq!(lesson_placement(true, None).get(), 2);
+        assert_eq!(lesson_placement(false, None).get(), 0);
+    }
+}

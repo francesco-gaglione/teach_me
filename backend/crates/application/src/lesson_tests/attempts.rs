@@ -444,3 +444,138 @@ async fn the_lessons_own_mode_sets_the_limit_not_the_topics() {
     };
     assert_eq!(issues[0].issue.as_str(), "attempt_limit");
 }
+
+#[tokio::test]
+async fn an_integrated_problem_is_graded_against_its_rubric_points() {
+    let reply =
+        json!({"verdict": "partial", "feedback": "Rivedi il secondo passo.", "misconception": null,
+        "follow_up": null, "explained": false, "points_met": [0]})
+        .to_string();
+    let env = LessonEnv::new(vec![say(&reply)]).await;
+    let lesson = env
+        .store_socratic_lesson(with_purpose(lesson_doc(), "integrated"))
+        .await;
+    let stored = env
+        .attempts()
+        .record(
+            domain::UserId::OWNER,
+            lesson.id,
+            &open_attempt(1, "Faccio il primo passo"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored[0].outcome, Outcome::Partial);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let context = &calls[0].system[1].text;
+    assert!(context.contains("integrated"), "{context}");
+    assert!(context.contains("0. Primo passo."), "{context}");
+    assert!(context.contains("1. Secondo passo."), "{context}");
+}
+
+#[tokio::test]
+async fn a_diagnostic_answer_is_saved_pending_and_never_graded_on_a_resend() {
+    // No reply is queued: any Grader call would fail the test through the call count.
+    let env = LessonEnv::new(vec![]).await;
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            domain::LessonKind::Diagnostic,
+            Some(domain::SkillKey::parse("rust").unwrap()),
+            with_purpose(lesson_doc(), "diagnostic"),
+            plan_json(),
+        )
+        .await;
+    let body = open_attempt(1, "Non lo so bene");
+    let first = env
+        .attempts()
+        .record(domain::UserId::OWNER, lesson.id, &body)
+        .await
+        .unwrap();
+    let again = env
+        .attempts()
+        .record(domain::UserId::OWNER, lesson.id, &body)
+        .await
+        .unwrap();
+    assert_eq!(
+        (first[0].outcome, first[0].grade.clone()),
+        (Outcome::Pending, None)
+    );
+    assert_eq!(again[0].id, first[0].id);
+    assert_eq!(
+        (again[0].outcome, again[0].grade.clone()),
+        (Outcome::Pending, None)
+    );
+    assert_eq!(env.calls(), 0);
+}
+
+#[tokio::test]
+async fn assessment_and_surprise_answers_are_graded_in_the_request_in_strict_mode() {
+    for purpose in ["assessment", "surprise_check"] {
+        let env = LessonEnv::new(vec![say(&grade_json("correct", Value::Null))]).await;
+        let lesson = env
+            .store_socratic_lesson(with_purpose(lesson_doc(), purpose))
+            .await;
+        let stored = env
+            .attempts()
+            .record(
+                domain::UserId::OWNER,
+                lesson.id,
+                &open_attempt(1, "Risposta"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored[0].outcome, Outcome::Correct, "{purpose}");
+        let calls = env.f.llm.requests.lock().unwrap();
+        assert!(calls[0].system[1].text.contains("strict"), "{purpose}");
+    }
+}
+
+#[tokio::test]
+async fn every_answer_of_a_diagnostic_lesson_is_deferred_whatever_its_purpose() {
+    let env = LessonEnv::new(vec![]).await;
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            domain::LessonKind::Diagnostic,
+            Some(domain::SkillKey::parse("rust").unwrap()),
+            lesson_doc(),
+            plan_json(),
+        )
+        .await;
+    let body = open_attempt(1, "risposta");
+    for _ in 0..2 {
+        let stored = env
+            .attempts()
+            .record(domain::UserId::OWNER, lesson.id, &body)
+            .await
+            .unwrap();
+        assert_eq!(
+            (stored[0].outcome, stored[0].grade.clone()),
+            (Outcome::Pending, None)
+        );
+    }
+    assert_eq!(env.calls(), 0);
+}
+
+#[tokio::test]
+async fn an_integrated_problem_without_rubric_points_is_not_graded() {
+    let mut doc = with_purpose(lesson_doc(), "integrated");
+    for b in doc["blocks"].as_array_mut().unwrap() {
+        if b["id"] == "oa1" {
+            b.as_object_mut().unwrap().remove("rubric_points");
+        }
+    }
+    let env = LessonEnv::new(vec![say(&grade_json("correct", Value::Null))]).await;
+    let lesson = env.store_socratic_lesson(doc).await;
+    let stored = env
+        .attempts()
+        .record(
+            domain::UserId::OWNER,
+            lesson.id,
+            &open_attempt(1, "risposta"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored[0].outcome, Outcome::Pending);
+    assert_eq!(env.calls(), 0, "refused before any call");
+}

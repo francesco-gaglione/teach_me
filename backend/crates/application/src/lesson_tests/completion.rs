@@ -110,7 +110,7 @@ async fn the_recorder_output_is_stored_atomically_with_cards_and_terms() {
             review_card_count: 2
         })
     );
-    assert_eq!(env.steps(), ["grading", "recording", "saving"]);
+    assert_eq!(env.steps(), ["grading", "assessing", "recording", "saving"]);
     let s = env.f.repo.0.lock().unwrap();
     assert_eq!(
         s.attempts
@@ -613,7 +613,7 @@ async fn the_recorder_is_shown_the_skills_and_the_one_each_exercise_evidences_on
 
     let mut env = LessonEnv::new(vec![
         say(&grade_json("correct", Value::Null)),
-        say(&recorder_reply(json!({}))),
+        say(&reply_with_key(json!("stop")).to_string()),
     ])
     .await
     .with_skills(&generation::skill_tree())
@@ -629,4 +629,335 @@ async fn the_recorder_is_shown_the_skills_and_the_one_each_exercise_evidences_on
         ctx.contains("\n\n## Skill attive dell'argomento\n- [stop] Abilità stop (branch: main)\n"),
         "{ctx}"
     );
+}
+
+/// A diagnostic whose only open answer was sent and stayed pending.
+async fn pending_diagnostic(env: &LessonEnv, kind: domain::LessonKind, purpose: &str) -> Lesson {
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            kind,
+            Some(domain::SkillKey::parse("rust").unwrap()),
+            with_purpose(lesson_doc(), purpose),
+            plan_json(),
+        )
+        .await;
+    env.attempts()
+        .record(
+            domain::UserId::OWNER,
+            lesson.id,
+            &open_attempt(1, "risposta"),
+        )
+        .await
+        .unwrap();
+    lesson
+}
+
+#[tokio::test]
+async fn the_job_grades_a_pending_diagnostic_as_a_standard_attempt() {
+    // "incorrect": nothing is passed, so the Recorder is not asked.
+    let env = LessonEnv::new(vec![say(&socratic_grade(
+        "incorrect",
+        Some((1, "E se?")),
+        true,
+    ))])
+    .await;
+    let lesson = pending_diagnostic(&env, domain::LessonKind::Diagnostic, "diagnostic").await;
+    assert_eq!(env.calls(), 0, "deferred in the request");
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let a = &env.attempts_of(lesson.id)[0];
+    assert_eq!(a.outcome, Outcome::Incorrect);
+    let g = a.grade.as_ref().unwrap();
+    assert!(
+        g.follow_up.is_none() && !g.explained,
+        "no follow-up, not explained"
+    );
+    assert_eq!(env.calls(), 1);
+}
+
+#[tokio::test]
+async fn an_assessment_job_fails_on_a_pending_answer_and_the_retry_grades_it_once() {
+    for kind in [
+        domain::LessonKind::Diagnostic,
+        domain::LessonKind::BranchAssessment,
+        domain::LessonKind::FinalAssessment,
+    ] {
+        let purpose = if kind == domain::LessonKind::Diagnostic {
+            "diagnostic"
+        } else {
+            "assessment"
+        };
+        // The request's call (assessments only) and the job's two tries fail;
+        // after the retry the Grader answers.
+        let mut replies = vec![];
+        if kind != domain::LessonKind::Diagnostic {
+            replies.push(say("no"));
+        }
+        replies.extend([
+            say("no"),
+            say("no"),
+            say(&grade_json("incorrect", Value::Null)),
+        ]);
+        let env = LessonEnv::new(replies).await;
+        let lesson = pending_diagnostic(&env, kind, purpose).await;
+        let failed = completed(&env, &lesson).await;
+        assert_eq!(failed.status, JobStatus::Failed, "{kind:?}");
+        assert_eq!(failed.error.unwrap().code, JobErrorCode::UpstreamFailed);
+        assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Pending);
+
+        env.f
+            .jobs
+            .retry(domain::UserId::OWNER, env.f.topic, failed.id)
+            .await
+            .unwrap();
+        assert!(env.runner().run_next().await.unwrap());
+        assert_eq!(env.job(failed.id).status, JobStatus::Succeeded, "{kind:?}");
+        let calls = env.calls();
+        assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Incorrect);
+
+        // A second run of the job has nothing to grade: no further call.
+        assert_eq!(env.calls(), calls);
+    }
+}
+
+#[tokio::test]
+async fn a_pending_answer_in_a_plain_lesson_does_not_fail_the_job() {
+    // Already covered by the test of the pending answer that cannot be graded;
+    // this one pins the purpose `integrated` as well.
+    let env = LessonEnv::new(vec![say("no"), say("no"), say("no")]).await;
+    let lesson = env
+        .store_socratic_lesson(with_purpose(lesson_doc(), "integrated"))
+        .await;
+    env.attempts()
+        .record(
+            domain::UserId::OWNER,
+            lesson.id,
+            &open_attempt(1, "risposta"),
+        )
+        .await
+        .unwrap();
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Pending);
+}
+
+/// A stored lesson of `kind` whose `oa1` has `purpose`, answered once.
+async fn answered(env: &LessonEnv, kind: domain::LessonKind, purpose: &str) -> Lesson {
+    let lesson = env
+        .store_generated(
+            domain::TopicMode::Socratic,
+            kind,
+            Some(domain::SkillKey::parse("rust").unwrap()),
+            with_purpose(lesson_doc(), purpose),
+            plan_json(),
+        )
+        .await;
+    env.attempts()
+        .record(
+            domain::UserId::OWNER,
+            lesson.id,
+            &open_attempt(1, "risposta"),
+        )
+        .await
+        .unwrap();
+    lesson
+}
+
+#[tokio::test]
+async fn the_job_grades_a_pending_assessment_or_surprise_answer_in_strict_mode() {
+    for (kind, purpose) in [
+        (domain::LessonKind::BranchAssessment, "assessment"),
+        (domain::LessonKind::Lesson, "surprise_check"),
+    ] {
+        // The request's call fails, so the answer is pending; the job's works.
+        let env = LessonEnv::new(vec![say("no"), say(&grade_json("incorrect", Value::Null))]).await;
+        let lesson = answered(&env, kind, purpose).await;
+        let job = completed(&env, &lesson).await;
+        assert_eq!(
+            job.status,
+            JobStatus::Succeeded,
+            "{purpose}: {:?}",
+            job.error
+        );
+        assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Incorrect);
+        let calls = env.f.llm.requests.lock().unwrap();
+        assert_eq!(calls.len(), 2, "{purpose}");
+        assert!(calls[1].system[1].text.contains("strict"), "{purpose}");
+    }
+}
+
+#[tokio::test]
+async fn the_job_grades_a_pending_integrated_answer_with_its_rubric_points() {
+    let partial =
+        json!({"verdict": "partial", "feedback": "Rivedi il secondo passo.", "misconception": null,
+        "follow_up": null, "explained": false, "points_met": [0]})
+        .to_string();
+    let env = LessonEnv::new(vec![say("no"), say(&partial)]).await;
+    let lesson = answered(&env, domain::LessonKind::FinalAssessment, "integrated").await;
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Partial);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let context = &calls[1].system[1].text;
+    assert!(
+        context.contains("0. Primo passo.") && context.contains("1. Secondo passo."),
+        "{context}"
+    );
+}
+
+#[tokio::test]
+async fn a_final_assessment_fails_when_its_integrated_answer_stays_pending() {
+    let env = LessonEnv::new(vec![say("no"), say("no"), say("no")]).await;
+    let lesson = answered(&env, domain::LessonKind::FinalAssessment, "integrated").await;
+    let job = completed(&env, &lesson).await;
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::UpstreamFailed);
+    assert_eq!(env.attempts_of(lesson.id)[0].outcome, Outcome::Pending);
+}
+
+/// A lesson whose q1 evidences `q1_skill` (if any), completed with the given
+/// Recorder replies; `skills` shows the Recorder the Topic's skills.
+async fn recorded_with_skill(
+    q1_skill: Option<&str>,
+    skills: bool,
+    replies: &[Value],
+) -> (LessonEnv, domain::Job) {
+    let mut doc = lesson_doc();
+    if let Some(skill) = q1_skill {
+        let blocks = doc["blocks"].as_array_mut().unwrap();
+        blocks.iter_mut().find(|b| b["id"] == "q1").unwrap()["skill"] = json!(skill);
+    }
+    let mut script = Vec::new();
+    script.extend(replies.iter().map(|r| say(&r.to_string())));
+    let mut env = LessonEnv::new(script)
+        .await
+        .with_skills(&generation::skill_tree())
+        .await;
+    env.recorder_skills = skills;
+    let lesson = env.store_lesson(doc).await;
+    answer_q1_right(&env, &lesson).await;
+    let job = completed(&env, &lesson).await;
+    (env, job)
+}
+
+fn reply_with_key(key: Value) -> Value {
+    let mut reply: Value = serde_json::from_str(&recorder_reply(json!({}))).unwrap();
+    reply["records"][0]["skill_key"] = key;
+    reply
+}
+
+fn saved_skill(env: &LessonEnv) -> (Option<String>, Vec<Option<String>>) {
+    let state = env.f.repo.0.lock().unwrap();
+    (
+        state.records[0].skill_key.as_ref().map(ToString::to_string),
+        state
+            .cards
+            .iter()
+            .map(|c| c.skill_key.as_ref().map(ToString::to_string))
+            .collect(),
+    )
+}
+
+/// The recorder was asked once more, with a message that mentions `needle`.
+fn assert_repaired(env: &LessonEnv, needle: &str) {
+    let calls = env.f.llm.requests.lock().unwrap();
+    assert_eq!(calls[1].trace_label, "recorder.repair");
+    let text = format!("{:?}", calls[1].messages);
+    assert!(text.contains(needle), "{needle}: {text}");
+}
+
+#[tokio::test]
+async fn a_valid_skill_key_is_saved_on_the_record_and_its_card_but_not_the_term_card() {
+    let (env, job) =
+        recorded_with_skill(Some("stop"), true, &[reply_with_key(json!("stop"))]).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(env.calls(), 1, "no repair");
+    let (record, cards) = saved_skill(&env);
+    assert_eq!(record.as_deref(), Some("stop"));
+    assert_eq!(cards, [Some("stop".to_owned()), None]);
+}
+
+#[tokio::test]
+async fn a_badly_formatted_skill_key_is_repaired() {
+    let (env, job) = recorded_with_skill(
+        Some("stop"),
+        true,
+        &[
+            reply_with_key(json!("Stop!")),
+            reply_with_key(json!("stop")),
+        ],
+    )
+    .await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_repaired(&env, "non è una chiave valida");
+    assert_eq!(saved_skill(&env).0.as_deref(), Some("stop"));
+}
+
+#[tokio::test]
+async fn an_unknown_skill_key_is_repaired() {
+    let (env, job) = recorded_with_skill(
+        None,
+        true,
+        &[
+            reply_with_key(json!("nope")),
+            reply_with_key(json!("tempo")),
+        ],
+    )
+    .await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_repaired(&env, "non è la chiave di una skill attiva");
+    assert_eq!(saved_skill(&env).0.as_deref(), Some("tempo"));
+}
+
+#[tokio::test]
+async fn a_key_that_differs_from_the_cited_exercise_skill_is_repaired() {
+    let (env, job) = recorded_with_skill(
+        Some("stop"),
+        true,
+        &[
+            reply_with_key(json!("tempo")),
+            reply_with_key(json!("stop")),
+        ],
+    )
+    .await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_repaired(&env, "non coincide con la skill dell'esercizio");
+    assert_eq!(saved_skill(&env).0.as_deref(), Some("stop"));
+}
+
+#[tokio::test]
+async fn a_null_key_is_repaired_when_the_cited_exercise_has_a_skill() {
+    let (env, job) = recorded_with_skill(
+        Some("stop"),
+        true,
+        &[reply_with_key(Value::Null), reply_with_key(json!("stop"))],
+    )
+    .await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_repaired(&env, "è null");
+}
+
+#[tokio::test]
+async fn a_null_key_is_allowed_when_the_exercise_has_no_skill() {
+    let (env, job) = recorded_with_skill(None, true, &[reply_with_key(Value::Null)]).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(env.calls(), 1, "no repair");
+    assert_eq!(saved_skill(&env), (None, vec![None, None]));
+}
+
+#[tokio::test]
+async fn without_the_skills_the_recorder_may_only_answer_null() {
+    let (env, job) = recorded_with_skill(None, false, &[reply_with_key(Value::Null)]).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(saved_skill(&env).0, None);
+
+    let (env, job) = recorded_with_skill(
+        None,
+        false,
+        &[reply_with_key(json!("stop")), reply_with_key(Value::Null)],
+    )
+    .await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_repaired(&env, "non è la chiave di una skill attiva");
 }

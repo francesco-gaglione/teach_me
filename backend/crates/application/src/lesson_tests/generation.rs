@@ -620,10 +620,13 @@ impl LessonEnv {
 #[tokio::test]
 async fn the_planner_sees_the_skills_and_the_chosen_keys_are_saved_with_the_plan() {
     let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
-    let env = LessonEnv::new(vec![say(&plan.to_string()), say(&lesson_doc().to_string())])
-        .await
-        .with_skills(&skill_tree())
-        .await;
+    let env = LessonEnv::new(vec![
+        say(&plan.to_string()),
+        say(&skilled_doc("stop").to_string()),
+    ])
+    .await
+    .with_skills(&skill_tree())
+    .await;
     let job = env.generate().await;
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
     {
@@ -688,7 +691,7 @@ async fn a_wrong_skill_key_is_repaired_once_then_rejected() {
     let env = LessonEnv::new(vec![
         say(&bad.to_string()),
         say(&good.to_string()),
-        say(&lesson_doc().to_string()),
+        say(&skilled_doc("stop").to_string()),
     ])
     .await
     .with_skills(&skill_tree())
@@ -742,10 +745,13 @@ async fn a_lesson_without_skills_gets_the_generator_context_it_always_had() {
 #[tokio::test]
 async fn the_generator_sees_the_skills_and_the_concept_keys_but_no_socratic_section_by_default() {
     let plan = with_skill_keys(plan_json(), &["stop", "stop", "tempo", "diaframma"]);
-    let env = LessonEnv::new(vec![say(&plan.to_string()), say(&lesson_doc().to_string())])
-        .await
-        .with_skills(&skill_tree())
-        .await;
+    let env = LessonEnv::new(vec![
+        say(&plan.to_string()),
+        say(&skilled_doc("stop").to_string()),
+    ])
+    .await
+    .with_skills(&skill_tree())
+    .await;
     let job = env.generate().await;
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
     let calls = env.f.llm.requests.lock().unwrap();
@@ -768,17 +774,17 @@ async fn the_generator_sees_the_skills_and_the_concept_keys_but_no_socratic_sect
 async fn the_socratic_mode_and_surprise_check_reach_the_generator_when_given() {
     let mut env = LessonEnv::new(vec![
         say(&plan_json().to_string()),
-        say(&lesson_doc().to_string()),
+        say(&socratic_doc(None).to_string()),
     ])
     .await;
-    env.socratic = crate::SocraticInput {
+    env.socratic = Some(crate::SocraticInput {
         mode: domain::TopicMode::Socratic,
         surprise: Some(crate::SurpriseCheck {
             skill_key: domain::SkillKey::parse("iso").unwrap(),
             skill_name: "Abilità iso".into(),
             probe: domain::Probe::TeachBack,
         }),
-    };
+    });
     let job = env.generate().await;
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
     let calls = env.f.llm.requests.lock().unwrap();

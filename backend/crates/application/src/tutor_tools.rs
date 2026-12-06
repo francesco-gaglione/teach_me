@@ -730,7 +730,10 @@ impl TutorTools {
             .await
             .map_err(|e| storage_abort(&e))?
             .ok_or(ToolAbort::Gone)?;
-        let (key, job_id) = match lessons.request_generation(topic.user_id, topic_id).await {
+        let (key, job_id) = match lessons
+            .request_generation_on_path(topic.user_id, topic_id)
+            .await
+        {
             Ok(job) => ("ok", job.id),
             Err(AppError::Conflict(ConflictReason::JobActive)) => {
                 match lessons.active_generation(topic.user_id, topic_id).await {
@@ -738,7 +741,10 @@ impl TutorTools {
                     // The job ended between the two reads: the slot is free
                     // now, so try once more. A second failure is not ours to
                     // resolve.
-                    Ok(None) => match lessons.request_generation(topic.user_id, topic_id).await {
+                    Ok(None) => match lessons
+                        .request_generation_on_path(topic.user_id, topic_id)
+                        .await
+                    {
                         Ok(job) => ("ok", job.id),
                         Err(e) => {
                             tracing::warn!(error = %e, "lesson request failed after a race retry");

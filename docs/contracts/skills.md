@@ -1,6 +1,8 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.11** (2026-11-30).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.13** (2026-12-06).
+> **v1.13:** first placement of a skill with no earlier diagnostic evidence (§7.4): a non-estimated skill takes `max(level, placement)` and `max(peak_level, placement)`; repeated diagnosis unchanged.
+> **v1.12:** `estimated` cleared by a promotion (§7.1) or a placement (§7.4), kept by a demotion (§7.3); branch `passed` (§4) and final assessment `passed` / `cooldown` (§3) from the assessment lessons; `start` answers `501 not_implemented` only for `via = chat` (§10).
 > **v1.11:** skill map without a model key served as `status = generating` with `job_id = null` until a job starts (§9, §10).
 > **v1.10:** `job_id` while `generating` is the newer of the latest `skill_decomposition` and `skill_backfill` jobs, also when failed (§3); `skill_backfill` starts only when the user has a model key, and the `GET`s do not restart a failed one (§10).
 > **v1.9:** skill decomposition queued by the `GET` of `skills` and `next-step` when the map is older than the confirmed mission (§10); `generating` with the `job_id` of a succeeded job after a mission change (§3).
@@ -52,6 +54,7 @@ A branch left with no `active` skill (every skill retired by a mission change) i
 - While `status = generating` after a mission change, `version`, `proposed_at` and `confirmed_at` are `null`; `branches` still lists the last saved map, which lessons keep using until the new version is saved. The confirmation is not available (409 `conflict`).
 - `proposed_at` is set when a version is saved as `proposed`; `confirmed_at` when it is confirmed (`POST /topics/{id}/skills/confirm`). Each stays `null` until then. The first decomposition of a Topic is `version = 1`.
 - `final_assessment.status = available` only when `POST /topics/{id}/next-step/start` with `kind = final_assessment` would be accepted, ignoring the reviews due: in `socratic` mode every `active` skill at `target_level` AND every branch `passed` AND no cooldown; in `standard` mode every `active` skill at `target_level` and no cooldown. Otherwise the status used for locked or cooldown (`locked` / `cooldown`, §7.8).
+- `final_assessment.status = passed` once a `final_assessment` lesson has `assessment_result.status = passed` (`lessons.md` §2). It is sticky and takes precedence over the other statuses. `cooldown` while the latest failed final assessment ended less than 24 hours ago (§7.8); `available_at` is the end of that cooldown when `status = cooldown`, otherwise `null`. The end of an assessment is the moment its `lesson_completion` job computes `assessment_result` (`lessons.md` §6).
 
 ## 4. SkillBranch
 
@@ -67,6 +70,7 @@ A branch left with no `active` skill (every skill retired by a mission change) i
 
 - `average_percent` = average of the `percent` of the `active` skills of the branch, rounded half up to an integer; it is `0` when the branch has no `active` skill.
 - `weakest_skill_key` = the `active` skill with the lowest `level`; on a tie, the lowest `position`.
+- `status = passed` once one of its `branch_assessment` lessons has `assessment_result.status = passed` (`lessons.md` §2). It stays `passed` even if a skill is demoted later (§7.3).
 
 ## 5. Skill
 
@@ -79,7 +83,7 @@ A branch left with no `active` skill (every skill retired by a mission change) i
 | `status` | `active` \| `retired` |
 | `level` | int, 0–5 |
 | `peak_level` | int, 0–5: the highest level ever gained (not estimated) |
-| `estimated` | bool: `true` while the level comes from the estimate of existing topics (§7.5) |
+| `estimated` | bool: `true` while the level comes from the estimate of existing topics (§7.5); set to `false` by a promotion (§7.1) or a placement (§7.4) |
 | `percent` | int, 0–100 = `round(100 × min(level, target_level) / target_level)` |
 | `below_target` | bool |
 | `last_checked_at` | datetime \| `null`: last evidence with `result` `pass` or `fail` (evidence with `source = review` excluded) |
@@ -125,6 +129,7 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 
 - Promotion from level L to L+1 (with L+1 ≤ `target_level`) needs **two** `pass` evidences created after `level_changed_at`, in **different sessions**, with `created_at` at least **24 hours** apart, at least one of them `unprompted`.
 - To reach level 4 or 5, `closed` evidence and `guided` evidence do not count.
+- A promotion of a skill with `estimated = true` sets `estimated = false`: the level no longer comes from the estimate.
 
 ### 7.2 Level 5
 
@@ -136,6 +141,7 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - A `fail` evidence lowers the level by 1 if `level > 0` and `last_demoted_at` is empty or older than 24 hours.
 - "Per day" means **24 hours rolling**, with no time zone.
 - No minimum beyond 0. Exhausting the 3 re-prompts does not lower the level.
+- A demotion does not change `estimated`.
 - Applies whatever the source: `again` on a review, a wrong surprise check, a wrong answer in a branch or final assessment.
 
 ### 7.4 Diagnosis
@@ -146,8 +152,11 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - **Placement as a lesson** (fixed set: one medium and one hard question per skill):
   - both right **3**; only one right **2**; none right **0**.
 - `partial` counts as wrong for placement.
-- Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate).
-- Otherwise: `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
+- **First placement**: the skill has no diagnostic evidence from an earlier diagnosis. A skill with no answered question is not placed.
+  - Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate). Unchanged.
+  - Skill with `estimated = false`: `level = max(level, placement)` and `peak_level = max(peak_level, placement)`. A fresh skill takes its placement; a skill that already has progress is never lowered.
+- A placement, in chat or as a lesson, sets `estimated = false` on the skills it places.
+- **Repeated diagnosis** (any placement that is not the first one): `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
 - `pass` evidences of the diagnosis count as **one** evidence toward the level after the placement.
 - A repeated diagnosis never raises a level by itself: two diagnostic evidences never form an independent pair; a diagnostic evidence can pair only with a later non-diagnostic one. The placement's `level_changed_at` equals the `created_at` of the diagnostic evidence that counts as the first check.
 - Lesson form: 2 questions per skill, at most **12 questions per branch**. With more than 6 skills in a branch, the **2n − 12** skills with the highest `position` (n = number of skills in the branch) get only the medium question (7 skills → 2, 10 skills → 8); for them the placement is medium right → **2**, wrong → **0**.
@@ -270,11 +279,11 @@ Checks of `start`, in this order; the first one that fails gives the answer:
 3. standard mode: a `kind` other than `final_assessment`, or a final assessment locked or in cooldown → `409 assessment_locked`;
 4. socratic mode: `kind` or `via` not offered by the next step → `409 not_next_step`;
 5. the step already has a `lesson_id` or `job_id` (§9) → `409 conflict`;
-6. temporary: `501 not_implemented` for kinds other than `lesson` (rule below);
+6. temporary: `501 not_implemented` for `via = chat` (rule below);
 7. success: `202` (lesson) or `201` (chat).
 
 - In standard mode `start` accepts only `final_assessment`, when it is unlocked; otherwise `409 assessment_locked`.
-- **Temporary: `501 not_implemented`.** Until the diagnostic and assessment lessons and the Tutor sessions are wired, `start` with any `kind` other than `lesson` that passes all the checks above answers `501 not_implemented`, instead of the `201` chat result of the table. This rule is temporary and is removed when those flows are implemented.
+- **Temporary: `501 not_implemented`.** Until the diagnostic and assessment lessons and the Tutor sessions are wired, `start` with `via = chat` that passes all the checks above answers `501 not_implemented`, instead of the `201` chat result of the table. `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`). This rule is temporary and is removed when the Tutor flow is implemented.
 
 ## 11. Errors
 

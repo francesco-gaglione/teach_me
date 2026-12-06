@@ -5,15 +5,16 @@
 
 use std::sync::Arc;
 
-use domain::lesson::{OpenAnswerProbe, OpenAnswerPurpose};
+use domain::lesson::{OpenAnswerDifficulty, OpenAnswerProbe, OpenAnswerPurpose};
 use domain::{
     Attempt, AttemptEvidence, AttemptId, Clock, Evidence, EvidenceId, EvidenceRecord,
     EvidenceRepository, EvidenceResult, EvidenceSource, EvidenceVerdict, ExerciseClass,
     IdGenerator, Lesson, LessonExercises, LessonId, Outcome, Probe, Recall, ReviewCardId,
     ReviewLogId, SessionKind, SessionRef, Skill, SkillBasis, SkillKey, SkillLevel, SkillRepository,
-    SkillStatus, Topic, TopicId, UserId, demote, promote, recall_for,
+    SkillStatus, Topic, TopicId, UserId, apply_placement, demote, lesson_placement, promote,
+    recall_for,
 };
-use domain::{ExerciseKind, TopicMode};
+use domain::{ExerciseKind, LessonKind, TopicMode};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -80,6 +81,15 @@ pub struct NewEvidence {
     pub explained: bool,
 }
 
+/// The placement a diagnostic evidence row carries (`skills.md` §7.4): the
+/// level it gives the skill and the earliest answer of the skill in the
+/// lesson, which becomes `level_changed_at` when the level changes.
+#[derive(Debug, Clone, Copy)]
+pub struct Placement {
+    pub level: SkillLevel,
+    pub earliest: OffsetDateTime,
+}
+
 pub struct SkillEvidence {
     skills: Arc<dyn SkillRepository>,
     evidence: Arc<dyn EvidenceRepository>,
@@ -117,8 +127,28 @@ impl SkillEvidence {
         topic: &Topic,
         new: NewEvidence,
     ) -> Result<bool, AppError> {
-        self.record_in(user, topic.id, Some(topic.target_level.level()), new)
+        self.record_in(user, topic.id, Some(topic.target_level.level()), new, None)
             .await
+    }
+
+    /// [`Self::record`] for the diagnostic row that carries the skill's
+    /// placement: the evidence and the placement are written in one step, so
+    /// a retry that finds the row already there places nothing twice.
+    pub async fn record_placing(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        new: NewEvidence,
+        placement: Placement,
+    ) -> Result<bool, AppError> {
+        self.record_in(
+            user,
+            topic.id,
+            Some(topic.target_level.level()),
+            new,
+            Some(placement),
+        )
+        .await
     }
 
     /// [`Self::record`] for a `fail` that needs only the topic's id (the
@@ -131,7 +161,7 @@ impl SkillEvidence {
         topic: TopicId,
         new: NewEvidence,
     ) -> Result<bool, AppError> {
-        self.record_in(user, topic, None, new).await
+        self.record_in(user, topic, None, new, None).await
     }
 
     /// Undoes the evidence a review vote created (`reviews.md` §5): deletes it
@@ -151,9 +181,13 @@ impl SkillEvidence {
         topic: TopicId,
         target: Option<SkillLevel>,
         new: NewEvidence,
+        placement: Option<Placement>,
     ) -> Result<bool, AppError> {
         for _ in 0..MAX_TRIES {
-            match self.try_record(user, topic, target, &new).await? {
+            match self
+                .try_record(user, topic, target, &new, placement.as_ref())
+                .await?
+            {
                 Some(AttemptEvidence::Written) => return Ok(true),
                 Some(AttemptEvidence::AlreadyRecorded) | None => return Ok(false),
                 Some(AttemptEvidence::Stale) => {}
@@ -169,6 +203,7 @@ impl SkillEvidence {
         topic: TopicId,
         target: Option<SkillLevel>,
         new: &NewEvidence,
+        placement: Option<&Placement>,
     ) -> Result<Option<AttemptEvidence>, AppError> {
         let branches = self.skills.branches(user, topic).await?;
         let Some(skill) = branches
@@ -191,38 +226,26 @@ impl SkillEvidence {
         ) else {
             return Ok(None);
         };
-        let mut history: Vec<Evidence> = self
+        let records = self
             .evidence
             .list_for_skill(user, topic, &new.skill_key)
-            .await?
-            .into_iter()
-            .map(|r| r.evidence)
-            .collect();
+            .await?;
+        // A skill no diagnostic lesson has placed yet takes its placement as
+        // it is: the repeat formula would keep a fresh skill at 0.
+        let first_placement = !records.iter().any(|r| {
+            r.evidence.source == EvidenceSource::Diagnostic && r.lesson_id != new.lesson_id
+        });
+        let mut history: Vec<Evidence> = records.into_iter().map(|r| r.evidence).collect();
         let basis = SkillBasis::of(skill, history.len());
         history.push(evidence.clone());
-        let mut moved: Skill = skill.clone();
-        let mut previous = (None, None);
-        if evidence.result == EvidenceResult::Fail {
-            // A fail never promotes. The demotion rules decide whether it also
-            // lowers the level (`skills.md` §7.3); the values it overwrites go
-            // on the row, so the undo of a review can put them back.
-            let outcome = demote(skill.level, skill.last_demoted_at, &evidence);
-            if outcome.demoted {
-                previous = (skill.level_changed_at, skill.last_demoted_at);
-                moved.level = outcome.level;
-                moved.last_demoted_at = outcome.last_demoted_at;
-                moved.level_changed_at = outcome.last_demoted_at;
-            }
-        } else if let Some(target) = target {
-            // Neutral evidence passes through `promote` too: it counts for
-            // nothing there, so the level stays.
-            let promotion = promote(skill.level, target, skill.level_changed_at, &history);
-            if promotion.level > skill.level {
-                moved.level = promotion.level;
-                moved.peak_level = moved.peak_level.max(promotion.level);
-                moved.level_changed_at = promotion.reached_at;
-            }
-        }
+        let (mut moved, previous) = decide_level(
+            skill,
+            &evidence,
+            &history,
+            target,
+            placement.map(|p| (p, first_placement)),
+            now,
+        );
         if new.source == EvidenceSource::SurpriseCheck {
             // The first surprise check on the skill settles the recheck it was
             // waiting for, passed or not (§7.6).
@@ -299,6 +322,27 @@ impl SkillEvidence {
         attempts: &[Attempt],
         only: Option<&[AttemptId]>,
     ) {
+        if let Err((failed, e)) = self
+            .try_record_lesson_attempts(user, topic, lesson, exercises, attempts, only)
+            .await
+        {
+            tracing::error!(lesson = %lesson.id, failed, last_error = %e, "skill evidence not written");
+        }
+    }
+
+    /// [`Self::record_lesson_attempts`] that reports a failure instead of
+    /// logging it: the completion job of an assessment must not store the
+    /// outcome with a demotion missing, so it fails and is retried. Every
+    /// attempt is tried; the error carries the number that failed and the last.
+    pub async fn try_record_lesson_attempts(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        lesson: &Lesson,
+        exercises: &LessonExercises,
+        attempts: &[Attempt],
+        only: Option<&[AttemptId]>,
+    ) -> Result<(), (usize, AppError)> {
         let mut failed = 0_usize;
         let mut last_error = None;
         for (i, attempt) in attempts.iter().enumerate() {
@@ -313,9 +357,164 @@ impl SkillEvidence {
                 last_error = Some(e);
             }
         }
-        if let Some(e) = last_error {
-            tracing::error!(lesson = %lesson.id, failed, last_error = %e, "skill evidence not written");
+        match last_error {
+            Some(e) => Err((failed, e)),
+            None => Ok(()),
         }
+    }
+
+    /// Writes the evidence of a diagnostic lesson and places each skill
+    /// (`skills.md` §7.4, `lessons.md` §6, step `assessing`).
+    ///
+    /// Per skill, the first answered question's row carries the placement and
+    /// is written first: a row that is already there means the placement
+    /// already happened, so a retry places nothing twice. A skill with no
+    /// answered question is left alone. Stops at the first failure.
+    pub async fn place_diagnostic(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        lesson: &Lesson,
+        exercises: &LessonExercises,
+        attempts: &[Attempt],
+    ) -> Result<(), AppError> {
+        let mut skills: Vec<&SkillKey> = Vec::new();
+        for e in exercises.iter() {
+            if let Some(k) = &e.skill
+                && !skills.contains(&k)
+            {
+                skills.push(k);
+            }
+        }
+        for key in skills {
+            let questions: Vec<&domain::Exercise> = exercises
+                .iter()
+                .filter(|e| e.skill.as_ref() == Some(key) && e.kind == ExerciseKind::OpenAnswer)
+                .collect();
+            // The answered ones, in the order of the document.
+            let answered: Vec<(&domain::Exercise, &Attempt)> = questions
+                .iter()
+                .filter_map(|e| {
+                    attempts
+                        .iter()
+                        .find(|a| a.block_id == e.id && a.attempt_number == 1)
+                        .map(|a| (*e, a))
+                })
+                .collect();
+            let Some(first) = answered.first() else {
+                continue;
+            };
+            let right = |d: OpenAnswerDifficulty| -> Option<bool> {
+                questions.iter().any(|e| e.difficulty == Some(d)).then(|| {
+                    answered
+                        .iter()
+                        .any(|(e, a)| e.difficulty == Some(d) && a.outcome == Outcome::Correct)
+                })
+            };
+            // Partial counts as wrong; a question never answered is wrong.
+            let medium = right(OpenAnswerDifficulty::Medium).unwrap_or(false);
+            let placement_level = lesson_placement(medium, right(OpenAnswerDifficulty::Hard));
+            let stamp = |a: &Attempt| a.answered_at.max(lesson.created_at);
+            let earliest = answered
+                .iter()
+                .map(|(_, a)| stamp(a))
+                .min()
+                .unwrap_or(stamp(first.1));
+            for (i, (_, attempt)) in answered.iter().enumerate() {
+                let Some(verdict) = verdict_of(attempt.outcome) else {
+                    continue;
+                };
+                let new = NewEvidence {
+                    skill_key: key.clone(),
+                    source: EvidenceSource::Diagnostic,
+                    verdict,
+                    recall: recall_for(EvidenceSource::Diagnostic, 1, false),
+                    exercise_class: ExerciseClass::Open,
+                    probe: Probe::Standard,
+                    session: Some(SessionRef {
+                        kind: SessionKind::Lesson,
+                        id: lesson.id.as_uuid(),
+                    }),
+                    lesson_id: Some(lesson.id),
+                    block_id: Some(attempt.block_id.clone()),
+                    origin: EvidenceOrigin::Attempt(attempt.id),
+                    answered_at: stamp(attempt),
+                    explained: false,
+                };
+                if i == 0 {
+                    let placement = Placement {
+                        level: placement_level,
+                        earliest,
+                    };
+                    self.record_placing(user, topic, new, placement).await?;
+                } else {
+                    self.record(user, topic, new).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The skill after `evidence`: a placement, a demotion or a promotion, with
+/// the values a demotion overwrote (for the undo of a review).
+#[allow(clippy::type_complexity)] // two optional timestamps, named at the one call site
+fn decide_level(
+    skill: &Skill,
+    evidence: &Evidence,
+    history: &[Evidence],
+    target: Option<SkillLevel>,
+    placement: Option<(&Placement, bool)>,
+    now: OffsetDateTime,
+) -> (Skill, (Option<OffsetDateTime>, Option<OffsetDateTime>)) {
+    let mut moved: Skill = skill.clone();
+    let mut previous = (None, None);
+    if let Some((p, first)) = placement {
+        // The diagnostic evidence is neutral or a pass: it never demotes, and
+        // the placement replaces the promotion check.
+        moved = apply_placement(skill, p.level, first, p.earliest.min(now));
+    } else if evidence.result == EvidenceResult::Fail {
+        // A fail never promotes. The demotion rules decide whether it also
+        // lowers the level (`skills.md` §7.3); the values it overwrites go on
+        // the row, so the undo of a review can put them back.
+        let outcome = demote(skill.level, skill.last_demoted_at, evidence);
+        if outcome.demoted {
+            previous = (skill.level_changed_at, skill.last_demoted_at);
+            moved.level = outcome.level;
+            moved.last_demoted_at = outcome.last_demoted_at;
+            moved.level_changed_at = outcome.last_demoted_at;
+        }
+    } else if let Some(target) = target {
+        // Neutral evidence passes through `promote` too: it counts for
+        // nothing there, so the level stays.
+        let promotion = promote(skill.level, target, skill.level_changed_at, history);
+        if promotion.level > skill.level {
+            moved.level = promotion.level;
+            moved.peak_level = moved.peak_level.max(promotion.level);
+            // A real promotion: the level no longer comes from the estimate
+            // (§7.1). A demotion leaves the flag alone (§7.3).
+            moved.estimated = false;
+            moved.level_changed_at = promotion.reached_at;
+        }
+    }
+    (moved, previous)
+}
+
+/// The probe an exercise stands for: only an open answer carries one.
+fn probe_of(exercise: &domain::Exercise) -> Probe {
+    match (exercise.kind, exercise.probe) {
+        (ExerciseKind::OpenAnswer, OpenAnswerProbe::EdgeCase) => Probe::EdgeCase,
+        (ExerciseKind::OpenAnswer, OpenAnswerProbe::TeachBack) => Probe::TeachBack,
+        _ => Probe::Standard,
+    }
+}
+
+fn verdict_of(outcome: Outcome) -> Option<EvidenceVerdict> {
+    match outcome {
+        Outcome::Correct => Some(EvidenceVerdict::Correct),
+        Outcome::Partial => Some(EvidenceVerdict::Partial),
+        Outcome::Incorrect => Some(EvidenceVerdict::Incorrect),
+        Outcome::Pending => None,
     }
 }
 
@@ -355,22 +554,33 @@ fn lesson_evidence(
 ) -> Option<NewEvidence> {
     let attempt = &attempts[index];
     let exercise = exercises.get(&attempt.block_id)?;
-    // Diagnostic, assessment and integrated blocks follow their own rules
-    // (§7.4, §7.8).
+    // The diagnostic's rows come with the placement (`place_diagnostic`);
+    // the integrated problem has no skill (§6).
+    if lesson.kind == LessonKind::Diagnostic
+        || matches!(
+            exercise.purpose,
+            OpenAnswerPurpose::Diagnostic | OpenAnswerPurpose::Integrated
+        )
+    {
+        return None;
+    }
+    let assessment_source = match lesson.kind {
+        LessonKind::BranchAssessment => Some(EvidenceSource::BranchAssessment),
+        LessonKind::FinalAssessment => Some(EvidenceSource::FinalAssessment),
+        _ => None,
+    };
+    // A lesson never holds an assessment-purpose block; the assessment kinds
+    // check every question, closed ones included (their purpose is practice).
     if !matches!(
         exercise.purpose,
         OpenAnswerPurpose::Practice | OpenAnswerPurpose::SurpriseCheck
-    ) {
+    ) && assessment_source.is_none()
+    {
         return None;
     }
     let skill_key = exercise.skill.clone()?;
     let exercise_class = ExerciseClass::of_exercise(exercise.kind)?;
-    let verdict = match attempt.outcome {
-        Outcome::Correct => EvidenceVerdict::Correct,
-        Outcome::Partial => EvidenceVerdict::Partial,
-        Outcome::Incorrect => EvidenceVerdict::Incorrect,
-        Outcome::Pending => return None,
-    };
+    let verdict = verdict_of(attempt.outcome)?;
     let session = SessionRef {
         kind: SessionKind::Lesson,
         id: lesson.id.as_uuid(),
@@ -396,6 +606,29 @@ fn lesson_evidence(
         new.block_id = Some(attempt.block_id.clone());
         return Some(new);
     }
+    if let Some(source) = assessment_source
+        && exercise.purpose != OpenAnswerPurpose::SurpriseCheck
+    {
+        // The first answer is the assessed one (§7.8): the result reads it too.
+        if attempt.attempt_number != 1 {
+            return None;
+        }
+        let probe = probe_of(exercise);
+        return Some(NewEvidence {
+            skill_key,
+            source,
+            verdict,
+            recall: recall_for(source, 1, false),
+            exercise_class,
+            probe,
+            session: Some(session),
+            lesson_id: Some(lesson.id),
+            block_id: Some(attempt.block_id.clone()),
+            origin: EvidenceOrigin::Attempt(attempt.id),
+            answered_at: attempt.answered_at.max(lesson.created_at),
+            explained: false,
+        });
+    }
     let source = if exercise.kind == ExerciseKind::OpenAnswer
         && attempt.attempt_number >= 2
         && lesson.tutoring_mode == TopicMode::Socratic
@@ -408,11 +641,7 @@ fn lesson_evidence(
         a.grade.as_ref().is_some_and(|g| g.explained)
             && exercises.get(&a.block_id).and_then(|e| e.skill.as_ref()) == Some(&skill_key)
     });
-    let probe = match (exercise.kind, exercise.probe) {
-        (ExerciseKind::OpenAnswer, OpenAnswerProbe::EdgeCase) => Probe::EdgeCase,
-        (ExerciseKind::OpenAnswer, OpenAnswerProbe::TeachBack) => Probe::TeachBack,
-        _ => Probe::Standard,
-    };
+    let probe = probe_of(exercise);
     Some(NewEvidence {
         skill_key,
         source,

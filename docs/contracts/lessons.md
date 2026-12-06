@@ -1,6 +1,9 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.12** (2026-11-29).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.15** (2026-12-06).
+> **v1.15:** `LearningRecord.skill_key` is checked by the backend: `null` or the key of an `active` skill of the Topic; when the cited exercises have a `skill`, one of their skills (§2, §6.3).
+> **v1.14:** `assessment_result` is `null` until the `assessing` step succeeds, then `{status: passed|failed, failed_skill_keys, integrated_passed}` (no `pending`) (§2, §6); an unanswered assessment question counts as failed, and only the first attempt of each block counts (§6).
+> **v1.13:** the job grades each attempt in the Grader mode of the request purpose (`strict` for `assessment` and `surprise_check`, `integrated` for `integrated`, standard otherwise), never the socratic practice mode (§6).
 > **v1.12:** follow-up format and guarantees, late grading, diagnostic re-send (§5.1, §6).
 > **v1.11 (ADR 0022):** the rubric of the integrated problem is `rubric_points` (2-6 points, §6.4), kept in the saved document and never in the document the app receives (`sdui.md` §7, §11.4). Modifica minore: nessun campo rimosso per le altre lezioni.
 > **v1.10 (ADR 0022):** Socratic tutoring mode. `Lesson` gets `kind`, `tutoring_mode`, `branch_key`, `skill_keys` and `assessment_result` (§2); `LearningRecord` gets `skill_key` (§2); the socratic errors of the lesson request (§3); up to 4 attempts for socratic practice, with `follow_up` and `explained` in `grade` (§5, §5.1); the diagnosis as a lesson is a declared exception to §5.1; the `assessing` step and the pending-attempt rule of the job (§6); the rubric of the integrated problem, kept outside the document (§6.4) (superseded in v1.11: see §6.4).
@@ -75,7 +78,7 @@ Lezione che segue due documenti caricati (esempio v1.8):
 | `tutoring_mode` | (v1.10) `socratic` \| `standard`: snapshot of the Topic's mode at generation (`folders-topics.md` §1). A change made with `PATCH /topics/{id}` applies from the next lesson. The attempt limit (§5) follows this field, not the Topic |
 | `branch_key` | (v1.10) key \| `null`: key of the branch the lesson belongs to (`skills.md` §4) |
 | `skill_keys` | (v1.10) `[key]`: the skills taught or checked (`skills.md` §5) |
-| `assessment_result` | (v1.10) `null`, or `{status: pending\|passed\|failed, failed_skill_keys: [key], integrated_passed: bool\|null}`, only for the assessment kinds |
+| `assessment_result` | (v1.10, v1.14) `null` until the `assessing` step succeeds, then `{status: passed\|failed, failed_skill_keys: [key], integrated_passed: bool\|null}`, only for the assessment kinds |
 
 L'avanzamento per sezioni ("in corso · 2/4") è stato locale dell'app (`lesson.md` §2), non del backend.
 
@@ -136,6 +139,7 @@ Equivalente strutturato di un file `learning-records/NNNN-slug.md` della skill.
   "status": "active",
   "superseded_by": null,
   "lesson_id": "01933b4e-...",
+  "skill_key": "ownership_moves",
   "created_at": "2026-11-09T15:14:40.002Z"
 }
 ```
@@ -306,8 +310,9 @@ POST /lessons/{id}/attempts
 - `progress.step`: `grading` (valuta gli `open_answer` `pending`) · `assessing` (v1.10: applies the skill placement for diagnosis or computes `assessment_result`; always listed; for `kind = lesson` it does nothing and passes immediately) · `recording` ("Registro cosa hai dimostrato") · `saving`.
 - `result` (quando `succeeded`): `{ "lesson_id": "…", "record_count": 2, "term_count": 3, "review_card_count": 4 }`.
 - Se un `open_answer` resta `pending` dopo la valutazione nel job, non conta come esercizio superato. (v1.10) For `kind = lesson` (standard or socratic, surprise check included) this rule stands and the job succeeds; the exception to job failure below applies only to the diagnosis and assessment kinds.
-- (v1.12) Attempts graded by the job are graded in the standard mode: the job never sets `grade.follow_up` and never sets `grade.explained = true`, also in a socratic lesson.
-- (v1.10) Step `assessing`, after `grading` and before `recording`; always listed in `progress.step` (stable list for the app). For `kind = lesson` it does nothing and passes immediately. Otherwise: with `kind = diagnostic` it applies the skill placement (`skills.md` §7.4); with `kind = branch_assessment` or `final_assessment` it computes `assessment_result` (`skills.md` §7.8). `assessment_result.status` stays `pending` until the step succeeds.
+- (v1.13) Attempts graded by the job are graded in the Grader mode of the purpose of their request: `strict` for `assessment` and `surprise_check`, `integrated` (with `rubric_points`, §6.4) for `integrated`, standard otherwise. The job never grades in the socratic practice mode: it never sets `grade.follow_up` and never sets `grade.explained = true`, also in a socratic lesson.
+- (v1.10) Step `assessing`, after `grading` and before `recording`; always listed in `progress.step` (stable list for the app). For `kind = lesson` it does nothing and passes immediately. Otherwise: with `kind = diagnostic` it applies the skill placement (`skills.md` §7.4); with `kind = branch_assessment` or `final_assessment` it computes `assessment_result` (`skills.md` §7.8). (v1.14) `assessment_result` stays `null` until the step succeeds; then it is `{status: passed|failed, failed_skill_keys, integrated_passed}`.
+- (v1.14) **Unanswered assessment questions:** in `branch_assessment` and `final_assessment`, an assessment question left unanswered counts as failed, and its skill goes into `failed_skill_keys`. Only the first attempt of each block counts for `assessment_result` and for the evidence.
 - (v1.10) **Exception for diagnosis and assessment kinds:** only with `kind = diagnostic`, `branch_assessment` or `final_assessment`, if an attempt stays `pending` after the job's attempts, the job goes `failed`, because the placement or `assessment_result` depends on every grade. Resume with `POST /topics/{id}/jobs/{job_id}/retry` (`jobs.md` §3). For `kind = lesson` the job does not fail: the rule above applies.
 
 ### 6.1 Cosa produce il Recorder
@@ -337,6 +342,7 @@ Un tentativo è **superato** se il suo `outcome` è `correct` (primo o secondo t
 | `misconception_corrected` | Almeno un blocco citato ha il **primo** tentativo `incorrect`/`partial` (o una `misconception` del Grader) **e** almeno un blocco citato ha un tentativo superato (anche il secondo tentativo dello stesso blocco) |
 | Termini | Almeno un blocco citato ha un tentativo superato; `key` e lunghezze come §2 |
 | Sostituzioni | I `number` citati sono record **attivi** del Topic |
+| Skill (v1.15) | `skill_key` è `null` oppure la key di una skill `active` del Topic. Se un blocco citato ha un `skill`, `skill_key` deve essere una delle skill di quei blocchi (`null` non ammesso). Se il Recorder non riceve skill (Topic senza decomposizione), passa solo `null`. Una key mal formata è un errore di riparazione |
 | Schede | Ognuna legata a un record o termine prodotto in questa esecuzione; lunghezze come §6.1 |
 | Scheda da consolidare | (v1.6) `unpassed_block`, se presente, è un esercizio della lezione con almeno un tentativo e **nessun** tentativo superato |
 | Limiti | Al massimo 5 record, 8 termini, 10 schede |

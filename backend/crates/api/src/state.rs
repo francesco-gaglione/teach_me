@@ -10,7 +10,8 @@ use application::{
     LessonService, LessonSettings, LlmBudget, LlmKeys, MissionService, NextStepService,
     PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService, ReviewService,
     RunLessonCompletion, RunResearch, RunSkillBackfill, RunSkillDecomposition, SkillDecomposer,
-    SkillEvidence, SkillService, StepStarter, StrokeService, TopicService, TutorPrompts,
+    SkillEvidence, SkillService, StepStarter, StrokeService, SurpriseChecks, TopicService,
+    TutorPrompts,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -361,6 +362,7 @@ impl AppState {
                 clock.clone(),
             )
             .with_jobs(jobs.clone())
+            .with_assessments(lesson_repo.clone())
             .with_catch_up(catch_up.clone()),
         );
         let next_step = Arc::new(
@@ -459,7 +461,8 @@ impl AppState {
             keys.clone(),
             clock.clone(),
         )
-        .with_documents(document_repo.clone());
+        .with_documents(document_repo.clone())
+        .with_next_step(next_step.clone());
         let lessons = Arc::new(match &audio {
             Some(audio) => lessons.with_audio(audio.clone()),
             None => lessons,
@@ -516,7 +519,13 @@ impl AppState {
             options.lessons,
         )
         .with_documents(document_repo.clone())
-        .with_skills(Arc::new(SqliteSkillRepository::new(pool.clone())));
+        .with_skills(Arc::new(SqliteSkillRepository::new(pool.clone())))
+        .with_surprise_checks(Arc::new(SurpriseChecks::new(
+            skill_repo.clone(),
+            Arc::new(SqliteEvidenceRepository::new(pool.clone())),
+            skill_evidence.clone(),
+            clock.clone(),
+        )));
         let generation = Arc::new(match &audio {
             Some(audio) => generation.with_audio(audio.clone()),
             None => generation,
@@ -535,7 +544,9 @@ impl AppState {
                 ids.clone(),
                 options.lessons,
             )
-            .with_evidence(skill_evidence),
+            .with_evidence(skill_evidence)
+            .with_skills(skill_repo.clone())
+            .with_branches(skill_repo.clone()),
         );
         let preferences = Arc::new(PreferenceService::new(
             preference_repo.clone(),
@@ -645,9 +656,9 @@ impl AppState {
         self.completion.clone()
     }
 
-    /// The generation handler with the tutoring mode and surprise check the
-    /// Generator is told about, everything else as wired for production. Evals
-    /// use it until the flow that decides them is wired (issue #15).
+    /// The generation handler forced to the tutoring mode, surprise check and
+    /// lesson kind given, everything else as wired for production. Evals use
+    /// it to measure one situation at a time; production resolves them per job.
     #[must_use]
     pub fn generation_handler_with(
         &self,

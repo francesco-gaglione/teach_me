@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 use crate::completion::{AssessmentRetry, TopicCompletion, all_at_target, assessment_retry};
 use crate::ids::{JobId, LessonId};
+use crate::learning::LessonKind;
 use crate::skill::{BranchStatus, Skill, SkillBranch, SkillKey, SkillStatus, TargetLevel};
 use crate::topic::{CheckVia, SkillsState, TopicMode};
 
@@ -158,23 +159,12 @@ pub struct FailedAssessment {
     pub ended_at: OffsetDateTime,
 }
 
-/// Kind of a lesson (`lessons.md` §2: `lesson` | `diagnostic` |
-/// `branch_assessment` | `final_assessment`). No domain enum for it existed
-/// when this was written; unify when the lesson entity gains one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenLessonKind {
-    Learning,
-    Diagnostic,
-    BranchAssessment,
-    FinalAssessment,
-}
-
 /// A generated lesson not yet completed. `branch_key` is `None` for the final
 /// assessment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenLesson {
     pub branch_key: Option<SkillKey>,
-    pub kind: OpenLessonKind,
+    pub kind: LessonKind,
     pub lesson_id: LessonId,
     /// Decides the winner when several lessons match a step: the most recent.
     pub created_at: OffsetDateTime,
@@ -403,7 +393,7 @@ fn branch_step(input: &NextStepInput<'_>, branch: &SkillBranch) -> NextStep {
         };
         (
             step(NextStepKind::Diagnostic, reason, BOTH),
-            OpenLessonKind::Diagnostic,
+            LessonKind::Diagnostic,
         )
     } else {
         match retry {
@@ -413,7 +403,7 @@ fn branch_step(input: &NextStepInput<'_>, branch: &SkillBranch) -> NextStep {
                     NextStepReason::SkillsBelowTarget,
                     LESSON_ONLY,
                 ),
-                OpenLessonKind::Learning,
+                LessonKind::Lesson,
             ),
             AssessmentRetry::CoolingDown { available_at } => {
                 let mut w = step(NextStepKind::Wait, NextStepReason::AssessmentCooldown, &[]);
@@ -427,7 +417,7 @@ fn branch_step(input: &NextStepInput<'_>, branch: &SkillBranch) -> NextStep {
                     NextStepReason::BranchReady,
                     BOTH,
                 ),
-                OpenLessonKind::BranchAssessment,
+                LessonKind::BranchAssessment,
             ),
         }
     };
@@ -460,7 +450,7 @@ fn final_step(input: &NextStepInput<'_>) -> Result<NextStep, NoActiveSkills> {
         NextStepReason::TopicReady
     };
     let mut s = step(NextStepKind::FinalAssessment, reason, BOTH);
-    s.lesson_id = open_lesson(input, None, OpenLessonKind::FinalAssessment);
+    s.lesson_id = open_lesson(input, None, LessonKind::FinalAssessment);
     s.default_via = default_via(input, BOTH);
     Ok(s)
 }
@@ -475,21 +465,12 @@ fn default_via(input: &NextStepInput<'_>, via: &[CheckVia]) -> Option<CheckVia> 
 fn open_lesson(
     input: &NextStepInput<'_>,
     branch: Option<&SkillKey>,
-    kind: OpenLessonKind,
+    kind: LessonKind,
 ) -> Option<LessonId> {
     input
         .open_lessons
         .iter()
-        .filter(|l| {
-            l.kind == kind
-                && (l.branch_key.as_ref() == branch
-                    // Interim rule until lessons store their branch (issue
-                    // #15): a learning lesson with no branch is offered on a
-                    // lesson step of any branch.
-                    || (kind == OpenLessonKind::Learning
-                        && l.branch_key.is_none()
-                        && branch.is_some()))
-        })
+        .filter(|l| l.kind == kind && l.branch_key.as_ref() == branch)
         .max_by_key(|l| l.created_at)
         .map(|l| l.lesson_id)
 }
@@ -704,7 +685,7 @@ mod tests {
         let mut fx = Fx::new(vec![branch("a", 0, Learning, &[4, 2])]);
         fx.open.push(OpenLesson {
             branch_key: Some(key("a")),
-            kind: OpenLessonKind::Learning,
+            kind: LessonKind::Lesson,
             lesson_id: lesson(7),
             created_at: NOW,
         });
@@ -984,8 +965,8 @@ mod tests {
             created_at: NOW,
         };
         let mut fx = Fx::new(vec![branch("a", 0, NotStarted, &[0])]);
-        fx.open.push(open("a", OpenLessonKind::Diagnostic));
-        fx.open.push(open("zzz", OpenLessonKind::Diagnostic));
+        fx.open.push(open("a", LessonKind::Diagnostic));
+        fx.open.push(open("zzz", LessonKind::Diagnostic));
         let s = fx.step();
         assert_eq!(
             (s.kind, s.lesson_id),
@@ -993,7 +974,7 @@ mod tests {
         );
 
         let mut fx = Fx::new(vec![branch("a", 0, AssessmentReady, &[4])]);
-        fx.open.push(open("a", OpenLessonKind::BranchAssessment));
+        fx.open.push(open("a", LessonKind::BranchAssessment));
         let s = fx.step();
         assert_eq!(
             (s.kind, s.lesson_id),
@@ -1002,11 +983,11 @@ mod tests {
 
         // A lesson open for another branch is not offered.
         let mut fx = Fx::new(vec![branch("a", 0, AssessmentReady, &[4])]);
-        fx.open.push(open("b", OpenLessonKind::BranchAssessment));
+        fx.open.push(open("b", LessonKind::BranchAssessment));
         assert_eq!(fx.step().lesson_id, None);
     }
 
-    fn open_of(b: Option<&str>, kind: OpenLessonKind, n: u128, at: OffsetDateTime) -> OpenLesson {
+    fn open_of(b: Option<&str>, kind: LessonKind, n: u128, at: OffsetDateTime) -> OpenLesson {
         OpenLesson {
             branch_key: b.map(key),
             kind,
@@ -1017,8 +998,8 @@ mod tests {
 
     #[test]
     fn open_lesson_of_another_kind_is_never_offered() {
-        use OpenLessonKind::{
-            BranchAssessment as Ba, Diagnostic as Di, FinalAssessment as Fi, Learning as Le,
+        use LessonKind::{
+            BranchAssessment as Ba, Diagnostic as Di, FinalAssessment as Fi, Lesson as Le,
         };
         // Leftover learning lesson on a diagnostic step, and vice versa.
         let mut fx = Fx::new(vec![branch("a", 0, NotStarted, &[0])]);
@@ -1039,24 +1020,13 @@ mod tests {
     }
 
     #[test]
-    fn learning_lesson_without_branch_is_offered_on_any_branch_lesson_step() {
-        use OpenLessonKind::{Diagnostic as Di, Learning as Le};
-        let mut fx = Fx::new(vec![
-            branch("a", 0, Passed, &[4]),
-            branch("b", 1, Learning, &[1]),
-        ]);
-        fx.open.push(open_of(None, Le, 1, NOW));
-        let s = fx.step();
-        assert_eq!(s.kind, NextStepKind::Lesson);
-        assert_eq!(s.lesson_id, Some(lesson(1)));
-        // Only learning lessons: a branchless one of another kind is not.
+    fn a_lesson_without_branch_is_never_offered() {
+        use LessonKind::Lesson as Le;
         let mut fx = Fx::new(vec![branch("a", 0, Learning, &[1])]);
-        fx.open.push(open_of(None, Di, 2, NOW));
+        fx.open.push(open_of(None, Le, 1, NOW));
         assert_eq!(fx.step().lesson_id, None);
-        // And not on a diagnostic step.
-        let mut fx = Fx::new(vec![branch("a", 0, NotStarted, &[0])]);
-        fx.open.push(open_of(None, Le, 3, NOW));
-        assert_eq!(fx.step().lesson_id, None);
+        fx.open.push(open_of(Some("a"), Le, 2, NOW));
+        assert_eq!(fx.step().lesson_id, Some(lesson(2)));
     }
 
     #[test]
@@ -1064,19 +1034,19 @@ mod tests {
         let mut fx = Fx::new(vec![branch("a", 0, Learning, &[1])]);
         fx.open.push(open_of(
             Some("a"),
-            OpenLessonKind::Learning,
+            LessonKind::Lesson,
             1,
             NOW - Duration::hours(2),
         ));
         fx.open.push(open_of(
             Some("a"),
-            OpenLessonKind::Learning,
+            LessonKind::Lesson,
             2,
             NOW - Duration::hours(1),
         ));
         fx.open.push(open_of(
             Some("a"),
-            OpenLessonKind::Learning,
+            LessonKind::Lesson,
             3,
             NOW - Duration::hours(3),
         ));
@@ -1262,13 +1232,13 @@ mod tests {
         let mut fx = Fx::new(vec![branch("a", 0, Passed, &[4])]);
         fx.open.push(OpenLesson {
             branch_key: Some(key("a")),
-            kind: OpenLessonKind::Learning,
+            kind: LessonKind::Lesson,
             lesson_id: lesson(1),
             created_at: NOW,
         });
         fx.open.push(OpenLesson {
             branch_key: None,
-            kind: OpenLessonKind::FinalAssessment,
+            kind: LessonKind::FinalAssessment,
             lesson_id: lesson(2),
             created_at: NOW,
         });

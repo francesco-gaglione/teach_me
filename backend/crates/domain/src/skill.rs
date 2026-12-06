@@ -213,6 +213,19 @@ pub struct SkillBranch {
     pub skills: Vec<Skill>,
 }
 
+impl SkillBranch {
+    /// The `active` skill with the lowest level; the first by position on a
+    /// tie (skills are stored in position order). The one rule behind the
+    /// map's `weakest_skill_key` and the final assessment's weakest skill.
+    #[must_use]
+    pub fn weakest_active_skill(&self) -> Option<&Skill> {
+        self.skills
+            .iter()
+            .filter(|s| s.status == SkillStatus::Active)
+            .min_by_key(|s| s.level)
+    }
+}
+
 /// The validated decomposition of a topic: branches in order, each with its
 /// skills in order.
 #[derive(Debug, Clone, PartialEq, Eq)]

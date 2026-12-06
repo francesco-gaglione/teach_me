@@ -58,6 +58,10 @@ pub struct RunLessonCompletion {
     /// Where the Topic's skills are read to show them to the Recorder; `None`
     /// leaves `{{skills_section}}` empty.
     skills: Option<Arc<dyn domain::SkillRepository>>,
+    /// Where the branch's status is moved by a diagnostic or a passed
+    /// assessment; `None` leaves it. Apart from `skills`, which only feeds the
+    /// Recorder's prompt.
+    branches: Option<Arc<dyn domain::SkillRepository>>,
 }
 
 impl RunLessonCompletion {
@@ -90,6 +94,7 @@ impl RunLessonCompletion {
             settings,
             evidence: None,
             skills: None,
+            branches: None,
         }
     }
 
@@ -98,6 +103,14 @@ impl RunLessonCompletion {
     #[must_use]
     pub fn with_skills(mut self, skills: Arc<dyn domain::SkillRepository>) -> Self {
         self.skills = Some(skills);
+        self
+    }
+
+    /// Lets a finished diagnostic or a passed branch assessment move the
+    /// branch's status (`skills.md` §4).
+    #[must_use]
+    pub fn with_branches(mut self, branches: Arc<dyn domain::SkillRepository>) -> Self {
+        self.branches = Some(branches);
         self
     }
 
@@ -178,13 +191,20 @@ impl RunLessonCompletion {
             .list(lesson_id)
             .await
             .map_err(|e| internal(job, "read the attempts", &e))?;
-        // The sweep covers the answers graded just above and any row missed
-        // when an attempt was graded; one that has its row writes nothing.
-        if let Some(evidence) = &self.evidence {
-            evidence
-                .record_lesson_attempts(owner, &topic, &lesson, &exercises, &attempts, None)
-                .await;
+        // Placement and `assessment_result` depend on every grade
+        // (`lessons.md` §6): for those kinds an answer the Grader could not
+        // judge fails the job, and the retry grades only what is still pending.
+        if lesson.kind != domain::LessonKind::Lesson
+            && attempts.iter().any(|a| a.outcome == Outcome::Pending)
+        {
+            tracing::warn!(job = %job.id, lesson = %lesson_id, kind = ?lesson.kind, "an answer is still pending: the job fails");
+            return Err(JobErrorCode::UpstreamFailed);
         }
+        // Lists the step for every kind, so the app's list stays stable
+        // (`lessons.md` §6); a plain lesson passes it at once.
+        ctx.progress(JobProgress::step("assessing")).await;
+        self.assess(job, owner, &topic, &lesson, &exercises, &attempts)
+            .await?;
 
         let mut spent = Spent::default();
         let draft = if has_passed_attempt(&attempts) {
@@ -237,6 +257,135 @@ impl RunLessonCompletion {
         Ok(result_of(&lesson, summary))
     }
 
+    /// Step `assessing`: the evidence of the graded answers and what the
+    /// kind decides with it (`lessons.md` §6). Every write is safe to repeat,
+    /// so a failure here fails the job and the retry runs it all again.
+    async fn assess(
+        &self,
+        job: &Job,
+        owner: domain::UserId,
+        topic: &domain::Topic,
+        lesson: &Lesson,
+        exercises: &LessonExercises,
+        attempts: &[Attempt],
+    ) -> Result<(), JobErrorCode> {
+        use domain::LessonKind;
+        // The sweep covers the answers graded just above and any row missed
+        // when an attempt was graded; one that has its row writes nothing.
+        if let Some(evidence) = &self.evidence {
+            if lesson.kind == LessonKind::Lesson {
+                evidence
+                    .record_lesson_attempts(owner, topic, lesson, exercises, attempts, None)
+                    .await;
+            } else if lesson.kind != LessonKind::Diagnostic {
+                // The result must not be stored with a demotion missing.
+                evidence
+                    .try_record_lesson_attempts(owner, topic, lesson, exercises, attempts, None)
+                    .await
+                    .map_err(|(_, e)| internal(job, "write the assessment evidence", &e))?;
+            }
+        }
+        match lesson.kind {
+            LessonKind::Lesson => Ok(()),
+            LessonKind::Diagnostic => {
+                if let Some(evidence) = &self.evidence {
+                    evidence
+                        .place_diagnostic(owner, topic, lesson, exercises, attempts)
+                        .await
+                        .map_err(|e| internal(job, "place the skills", &e))?;
+                }
+                self.leave_not_started(job, owner, lesson).await
+            }
+            LessonKind::BranchAssessment | LessonKind::FinalAssessment => {
+                let result = match &lesson.assessment_result {
+                    Some(done) if done.status != domain::AssessmentStatus::Pending => done.clone(),
+                    _ => {
+                        let result = domain::assessment_outcome(exercises, attempts);
+                        // `false`: a run before this one already stored it, and
+                        // its end time stays (the cooldown counts from it).
+                        self.lessons
+                            .set_assessment_result(
+                                lesson.id,
+                                &result,
+                                now_millis(self.clock.as_ref()),
+                            )
+                            .await
+                            .map_err(|e| internal(job, "store the assessment result", &e))?;
+                        result
+                    }
+                };
+                self.mark_branch_passed(job, owner, lesson, &result).await
+            }
+        }
+    }
+
+    /// A finished diagnostic takes its branch out of `not_started` /
+    /// `diagnosing`, or the next step would ask for it again.
+    async fn leave_not_started(
+        &self,
+        job: &Job,
+        owner: domain::UserId,
+        lesson: &Lesson,
+    ) -> Result<(), JobErrorCode> {
+        let (Some(repo), Some(branch_key)) = (&self.branches, &lesson.branch_key) else {
+            return Ok(());
+        };
+        let branches = repo
+            .branches(owner, lesson.topic_id)
+            .await
+            .map_err(|e| internal(job, "read the skills", &e))?;
+        let Some(branch) = branches.iter().find(|b| &b.key == branch_key) else {
+            return Ok(());
+        };
+        if !matches!(
+            branch.status,
+            domain::BranchStatus::NotStarted | domain::BranchStatus::Diagnosing
+        ) {
+            return Ok(());
+        }
+        let topic = self
+            .topics
+            .get_system(lesson.topic_id)
+            .await
+            .map_err(|e| internal(job, "read the topic", &e))?
+            .ok_or_else(|| internal(job, "read the topic", &"it is gone"))?;
+        let status = if domain::all_at_target(&branch.skills, topic.target_level.level()) {
+            domain::BranchStatus::AssessmentReady
+        } else {
+            domain::BranchStatus::Learning
+        };
+        repo.set_branch_status(owner, lesson.topic_id, branch_key, status)
+            .await
+            .map_err(|e| internal(job, "move the branch", &e))
+    }
+
+    /// A passed branch assessment makes the branch `passed`, for good (§4).
+    /// Written on every run, so a retry repairs a write that was missed.
+    async fn mark_branch_passed(
+        &self,
+        job: &Job,
+        owner: domain::UserId,
+        lesson: &Lesson,
+        result: &domain::AssessmentResult,
+    ) -> Result<(), JobErrorCode> {
+        if lesson.kind != domain::LessonKind::BranchAssessment
+            || result.status != domain::AssessmentStatus::Passed
+        {
+            return Ok(());
+        }
+        let (Some(repo), Some(branch_key)) = (&self.branches, &lesson.branch_key) else {
+            return Ok(());
+        };
+        repo.set_branch_status(
+            owner,
+            lesson.topic_id,
+            branch_key,
+            domain::BranchStatus::Passed,
+        )
+        .await
+        .map_err(|e| internal(job, "mark the branch passed", &e))
+    }
+
     /// Grades each `pending` open answer, with one more try on a failure. One
     /// that still fails stays `pending` and does not count as passed.
     async fn grade_pending(
@@ -262,7 +411,13 @@ impl RunLessonCompletion {
             for try_number in 1..=2 {
                 match self
                     .grader
-                    .grade(lesson, exercise, text, language, &GraderMode::Standard)
+                    .grade(
+                        lesson,
+                        exercise,
+                        text,
+                        language,
+                        &crate::attempts::purpose_mode(exercise).unwrap_or(GraderMode::Standard),
+                    )
                     .await
                 {
                     Ok(graded) => {
@@ -375,9 +530,17 @@ impl RunLessonCompletion {
         ];
 
         let active: std::collections::HashSet<u32> = records.iter().map(|r| r.number).collect();
+        // The keys the Recorder was shown: without a skills source the set is
+        // empty and only `null` passes.
+        let active_skills: std::collections::HashSet<domain::SkillKey> = skill_branches
+            .iter()
+            .flat_map(|b| b.skills.iter())
+            .filter(|s| s.status == domain::SkillStatus::Active)
+            .map(|s| s.key.clone())
+            .collect();
         let check = |text: &str| -> Result<RecorderDraft, Vec<String>> {
             let draft = parse_draft(text, schema.as_ref().map(|s| &s.schema))?;
-            let errors = validate_recorder(
+            let mut errors = validate_recorder(
                 &draft,
                 &RecorderContext {
                     attempts,
@@ -385,6 +548,11 @@ impl RunLessonCompletion {
                     active_record_numbers: &active,
                 },
             );
+            errors.extend(domain::validate_record_skills(
+                &draft,
+                exercises,
+                &active_skills,
+            ));
             if errors.is_empty() {
                 Ok(draft)
             } else {
@@ -444,7 +612,7 @@ impl RunLessonCompletion {
                 .records
                 .iter()
                 .map(|r| NewRecord {
-                    skill_key: None,
+                    skill_key: r.skill_key.clone(),
                     id: LearningRecordId::new(self.ids.new_id()),
                     kind: r.kind,
                     title: r.title.trim().to_owned(),
@@ -469,7 +637,13 @@ impl RunLessonCompletion {
                 .cards
                 .iter()
                 .map(|c| NewCard {
-                    skill_key: None,
+                    // A record's card follows its skill; a term has none.
+                    skill_key: match c.target {
+                        CardTarget::Record(n) => {
+                            draft.records.get(n).and_then(|r| r.skill_key.clone())
+                        }
+                        CardTarget::Term(_) => None,
+                    },
                     id: ReviewCardId::new(self.ids.new_id()),
                     target: c.target,
                     front: c.front.trim().to_owned(),
@@ -478,6 +652,23 @@ impl RunLessonCompletion {
                 })
                 .collect(),
         }
+    }
+}
+
+/// `skill_key` of record `i`: absent or `null` is no skill, anything that is
+/// not a well-formed key is an error for the repair loop.
+fn record_skill_key(raw: Option<&Value>, i: usize) -> Result<Option<domain::SkillKey>, String> {
+    match raw {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => domain::SkillKey::parse(raw).map(Some).map_err(|_| {
+            format!(
+                "records[{i}].skill_key '{}' non è una chiave valida: 1-40 caratteri tra a-z, 0-9 e _.",
+                raw.chars().take(60).collect::<String>()
+            )
+        }),
+        Some(_) => Err(format!(
+            "records[{i}].skill_key deve essere una stringa (la chiave di una skill) oppure null."
+        )),
     }
 }
 
@@ -520,7 +711,15 @@ pub fn parse_draft(text: &str, schema: Option<&Value>) -> Result<RecorderDraft, 
             ));
             continue;
         };
+        let skill_key = match record_skill_key(r.get("skill_key"), i) {
+            Ok(key) => key,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        };
         records.push(RecordDraft {
+            skill_key,
             kind,
             title: s(r, "title"),
             body: s(r, "body"),

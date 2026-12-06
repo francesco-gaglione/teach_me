@@ -20,10 +20,11 @@ pub use attempt::{
 };
 pub use exercise::{Exercise, ExerciseKind, LessonExercises};
 pub use lesson::{
-    COMPONENT_REQUEST_EXAMPLES, ComponentRequest, ComponentRequestCursor, ComponentRequestDraft,
-    ComponentRequestExample, ComponentRequestGroup, GeneratedLesson, InProgressCursor,
-    InProgressLesson, Lesson, LessonCursor, LessonMeta, LessonQualityWarning, LessonStatus,
-    StoredLesson, component_request_drafts,
+    AssessmentLesson, AssessmentResult, AssessmentStatus, COMPONENT_REQUEST_EXAMPLES,
+    ComponentRequest, ComponentRequestCursor, ComponentRequestDraft, ComponentRequestExample,
+    ComponentRequestGroup, GeneratedLesson, InProgressCursor, InProgressLesson, Lesson,
+    LessonCursor, LessonKind, LessonMeta, LessonQualityWarning, LessonStatus, StoredLesson,
+    component_request_drafts,
 };
 pub use optimization::{
     CardVotes, OptimizationAttempt, OptimizationOutcome, ReviewSample, VoteRecord,
@@ -35,7 +36,7 @@ pub use record::{
 };
 pub use recorder::{
     CardDraft, RecordDraft, RecorderContext, RecorderDraft, TermDraft, has_passed_attempt,
-    validate_recorder,
+    validate_record_skills, validate_recorder,
 };
 pub use review::{
     CardKind, CardSchedule, DueCursor, DueStats, DueTopic, FIRST_REVIEW_DELAY, MemoryBasis,

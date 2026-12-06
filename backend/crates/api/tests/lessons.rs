@@ -320,6 +320,14 @@ async fn a_lesson_from_generation_to_the_learning_record() {
     assert!(view.body["quality_warnings"].is_array());
     assert!(view.body["lesson"]["quality_warnings"].is_array());
     assert!(list.body["items"][0]["quality_warnings"].is_array());
+    // A generated lesson is a plain one (lessons.md §2).
+    for lesson in [&view.body["lesson"], &list.body["items"][0]] {
+        assert_eq!(lesson["kind"], "lesson");
+        assert!(["socratic", "standard"].contains(&lesson["tutoring_mode"].as_str().unwrap()));
+        assert_eq!(lesson["branch_key"], Value::Null);
+        assert_eq!(lesson["skill_keys"], json!([]));
+        assert_eq!(lesson["assessment_result"], Value::Null);
+    }
     assert_eq!(view.body["completion"], Value::Null);
     assert_eq!(
         app.get("/api/v1/lessons/nope").await.status,
@@ -1436,5 +1444,32 @@ async fn an_attempt_graded_at_completion_writes_its_evidence_through_the_app() {
             rows[0].3.as_str()
         ),
         ("stops", "exercise", "unprompted", "pass")
+    );
+}
+
+#[tokio::test]
+async fn the_lesson_exposes_kind_branch_skills_and_assessment_result() {
+    let (app, lesson) = lesson_in_mode("socratic", vec![]).await;
+    sqlx::query(
+        "UPDATE lessons SET kind = 'branch_assessment', branch_key = 'ownership', \
+         skill_keys = '[\"moves\",\"borrows\"]', \
+         assessment_result = '{\"status\":\"failed\",\"failed_skill_keys\":[\"moves\"],\"integrated_passed\":null}', \
+         assessment_ended_at = '2026-11-10T08:30:00.000Z' WHERE id = ?",
+    )
+    .bind(&lesson)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let view = app.get(&format!("/api/v1/lessons/{lesson}")).await;
+    assert_eq!(view.status, StatusCode::OK, "{}", view.body);
+    let l = &view.body["lesson"];
+    assert_eq!(l["kind"], "branch_assessment");
+    assert_eq!(l["tutoring_mode"], "socratic");
+    assert_eq!(l["branch_key"], "ownership");
+    assert_eq!(l["skill_keys"], json!(["moves", "borrows"]));
+    assert_eq!(
+        l["assessment_result"],
+        json!({"status": "failed", "failed_skill_keys": ["moves"], "integrated_passed": null})
     );
 }

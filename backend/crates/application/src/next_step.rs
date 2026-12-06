@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use domain::{
     Clock, JobKind, JobRepository, JobStatus, LessonRepository, LessonStatus, NextStep,
-    NextStepInput, NextStepKind, OpenLesson, OpenLessonKind, ReviewRepository, SkillRepository,
+    NextStepInput, NextStepKind, OpenLesson, ReviewRepository, SkillKey, SkillRepository,
     SkillStatus, SkillsState, Topic, TopicId, TopicMode, TopicRepository, UserId, next_step,
 };
 
@@ -66,14 +66,42 @@ impl NextStepService {
         Ok(self.compute_for(user, topic_id, true).await?.step)
     }
 
+    /// The failed assessments of the topic with their end, for the cooldown
+    /// of a mode that reads no step (standard mode's final assessment).
+    pub async fn failed_assessments(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Vec<domain::FailedAssessment>, AppError> {
+        Ok(domain::failed_assessments(
+            &self.lessons.assessments(user, topic_id).await?,
+        ))
+    }
+
+    /// Whether the topic has an unfinished lesson of `kind`, whatever its
+    /// branch (standard mode has no step to carry a `lesson_id`).
+    pub async fn has_open_lesson(
+        &self,
+        topic_id: TopicId,
+        kind: domain::LessonKind,
+    ) -> Result<bool, AppError> {
+        Ok(self
+            .lessons
+            .all_in_topic(topic_id)
+            .await?
+            .iter()
+            .any(|l| l.kind == kind && l.status != LessonStatus::Completed))
+    }
+
     /// The guard of `POST /topics/{id}/lessons`: in socratic mode a lesson is
     /// generated only when the next step is a lesson; standard mode has no
-    /// path and no constraint.
+    /// path and no constraint. Returns the branch of the lesson to generate:
+    /// the step's one in socratic mode, none in standard mode.
     pub async fn require_lesson_step(
         &self,
         user: UserId,
         topic_id: TopicId,
-    ) -> Result<(), AppError> {
+    ) -> Result<Option<SkillKey>, AppError> {
         let computed = self.compute(user, topic_id).await?;
         if computed.topic.tutoring_mode == TopicMode::Socratic
             && computed.topic.skills_state != SkillsState::Confirmed
@@ -86,7 +114,10 @@ impl NextStepService {
         {
             return Err(AppError::Conflict(ConflictReason::NotNextStep));
         }
-        Ok(())
+        Ok(match computed.topic.tutoring_mode {
+            TopicMode::Socratic => computed.step.branch_key,
+            TopicMode::Standard => None,
+        })
     }
 
     /// Like [`next`](Self::next), with the topic and its mode. The one place
@@ -171,9 +202,6 @@ impl NextStepService {
         } else {
             None
         };
-        // Lessons store neither a kind nor a branch yet (issue #15), so every
-        // unfinished one is a learning lesson of no known branch; the domain
-        // offers it on a lesson step of any branch (interim rule).
         let open_lessons: Vec<OpenLesson> = if socratic {
             self.lessons
                 .all_in_topic(topic_id)
@@ -181,8 +209,8 @@ impl NextStepService {
                 .into_iter()
                 .filter(|l| l.status != LessonStatus::Completed)
                 .map(|l| OpenLesson {
-                    branch_key: None,
-                    kind: OpenLessonKind::Learning,
+                    branch_key: l.branch_key,
+                    kind: l.kind,
                     lesson_id: l.id,
                     created_at: l.created_at,
                 })
@@ -191,6 +219,11 @@ impl NextStepService {
             Vec::new()
         };
 
+        let failed_assessments = if socratic {
+            self.failed_assessments(user, topic_id).await?
+        } else {
+            Vec::new()
+        };
         let input = NextStepInput {
             mode: topic.tutoring_mode,
             skills_state: topic.skills_state,
@@ -200,9 +233,7 @@ impl NextStepService {
             branches: &branches,
             reviews_due,
             lesson_generation,
-            // Empty on purpose: no assessment exists before issue #15, so
-            // there is no failed one to compute a cooldown from.
-            failed_assessments: &[],
+            failed_assessments: &failed_assessments,
             open_lessons: &open_lessons,
             last_check_via: topic.last_check_via,
             now,

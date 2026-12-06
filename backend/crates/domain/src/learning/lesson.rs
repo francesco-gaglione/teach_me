@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use super::UnknownLearningValue;
 use crate::ids::{ComponentRequestId, JobId, LessonId, TopicId};
+use crate::skill::SkillKey;
 use crate::topic::TopicMode;
 
 /// A non-blocking quality warning kept with the lesson (`lessons.md` §2).
@@ -55,6 +56,106 @@ impl fmt::Display for LessonStatus {
     }
 }
 
+/// What a lesson is for (`lessons.md` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LessonKind {
+    #[default]
+    Lesson,
+    Diagnostic,
+    BranchAssessment,
+    FinalAssessment,
+}
+
+impl LessonKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lesson => "lesson",
+            Self::Diagnostic => "diagnostic",
+            Self::BranchAssessment => "branch_assessment",
+            Self::FinalAssessment => "final_assessment",
+        }
+    }
+
+    /// Whether the lesson can carry an [`AssessmentResult`].
+    #[must_use]
+    pub const fn is_assessment(self) -> bool {
+        matches!(self, Self::BranchAssessment | Self::FinalAssessment)
+    }
+}
+
+impl FromStr for LessonKind {
+    type Err = UnknownLearningValue;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "lesson" => Ok(Self::Lesson),
+            "diagnostic" => Ok(Self::Diagnostic),
+            "branch_assessment" => Ok(Self::BranchAssessment),
+            "final_assessment" => Ok(Self::FinalAssessment),
+            other => Err(UnknownLearningValue(other.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for LessonKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssessmentStatus {
+    Pending,
+    Passed,
+    Failed,
+}
+
+impl AssessmentStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl FromStr for AssessmentStatus {
+    type Err = UnknownLearningValue;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "pending" => Ok(Self::Pending),
+            "passed" => Ok(Self::Passed),
+            "failed" => Ok(Self::Failed),
+            other => Err(UnknownLearningValue(other.to_owned())),
+        }
+    }
+}
+
+/// The outcome of an assessment lesson (`lessons.md` §2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssessmentResult {
+    pub status: AssessmentStatus,
+    pub failed_skill_keys: Vec<SkillKey>,
+    /// `None` while the integrated problem was not graded (or there is none).
+    pub integrated_passed: Option<bool>,
+}
+
+/// An assessment lesson of a topic as the next-step decision reads it: what
+/// it is, which branch, how it went and when (the cooldown counts from
+/// `ended_at`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssessmentLesson {
+    pub lesson_id: LessonId,
+    pub kind: LessonKind,
+    pub branch_key: Option<SkillKey>,
+    pub result: Option<AssessmentResult>,
+    pub ended_at: Option<OffsetDateTime>,
+}
+
 /// The lesson as the API shows it. The document and the plan are stored next
 /// to it ([`StoredLesson`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +175,13 @@ pub struct Lesson {
     /// Snapshot of the topic's mode when the lesson was created; the attempt
     /// limit follows this, never the topic's current mode (`lessons.md` §2).
     pub tutoring_mode: TopicMode,
+    pub kind: LessonKind,
+    /// Required for a diagnostic and a branch assessment, `None` otherwise.
+    pub branch_key: Option<SkillKey>,
+    /// The skills taught or checked; empty for a plain lesson not tied to any.
+    pub skill_keys: Vec<SkillKey>,
+    /// Only for the assessment kinds.
+    pub assessment_result: Option<AssessmentResult>,
     pub created_at: OffsetDateTime,
     pub completed_at: Option<OffsetDateTime>,
 }
@@ -229,6 +337,9 @@ pub struct GeneratedLesson {
     pub mission_version: u32,
     /// The topic's mode now: it becomes the lesson's snapshot.
     pub tutoring_mode: TopicMode,
+    pub kind: LessonKind,
+    pub branch_key: Option<SkillKey>,
+    pub skill_keys: Vec<SkillKey>,
     /// The complete document, `rubric` included.
     pub document: Value,
     /// What the Planner decided; kept for later lessons and debugging.
