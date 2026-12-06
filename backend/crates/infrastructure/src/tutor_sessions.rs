@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use domain::{
-    Probe, RepositoryError, SessionResult, SkillKey, SkillLevel, Slot, SlotPlan, TopicId,
-    TutorSession, TutorSessionId, TutorSessionRepository, UserId,
+    IntegratedProblem, Probe, RepositoryError, SessionResult, SkillKey, SkillLevel, Slot, SlotPlan,
+    TopicId, TutorSession, TutorSessionId, TutorSessionRepository, UserId,
 };
 use serde_json::{Value, json};
 use sqlx::sqlite::SqliteRow;
@@ -76,10 +76,17 @@ fn points_from_json(raw: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+fn plan_from_json(raw: &str) -> Option<Vec<SkillKey>> {
+    points_from_json(raw)?
+        .iter()
+        .map(|k| SkillKey::parse(k).ok())
+        .collect()
+}
+
 macro_rules! session_select {
     () => {
         "SELECT id, user_id, topic_id, mode, assessment_kind, branch_key, \
-    opened_from, status, result, for_recheck, created_at, finished_at, last_message_at \
+    opened_from, status, result, for_recheck, plan, created_at, finished_at, last_message_at \
     FROM tutor_sessions"
     };
 }
@@ -109,6 +116,7 @@ fn session_from_row(row: &SqliteRow) -> Result<(UserId, TutorSession), Repositor
             .map(|r| result_from_json(&r).ok_or_else(|| bad("session result")))
             .transpose()?,
         for_recheck: for_recheck != 0,
+        plan: plan_from_json(&get("plan")?).ok_or_else(|| bad("session plan"))?,
         created_at: parse_ts(&get("created_at")?)?,
         finished_at: opt("finished_at")?.as_deref().map(parse_ts).transpose()?,
         last_message_at: parse_ts(&get("last_message_at")?)?,
@@ -239,8 +247,8 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         }
         sqlx::query(
             "INSERT INTO tutor_sessions (id, topic_id, user_id, mode, assessment_kind, \
-             branch_key, opened_from, status, result, for_recheck, created_at, finished_at, \
-             last_message_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch_key, opened_from, status, result, for_recheck, plan, created_at, finished_at, \
+             last_message_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(s.id.to_string())
         .bind(s.topic_id.to_string())
@@ -252,6 +260,12 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         .bind(s.status.as_str())
         .bind(s.result.as_ref().map(result_to_json))
         .bind(i64::from(s.for_recheck))
+        .bind(points_to_json(
+            &s.plan
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .collect::<Vec<_>>(),
+        ))
         .bind(format_ts(s.created_at))
         .bind(s.finished_at.map(format_ts))
         .bind(format_ts(s.last_message_at))
@@ -323,6 +337,56 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         Ok(())
     }
 
+    async fn activate_with_problem(
+        &self,
+        user: UserId,
+        id: TutorSessionId,
+        problem: &IntegratedProblem,
+    ) -> Result<(), RepositoryError> {
+        let done = sqlx::query(
+            "UPDATE tutor_sessions SET status = 'active', integrated_text = ?, \
+             integrated_points = ? WHERE user_id = ? AND id = ? AND status = 'preparing'",
+        )
+        .bind(&problem.text)
+        .bind(points_to_json(&problem.points))
+        .bind(user.to_string())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(session_constraint)?;
+        if done.rows_affected() == 0 {
+            return self.gone_or_conflict(user, id).await;
+        }
+        Ok(())
+    }
+
+    async fn integrated_problem(
+        &self,
+        user: UserId,
+        id: TutorSessionId,
+    ) -> Result<Option<IntegratedProblem>, RepositoryError> {
+        let row = sqlx::query(
+            "SELECT integrated_text, integrated_points FROM tutor_sessions \
+             WHERE user_id = ? AND id = ?",
+        )
+        .bind(user.to_string())
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let text: Option<String> = row.try_get("integrated_text").map_err(storage)?;
+        let points: Option<String> = row.try_get("integrated_points").map_err(storage)?;
+        let (Some(text), Some(points)) = (text, points) else {
+            return Ok(None);
+        };
+        let points = points_from_json(&points)
+            .ok_or_else(|| corrupt("integrated points", &id.to_string()))?;
+        Ok(Some(IntegratedProblem { text, points }))
+    }
+
     async fn update_finished_result(
         &self,
         user: UserId,
@@ -332,7 +396,7 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         let done = sqlx::query(
             "UPDATE tutor_sessions SET result = ? \
              WHERE user_id = ? AND id = ? AND status = 'finished' \
-             AND (for_recheck = 1 OR mode = 'diagnostic')",
+             AND (for_recheck = 1 OR mode IN ('diagnostic', 'assessment'))",
         )
         .bind(result_to_json(result))
         .bind(user.to_string())
@@ -344,6 +408,26 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
             return self.gone_or_conflict(user, id).await;
         }
         Ok(())
+    }
+
+    async fn finished_assessments(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<TutorSession>, RepositoryError> {
+        let rows = sqlx::query(concat!(
+            session_select!(),
+            " WHERE user_id = ? AND topic_id = ? AND mode = 'assessment' \
+             AND status = 'finished' ORDER BY created_at, id"
+        ))
+        .bind(user.to_string())
+        .bind(topic.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.iter()
+            .map(|row| session_from_row(row).map(|(_, s)| s))
+            .collect()
     }
 
     async fn touch_session(
@@ -397,10 +481,12 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
                        AND s.status = 'pending') \
                OR EXISTS (SELECT 1 FROM tutor_slots s \
                        WHERE s.session_id = tutor_sessions.id AND s.status = 'graded' \
-                       AND s.graded_at >= ? AND s.kind IN ('diagnostic', 'surprise')) \
+                       AND s.graded_at >= ? AND s.kind IN ('diagnostic', 'surprise', \
+                       'branch', 'final_skill', 'integrated')) \
                OR (tutor_sessions.status = 'finished' AND EXISTS (SELECT 1 FROM tutor_slots s \
                        WHERE s.session_id = tutor_sessions.id AND s.status = 'void' \
-                       AND s.kind IN ('diagnostic', 'surprise')))) \
+                       AND s.kind IN ('diagnostic', 'surprise', \
+                       'branch', 'final_skill', 'integrated')))) \
              ORDER BY created_at, id"
         ))
         .bind(user.to_string())
@@ -419,7 +505,7 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
             "SELECT DISTINCT t.topic_id FROM tutor_sessions t \
              JOIN tutor_slots s ON s.session_id = t.id \
              WHERE t.status IN ('finished', 'abandoned') AND s.status = 'pending' \
-             AND s.skill_key IS NOT NULL ORDER BY t.topic_id",
+             AND (s.skill_key IS NOT NULL OR s.kind = 'integrated') ORDER BY t.topic_id",
         )
         .fetch_all(&self.pool)
         .await
@@ -998,7 +1084,8 @@ mod tests {
             graded_at(T0 - Duration::days(3)),
         )
         .await;
-        // Graded but not an evidence-bearing kind, and a void one: not visited.
+        // An assessment slot graded recently is visited like a surprise one
+        // (it bears evidence too); a void abandoned one is not.
         closed_with_slot(&f, 13, SlotKind::FinalSkill, T0, graded_at(T0)).await;
         closed_with_slot(&f, 14, SlotKind::Surprise, T0, |s| {
             s.leave_pending("q".into(), message).unwrap();
@@ -1020,7 +1107,7 @@ mod tests {
                 .sessions_to_settle(ALICE, tid(1), since)
                 .await
                 .unwrap()),
-            vec![sid(10), sid(11)]
+            vec![sid(10), sid(11), sid(13)]
         );
         // Another user, or another topic, sees nothing of it.
         assert_eq!(
@@ -1049,8 +1136,8 @@ mod tests {
             s.leave_pending("q".into(), message).unwrap();
             s.void().unwrap();
         };
-        // Finished, void evidence-bearing slot: visited. The same abandoned,
-        // or of another kind: not.
+        // Finished, void slot: visited, of any kind (an assessment slot too).
+        // The same abandoned: not.
         for (id, kind, finish) in [
             (10, SlotKind::Diagnostic, true),
             (11, SlotKind::Diagnostic, false),
@@ -1093,7 +1180,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             found.into_iter().map(|s| s.id).collect::<Vec<_>>(),
-            vec![sid(110)]
+            vec![sid(110), sid(112)]
         );
     }
 
@@ -1213,6 +1300,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_plan_and_the_integrated_problem_round_trip() {
+        let f = fixture().await;
+        let plan = vec![SkillKey::parse("a").unwrap(), SkillKey::parse("b").unwrap()];
+        let s = TutorSession::assessment(
+            sid(10),
+            tid(1),
+            AssessmentKind::Final,
+            None,
+            OpenedFrom::NextStep,
+            true,
+            T0,
+        )
+        .unwrap()
+        .with_plan(plan.clone())
+        .unwrap();
+        f.repo.create_session(ALICE, &s).await.unwrap();
+        assert_eq!(
+            f.repo.get_session(ALICE, s.id).await.unwrap().unwrap().plan,
+            plan
+        );
+        assert!(
+            f.repo
+                .integrated_problem(ALICE, s.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let problem = IntegratedProblem {
+            text: "Fix it".to_owned(),
+            points: vec!["one".to_owned(), "two".to_owned()],
+        };
+        // Another user's session does not exist.
+        assert!(matches!(
+            f.repo.activate_with_problem(bob(), s.id, &problem).await,
+            Err(RepositoryError::NotFound)
+        ));
+        f.repo
+            .activate_with_problem(ALICE, s.id, &problem)
+            .await
+            .unwrap();
+        let stored = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(stored.status, domain::TutorSessionStatus::Active);
+        assert_eq!(
+            f.repo.integrated_problem(ALICE, s.id).await.unwrap(),
+            Some(problem.clone())
+        );
+        // Only a `preparing` session takes the problem: not again, not once closed.
+        assert!(matches!(
+            f.repo.activate_with_problem(ALICE, s.id, &problem).await,
+            Err(RepositoryError::Conflict)
+        ));
+    }
+
+    #[tokio::test]
     async fn the_feedback_is_stored_with_the_verdict() {
         let f = fixture().await;
         f.repo.create_session(ALICE, &free(10, 1)).await.unwrap();
@@ -1314,6 +1456,53 @@ mod tests {
             .unwrap();
         let stored = f.repo.get_session(ALICE, sid(12)).await.unwrap().unwrap();
         assert_eq!(stored.result, Some(result(0)));
+    }
+
+    #[tokio::test]
+    async fn a_finished_assessment_takes_a_new_result_and_is_listed() {
+        let f = fixture().await;
+        let result = |passed, pending| SessionResult {
+            passed,
+            level_changes: Vec::new(),
+            pending_count: pending,
+        };
+        let mut open = TutorSession::assessment(
+            sid(13),
+            tid(1),
+            AssessmentKind::Final,
+            None,
+            OpenedFrom::NextStep,
+            false,
+            T0,
+        )
+        .unwrap();
+        f.repo.create_session(ALICE, &open).await.unwrap();
+        assert_eq!(
+            f.repo
+                .finished_assessments(ALICE, tid(1))
+                .await
+                .unwrap()
+                .len(),
+            0,
+            "an open assessment is not listed"
+        );
+        open.finish(result(None, 1), T0).unwrap();
+        f.repo.update_session(ALICE, &open).await.unwrap();
+        f.repo
+            .update_finished_result(ALICE, sid(13), &result(Some(false), 0))
+            .await
+            .unwrap();
+        let listed = f.repo.finished_assessments(ALICE, tid(1)).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].result, Some(result(Some(false), 0)));
+        assert_eq!(
+            f.repo
+                .finished_assessments(bob(), tid(1))
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]

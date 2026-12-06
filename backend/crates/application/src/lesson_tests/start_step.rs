@@ -65,6 +65,7 @@ async fn start_with(scripts: Vec<Vec<Step>>) -> Start {
         repo.clone(),
         repo.clone(),
         repo.clone(),
+        repo.clone(),
         Arc::new(SurpriseChecks::new(
             repo.clone(),
             repo.clone(),
@@ -306,11 +307,13 @@ async fn check_3_standard_mode_accepts_only_an_unlocked_final_assessment() {
     let fin = || action(NextStepKind::FinalAssessment, None, Some(CheckVia::Chat));
     let e = s.refusal(fin()).await;
     assert!(is_conflict(&e, ConflictReason::AssessmentLocked), "{e:?}");
-    // Unlocked, no branch needs to be passed in standard mode; the chat mode
-    // is not built yet (check 6).
+    // Unlocked, no branch needs to be passed in standard mode: in chat the
+    // final assessment opens a session that waits for its preparation.
     s.levels(4).await;
-    let e = s.refusal(fin()).await;
-    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+    let StartOutcome::Chat(session) = s.go(fin()).await.unwrap() else {
+        panic!("a chat start opens a session");
+    };
+    assert_eq!(session.status, domain::TutorSessionStatus::Preparing);
 }
 
 #[tokio::test]
@@ -353,22 +356,9 @@ async fn check_5_a_step_with_a_lesson_to_open_is_a_conflict() {
 }
 
 #[tokio::test]
-async fn check_6_assessments_in_chat_and_a_recheck_as_a_lesson_are_not_implemented() {
-    // In chat the diagnostic and the recheck open a session (below); the
-    // assessments stay 501 until issue #40.
-    let s = start().await;
-    s.levels(4).await;
-    s.set_branch(BranchStatus::AssessmentReady).await;
-    let e = s
-        .refusal(action(
-            NextStepKind::BranchAssessment,
-            Some("main"),
-            Some(CheckVia::Chat),
-        ))
-        .await;
-    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
-    assert_eq!(s.jobs_of_generation(), 0);
-    assert_eq!(s.last_via(), None);
+async fn check_6_a_recheck_as_a_lesson_is_not_implemented() {
+    // In chat the diagnostic, the recheck and the assessments open a session
+    // (below).
     // A recheck is a chat-only step: with no `via` (a lesson) it is 501.
     let s = start().await;
     s.set_recheck_due().await;
@@ -388,27 +378,66 @@ async fn check_6_assessments_in_chat_and_a_recheck_as_a_lesson_are_not_implement
 }
 
 #[tokio::test]
-async fn assessments_in_chat_stay_not_implemented_until_issue_40() {
+async fn assessments_in_chat_open_a_session() {
     let s = start().await;
     s.levels(4).await;
-    s.set_branch(BranchStatus::Learning).await;
-    let e = s
-        .refusal(action(
+    s.set_branch(BranchStatus::AssessmentReady).await;
+    let StartOutcome::Chat(session) = s
+        .go(action(
             NextStepKind::BranchAssessment,
             Some("main"),
             Some(CheckVia::Chat),
         ))
-        .await;
-    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+        .await
+        .unwrap()
+    else {
+        panic!("a chat start opens a session");
+    };
+    assert_eq!(session.status, domain::TutorSessionStatus::Active);
+    assert_eq!(
+        session.assessment_kind,
+        Some(domain::AssessmentKind::Branch)
+    );
+    assert_eq!(s.jobs_of_generation(), 0);
+    assert_eq!(s.last_via(), Some(CheckVia::Chat));
+    assert_eq!(s.stored_sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_socratic_final_assessment_in_chat_waits_for_its_preparation() {
+    let s = start().await;
+    s.levels(4).await;
     s.set_branch(BranchStatus::Passed).await;
-    let e = s
-        .refusal(action(
+    let StartOutcome::Chat(session) = s
+        .go(action(
             NextStepKind::FinalAssessment,
             None,
             Some(CheckVia::Chat),
         ))
-        .await;
-    assert!(matches!(e, AppError::NotImplemented), "{e:?}");
+        .await
+        .unwrap()
+    else {
+        panic!("a chat start opens a session");
+    };
+    assert_eq!(session.status, domain::TutorSessionStatus::Preparing);
+    assert_eq!(s.last_via(), Some(CheckVia::Chat));
+}
+
+#[tokio::test]
+async fn check_3_a_locked_socratic_assessment_is_assessment_locked_in_chat_too() {
+    let s = start().await;
+    // Skills below target: both assessments are locked, not "not the next step".
+    for a in [
+        action(
+            NextStepKind::BranchAssessment,
+            Some("main"),
+            Some(CheckVia::Chat),
+        ),
+        action(NextStepKind::FinalAssessment, None, Some(CheckVia::Chat)),
+    ] {
+        let e = s.refusal(a).await;
+        assert!(is_conflict(&e, ConflictReason::AssessmentLocked), "{e:?}");
+    }
     assert_eq!(s.last_via(), None);
     assert_eq!(s.stored_sessions().len(), 0);
 }
@@ -1173,4 +1202,22 @@ async fn a_standard_final_assessment_is_refused_in_its_cooldown_and_accepted_at_
     s.env.f.clock.set(now + time::Duration::hours(22));
     let started = s.starter.start(USER, s.env.f.topic, final_action()).await;
     assert!(started.is_ok(), "{started:?}");
+}
+
+#[tokio::test]
+async fn check_3_does_not_apply_to_a_lesson_start_in_socratic_mode() {
+    // Skills below target: a chat start is `assessment_locked` (check 3), but
+    // a lesson or no-via start is refused by check 4 as before.
+    let s = start().await;
+    for via in [Some(CheckVia::Lesson), None] {
+        for (kind, branch) in [
+            (NextStepKind::BranchAssessment, Some("main")),
+            (NextStepKind::FinalAssessment, None),
+        ] {
+            let e = s.refusal(action(kind, branch, via)).await;
+            assert!(is_conflict(&e, ConflictReason::NotNextStep), "{e:?}");
+        }
+    }
+    assert_eq!(s.jobs_of_generation(), 0);
+    assert_eq!(s.stored_sessions().len(), 0);
 }

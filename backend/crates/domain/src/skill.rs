@@ -226,6 +226,17 @@ impl SkillBranch {
     }
 }
 
+/// The weakest active skill of every branch that has active skills, as
+/// `(branch key, skill key)` in branch order: the skills a final assessment
+/// asks about (`skills.md` §7.8).
+#[must_use]
+pub fn weakest_per_branch(branches: &[SkillBranch]) -> Vec<(SkillKey, SkillKey)> {
+    branches
+        .iter()
+        .filter_map(|b| Some((b.key.clone(), b.weakest_active_skill()?.key.clone())))
+        .collect()
+}
+
 /// The validated decomposition of a topic: branches in order, each with its
 /// skills in order.
 #[derive(Debug, Clone, PartialEq, Eq)]

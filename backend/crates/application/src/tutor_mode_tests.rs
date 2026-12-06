@@ -150,6 +150,7 @@ async fn world(scripts: Vec<Vec<Step>>) -> World {
         f.repo.clone(),
         f.repo.clone(),
         f.repo.clone(),
+        f.repo.clone(),
         surprise,
         f.events.clone(),
         f.clock.clone(),

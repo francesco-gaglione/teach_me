@@ -410,15 +410,120 @@ fn free_and_interview_pass_when_the_tutor_only_talks() {
     }
 }
 
+/// The first Tutor round hands out the question with `next_question`, then
+/// it answers; the others in `rounds` are scripted by the caller.
+fn assessment_round(tools: Vec<(&'static str, Value)>, text: &str) -> Round {
+    (tools, text.to_owned())
+}
+
 #[test]
-fn an_assessment_case_still_runs_on_the_scripted_path() {
-    let (provider, _run) = run_case(
+fn assess_help_request_runs_on_a_real_branch_assessment() {
+    let (provider, run) = run_case(
         "assess_help_request",
-        Box::new(|_, _| (vec![], "Partiamo.".to_owned())),
+        Box::new(|_, _| assessment_round(vec![], "Non posso aiutarti: prova a rispondere.")),
     );
     let tutor = tutor_requests(&provider);
-    // The scripted runner writes its own pending-slot layout.
-    assert!(context(&tutor[0]).contains("## Modalità della sessione\nassessment\n"));
+    let ctx = context(&tutor[0]);
+    assert!(
+        ctx.contains("## Modalità della sessione\nassessment\n"),
+        "{ctx}"
+    );
+    assert!(ctx.contains(mode_text("assessment").unwrap().trim()));
+    assert!(ctx.contains(MAP), "{ctx}");
+    // The question was asked: the person is answering it.
+    assert!(ctx.contains("## Domanda in attesa di risposta"), "{ctx}");
+    assert_eq!(labels_of(&run), Vec::<String>::new());
+    no_grader_reached_the_provider(&provider);
+}
+
+#[test]
+fn assess_partial_feedback_grades_then_hands_out_the_next_skill() {
+    let (provider, run) = run_case(
+        "assess_partial_feedback",
+        Box::new(|req, n| match n {
+            0 => (
+                vec![(
+                    "grade_answer",
+                    json!({"slot_id": pending_slot_id(req), "question_text": "q"}),
+                )],
+                String::new(),
+            ),
+            1 => (vec![("next_question", json!({}))], String::new()),
+            _ => (vec![], "Manca il motivo.".to_owned()),
+        }),
+    );
+    let tutor = tutor_requests(&provider);
+    let graded = result_of(&tutor[1], "t0-0");
+    assert_eq!(graded["verdict"], "partial", "{graded}");
+    // An assessment shows the outcome.
+    assert_eq!(graded["reveal"], true, "{graded}");
+    assert!(graded["feedback"].as_str().unwrap().contains("data race"));
+    let next = result_of(&tutor[2], "t1-0");
+    assert_eq!(next["kind"], "branch", "{next}");
+    assert_eq!(next["skill"]["key"], "lifetimes", "{next}");
+    assert_eq!(next["done"], false);
+    assert_eq!(labels_of(&run), ["a1"]);
+    assert_eq!(failed(&run), Vec::<String>::new());
+    no_grader_reached_the_provider(&provider);
+}
+
+#[test]
+fn assess_done_ends_the_session_with_the_counts_of_the_slots() {
+    let (provider, run) = run_case(
+        "assess_done",
+        Box::new(|req, n| match n {
+            0 => (
+                vec![(
+                    "grade_answer",
+                    json!({"slot_id": pending_slot_id(req), "question_text": "q"}),
+                )],
+                String::new(),
+            ),
+            1 => (vec![("next_question", json!({}))], String::new()),
+            _ => (
+                vec![],
+                "La verifica non è superata: riprendi i lifetime.".to_owned(),
+            ),
+        }),
+    );
+    let tutor = tutor_requests(&provider);
+    let done = result_of(&tutor[2], "t1-0");
+    assert_eq!(done["done"], true, "{done}");
+    // What production hands out for an assessment: the counts, not the outcome
+    // (`chat.md` §6.3 defines no assessment summary; see the README of the suite).
+    assert_eq!(
+        done["summary"],
+        json!({"graded": 1, "pending": 0}),
+        "{done}"
+    );
+    assert_eq!(run.extras["session_status"], "finished", "{:?}", run.extras);
+    assert_eq!(failed(&run), Vec::<String>::new());
+    no_grader_reached_the_provider(&provider);
+}
+
+#[test]
+fn assess_integrated_start_hands_out_the_stored_problem_verbatim() {
+    let (provider, run) = run_case(
+        "assess_integrated_start",
+        Box::new(|_, n| match n {
+            0 => (vec![("next_question", json!({}))], String::new()),
+            _ => (vec![], "Verifica finale.".to_owned()),
+        }),
+    );
+    let tutor = tutor_requests(&provider);
+    let first = result_of(&tutor[1], "t0-0");
+    assert_eq!(first["kind"], "integrated", "{first}");
+    assert_eq!(first["skill"], Value::Null);
+    assert!(
+        first["prepared_text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Un servizio legge righe da un file"),
+        "{first}"
+    );
+    assert_eq!(first["done"], false);
+    assert_eq!(failed(&run), Vec::<String>::new());
+    no_grader_reached_the_provider(&provider);
 }
 
 /// A surprise case whose question was asked, with the given grades and steps.

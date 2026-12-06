@@ -3,16 +3,16 @@ use std::time::Duration;
 
 use crate::stream_limit::StreamLimiter;
 use application::{
-    AccountService, AttemptService, AudioPreparer, AudioService, AudioSettings, AudioWorker,
-    AuthService, ChatService, ChatSettings, ClipCache, ComponentRequestService,
+    AccountService, AssessmentPreparer, AttemptService, AudioPreparer, AudioService, AudioSettings,
+    AudioWorker, AuthService, ChatService, ChatSettings, ClipCache, ComponentRequestService,
     DecompositionCatchUp, DiagnosticPlacement, DocumentService, FolderService, GenerateLesson,
     Grader, HighlightService, ImportDocument, JobHandler, JobRunner, JobService, JobSettings,
     KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget, LlmKeys, MissionService,
     NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService,
-    ReviewService, RunLessonCompletion, RunResearch, RunSkillBackfill, RunSkillDecomposition,
-    RunTutorGrading, SessionExamTools, SkillDecomposer, SkillEvidence, SkillService, SlotGrading,
-    StepStarter, StrokeService, SurpriseChecks, TopicService, TutorGradingSettings, TutorPrompts,
-    TutorSessionService,
+    ReviewService, RunAssessmentPreparation, RunLessonCompletion, RunResearch, RunSkillBackfill,
+    RunSkillDecomposition, RunTutorGrading, SessionExamTools, SkillDecomposer, SkillEvidence,
+    SkillService, SlotGrading, StepStarter, StrokeService, SurpriseChecks, TopicService,
+    TutorGradingSettings, TutorPrompts, TutorSessionService,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -180,6 +180,7 @@ pub struct AppState {
     skill_decomposition: Arc<RunSkillDecomposition>,
     skill_backfill: Arc<RunSkillBackfill>,
     tutor_grading: Arc<RunTutorGrading>,
+    assessment_preparation: Arc<RunAssessmentPreparation>,
     /// Queues the `tutor_grading` jobs nobody queued, with the runner's sweeps.
     tutor_grading_sweep: Arc<application::TutorGradingSweep>,
     generation: Arc<GenerateLesson>,
@@ -359,6 +360,7 @@ impl AppState {
             events.clone(),
             clock.clone(),
         ));
+        let tutor_session_repo = Arc::new(SqliteTutorSessionRepository::new(pool.clone()));
         let skills = Arc::new(
             SkillService::new(
                 topic_repo.clone(),
@@ -368,6 +370,7 @@ impl AppState {
             )
             .with_jobs(jobs.clone())
             .with_assessments(lesson_repo.clone())
+            .with_chat_assessments(tutor_session_repo.clone())
             .with_catch_up(catch_up.clone()),
         );
         let next_step = Arc::new(
@@ -379,7 +382,8 @@ impl AppState {
                 job_repo,
                 clock.clone(),
             )
-            .with_catch_up(catch_up),
+            .with_catch_up(catch_up)
+            .with_chat_assessments(tutor_session_repo.clone()),
         );
         let skill_decomposition = Arc::new(RunSkillDecomposition::new(
             topic_repo.clone(),
@@ -479,7 +483,6 @@ impl AppState {
             clock.clone(),
             ids.clone(),
         ));
-        let tutor_session_repo = Arc::new(SqliteTutorSessionRepository::new(pool.clone()));
         let surprise_checks = Arc::new(SurpriseChecks::new(
             skill_repo.clone(),
             evidence_repo.clone(),
@@ -489,7 +492,7 @@ impl AppState {
         let diagnostic = Arc::new(DiagnosticPlacement::new(
             tutor_session_repo.clone(),
             skill_repo.clone(),
-            evidence_repo,
+            evidence_repo.clone(),
             lesson_repo.clone(),
             skill_evidence.clone(),
             events.clone(),
@@ -501,6 +504,7 @@ impl AppState {
             topic_repo.clone(),
             mission_repo.clone(),
             skill_repo.clone(),
+            evidence_repo.clone(),
             surprise_checks.clone(),
             events.clone(),
             clock.clone(),
@@ -512,6 +516,7 @@ impl AppState {
             chat_repo.clone(),
             skill_repo.clone(),
             surprise_checks,
+            skill_evidence.clone(),
             diagnostic.clone(),
             grader.clone(),
             keys.clone(),
@@ -528,6 +533,18 @@ impl AppState {
             keys.clone(),
             clock.clone(),
             TutorGradingSettings::default(),
+        ));
+        let assessment_preparation = Arc::new(RunAssessmentPreparation::new(
+            topic_repo.clone(),
+            mission_repo.clone(),
+            skill_repo.clone(),
+            learning_repo.clone(),
+            lesson_repo.clone(),
+            tutor_sessions.clone(),
+            AssessmentPreparer::new(
+                llm.clone(),
+                application::prompts::assessment_preparation_prompts(),
+            ),
         ));
         let tutor_grading_sweep = Arc::new(application::TutorGradingSweep::new(
             tutor_session_repo.clone(),
@@ -679,6 +696,7 @@ impl AppState {
             skill_decomposition,
             skill_backfill,
             tutor_grading,
+            assessment_preparation,
             tutor_grading_sweep,
             generation,
             completion,
@@ -712,6 +730,12 @@ impl AppState {
     #[must_use]
     pub fn skill_backfill_handler(&self) -> Arc<dyn JobHandler> {
         self.skill_backfill.clone()
+    }
+
+    /// The handler of `assessment_preparation` jobs.
+    #[must_use]
+    pub fn assessment_preparation_handler(&self) -> Arc<dyn JobHandler> {
+        self.assessment_preparation.clone()
     }
 
     /// The handler of `tutor_grading` jobs.

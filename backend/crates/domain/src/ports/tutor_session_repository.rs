@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 
 use super::RepositoryError;
 use crate::ids::{TopicId, TutorSessionId, UserId};
-use crate::tutor_session::{SessionResult, Slot, TutorSession};
+use crate::tutor_session::{IntegratedProblem, SessionResult, Slot, TutorSession};
 
 /// Tutor sessions and their slots (`docs/contracts/chat.md` §6).
 ///
@@ -42,8 +42,25 @@ pub trait TutorSessionRepository: Send + Sync {
         user: UserId,
         session: &TutorSession,
     ) -> Result<(), RepositoryError>;
+    /// Stores the integrated problem of a final assessment and moves the
+    /// session `preparing` -> `active` in one write, so a session never is
+    /// active without its problem. [`RepositoryError::NotFound`] when the
+    /// session is gone; [`RepositoryError::Conflict`] when it is not
+    /// `preparing` (abandoned meanwhile, or already activated).
+    async fn activate_with_problem(
+        &self,
+        user: UserId,
+        id: TutorSessionId,
+        problem: &IntegratedProblem,
+    ) -> Result<(), RepositoryError>;
+    /// The problem stored by [`Self::activate_with_problem`], if any.
+    async fn integrated_problem(
+        &self,
+        user: UserId,
+        id: TutorSessionId,
+    ) -> Result<Option<IntegratedProblem>, RepositoryError>;
     /// Replaces the `result` of a session that is `finished`, only for a
-    /// surprise session started for a recheck or a diagnostic: a slot was still
+    /// surprise session started for a recheck, a diagnostic or an assessment: a slot was still
     /// `pending` when it finished and the grading came later (`chat.md` §6.1,
     /// §6.5). The only write a closed session accepts. [`RepositoryError::NotFound`] when the session
     /// is gone; [`RepositoryError::Conflict`] when it is not such a session.
@@ -53,6 +70,15 @@ pub trait TutorSessionRepository: Send + Sync {
         id: TutorSessionId,
         result: &SessionResult,
     ) -> Result<(), RepositoryError>;
+    /// The `finished` assessment sessions of the user's topic, oldest first:
+    /// what the cooldown and the `passed` state of a branch or of the final
+    /// assessment read next to the assessment lessons (`skills.md` §7.8).
+    /// Empty when the topic is not the user's.
+    async fn finished_assessments(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<TutorSession>, RepositoryError>;
     /// Records the time of the last message of the session, only while it is
     /// open. [`RepositoryError::NotFound`] when the session is gone;
     /// [`RepositoryError::Conflict`] when it is closed.

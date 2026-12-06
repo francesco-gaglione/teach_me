@@ -167,6 +167,10 @@ async fn main() -> anyhow::Result<()> {
         ),
         (JobKind::SkillBackfill, state.skill_backfill_handler()),
         (JobKind::TutorGrading, state.tutor_grading_handler()),
+        (
+            JobKind::AssessmentPreparation,
+            state.assessment_preparation_handler(),
+        ),
     ]));
     let recovery = runner
         .recover_interrupted()

@@ -106,6 +106,7 @@ pub struct Store {
     /// Tutor sessions and their slots, with the user they belong to.
     pub tutor_sessions: Vec<(UserId, domain::TutorSession)>,
     pub tutor_slots: Vec<(UserId, domain::Slot)>,
+    pub integrated_problems: Vec<(domain::TutorSessionId, domain::IntegratedProblem)>,
     /// Makes the next `create_slot` calls fail (storage outage).
     pub fail_slot_writes: u32,
     /// A session another request creates first: the next `create_session`
@@ -114,7 +115,8 @@ pub struct Store {
     /// The next `slots` read abandons the open sessions first: another
     /// request closed them between this caller's read and its write.
     pub abandon_on_slots_reads: u32,
-    /// Runs once at the start of the next `update_session`: another request's
+    /// Runs once at the start of the next `update_session` or
+    /// `activate_with_problem`: another request's
     /// write landing between this caller's reads and its own write.
     pub before_session_update: Option<StoreHook>,
 }
@@ -1115,6 +1117,47 @@ impl domain::TutorSessionRepository for MemRepo {
         Ok(())
     }
 
+    async fn activate_with_problem(
+        &self,
+        user: UserId,
+        id: domain::TutorSessionId,
+        problem: &domain::IntegratedProblem,
+    ) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if let Some(hook) = s.before_session_update.take() {
+            hook(&mut s);
+        }
+        let row = s
+            .tutor_sessions
+            .iter_mut()
+            .find(|(u, x)| *u == user && x.id == id)
+            .ok_or(RepositoryError::NotFound)?;
+        if row.1.status != domain::TutorSessionStatus::Preparing {
+            return Err(RepositoryError::Conflict);
+        }
+        row.1.status = domain::TutorSessionStatus::Active;
+        s.integrated_problems.push((id, problem.clone()));
+        Ok(())
+    }
+
+    async fn integrated_problem(
+        &self,
+        user: UserId,
+        id: domain::TutorSessionId,
+    ) -> Result<Option<domain::IntegratedProblem>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        Ok(s.tutor_sessions
+            .iter()
+            .any(|(u, x)| *u == user && x.id == id)
+            .then(|| {
+                s.integrated_problems
+                    .iter()
+                    .find(|(sid, _)| *sid == id)
+                    .map(|(_, p)| p.clone())
+            })
+            .flatten())
+    }
+
     async fn update_finished_result(
         &self,
         user: UserId,
@@ -1128,12 +1171,37 @@ impl domain::TutorSessionRepository for MemRepo {
             .find(|(u, x)| *u == user && x.id == id)
             .ok_or(RepositoryError::NotFound)?;
         if row.1.status != domain::TutorSessionStatus::Finished
-            || !(row.1.for_recheck || row.1.mode == domain::TutorMode::Diagnostic)
+            || !(row.1.for_recheck
+                || matches!(
+                    row.1.mode,
+                    domain::TutorMode::Diagnostic | domain::TutorMode::Assessment
+                ))
         {
             return Err(RepositoryError::Conflict);
         }
         row.1.result = Some(result.clone());
         Ok(())
+    }
+
+    async fn finished_assessments(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<domain::TutorSession>, RepositoryError> {
+        let s = self.0.lock().unwrap();
+        let mut found: Vec<_> = s
+            .tutor_sessions
+            .iter()
+            .filter(|(u, x)| {
+                *u == user
+                    && x.topic_id == topic
+                    && x.mode == domain::TutorMode::Assessment
+                    && x.status == domain::TutorSessionStatus::Finished
+            })
+            .map(|(_, x)| x.clone())
+            .collect();
+        found.sort_by_key(|x| (x.created_at, x.id.as_uuid()));
+        Ok(found)
     }
 
     async fn touch_session(
@@ -1196,13 +1264,27 @@ impl domain::TutorSessionRepository for MemRepo {
                         l.session_id == x.id
                             && l.status == SlotStatus::Graded
                             && l.graded_at.is_some_and(|at| at >= graded_since)
-                            && matches!(l.plan.kind, SlotKind::Diagnostic | SlotKind::Surprise)
+                            && matches!(
+                                l.plan.kind,
+                                SlotKind::Diagnostic
+                                    | SlotKind::Surprise
+                                    | SlotKind::Branch
+                                    | SlotKind::FinalSkill
+                                    | SlotKind::Integrated
+                            )
                     })
                     || (x.status == TutorSessionStatus::Finished
                         && s.tutor_slots.iter().any(|(_, l)| {
                             l.session_id == x.id
                                 && l.status == SlotStatus::Void
-                                && matches!(l.plan.kind, SlotKind::Diagnostic | SlotKind::Surprise)
+                                && matches!(
+                                    l.plan.kind,
+                                    SlotKind::Diagnostic
+                                        | SlotKind::Surprise
+                                        | SlotKind::Branch
+                                        | SlotKind::FinalSkill
+                                        | SlotKind::Integrated
+                                )
                         }))
             })
             .map(|(_, x)| x.clone())
@@ -1224,7 +1306,8 @@ impl domain::TutorSessionRepository for MemRepo {
                 ) && s.tutor_slots.iter().any(|(_, l)| {
                     l.session_id == x.id
                         && l.status == SlotStatus::Pending
-                        && l.plan.skill_key.is_some()
+                        && (l.plan.skill_key.is_some()
+                            || l.plan.kind == domain::SlotKind::Integrated)
                 })
             })
             .map(|(_, x)| x.topic_id)

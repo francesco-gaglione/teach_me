@@ -202,6 +202,26 @@ pub const fn skill_prompts() -> RolePrompts {
     }
 }
 
+/// The prompts of the integrated problem of a chat final assessment
+/// (`prompts/assessment_preparation/`).
+#[must_use]
+pub const fn assessment_preparation_prompts() -> RolePrompts {
+    RolePrompts {
+        system: include_str!("../../../prompts/assessment_preparation/system.md"),
+        context_template: include_str!("../../../prompts/assessment_preparation/context.md"),
+        output_schema: Some(include_str!(
+            "../../../prompts/assessment_preparation/output_schema.json"
+        )),
+        repair_template: include_str!("../../../prompts/assessment_preparation/repair.md"),
+        kickoff_web_template: "",
+        improve_template: "",
+        skills_rules: "",
+        socratic_rules: "",
+        assessment_rules: "",
+        version: include_str!("../../../prompts/assessment_preparation/VERSION"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TemplateError {
     #[error("unknown placeholder `{{{{{0}}}}}` in template")]
@@ -475,6 +495,32 @@ mod tests {
             "lessons_section",
             "records_section",
             "current_skills_section",
+        ]
+        .map(|k| (k, "x"));
+        render_template_in(p.context_template, ContentLanguage::En, &context).unwrap();
+        render_template_in(
+            p.repair_template,
+            ContentLanguage::En,
+            &[("errors", "x"), ("previous_output", "x")],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn embedded_assessment_preparation_prompts_are_present_static_and_use_only_known_placeholders()
+    {
+        let p = assessment_preparation_prompts();
+        assert!(p.system.len() > 500);
+        assert!(!p.system.contains("{{"), "system.md has variables");
+        assert_ne!(p.version.trim(), "");
+        let schema: serde_json::Value = serde_json::from_str(p.output_schema.unwrap()).unwrap();
+        assert_eq!(schema["name"], "assessment_preparation");
+        let context = [
+            "topic_title",
+            "mission_why",
+            "skills_section",
+            "glossary_section",
+            "lessons_section",
         ]
         .map(|k| (k, "x"));
         render_template_in(p.context_template, ContentLanguage::En, &context).unwrap();

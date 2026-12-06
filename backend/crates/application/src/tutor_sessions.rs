@@ -5,9 +5,10 @@
 use std::sync::Arc;
 
 use domain::{
-    Clock, IdGenerator, LevelChange, MessageId, MissionRepository, OpenedFrom, Probe,
-    RUBRIC_MAX_CHARS, RepositoryError, SESSION_IDLE_LIMIT, SessionResult, SkillKey,
-    SkillRepository, Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic, TopicEvent,
+    AssessmentStatus, Clock, EvidenceRepository, IdGenerator, IntegratedProblem, LevelChange,
+    MessageId, MissionRepository, OpenedFrom, Probe, RUBRIC_MAX_CHARS, RepositoryError,
+    SESSION_IDLE_LIMIT, SessionKind, SessionResult, SkillBranch, SkillKey, SkillRepository,
+    SkillStatus, Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic, TopicEvent,
     TopicEventPayload, TopicEventPublisher, TopicId, TopicRepository, TutorMode, TutorRuleError,
     TutorSession, TutorSessionId, TutorSessionRepository, TutorSessionStatus, UserId,
 };
@@ -63,6 +64,8 @@ pub struct TutorSessionService {
     topics: Arc<dyn TopicRepository>,
     missions: Arc<dyn MissionRepository>,
     skills: Arc<dyn SkillRepository>,
+    /// Read for the level changes of an assessment's result.
+    evidence: Arc<dyn EvidenceRepository>,
     surprise: Arc<SurpriseChecks>,
     events: Arc<dyn TopicEventPublisher>,
     clock: Arc<dyn Clock>,
@@ -80,6 +83,7 @@ impl TutorSessionService {
         topics: Arc<dyn TopicRepository>,
         missions: Arc<dyn MissionRepository>,
         skills: Arc<dyn SkillRepository>,
+        evidence: Arc<dyn EvidenceRepository>,
         surprise: Arc<SurpriseChecks>,
         events: Arc<dyn TopicEventPublisher>,
         clock: Arc<dyn Clock>,
@@ -91,6 +95,7 @@ impl TutorSessionService {
             topics,
             missions,
             skills,
+            evidence,
             surprise,
             events,
             clock,
@@ -463,9 +468,11 @@ impl TutorSessionService {
                     .update_slot(user, &slot)
                     .await
                     .map_err(closed)?;
-            } else if slot.status == SlotStatus::Pending && slot.plan.skill_key.is_some() {
-                // A slot with no skill cannot be graded by the job (issue #40):
-                // queueing it would only make an empty run.
+            } else if slot.status == SlotStatus::Pending
+                && (slot.plan.skill_key.is_some() || slot.plan.kind == SlotKind::Integrated)
+            {
+                // Only a slot the job can grade counts: one with a skill, or
+                // the integrated problem (graded from its rubric points).
                 pending += 1;
             }
         }
@@ -641,6 +648,147 @@ impl TutorSessionService {
         Ok(())
     }
 
+    /// The result of an assessment session from its slots as they are now:
+    /// `passed` (`None` while undecided), the level changes its evidence made
+    /// and the slots still `pending`.
+    async fn assessment_result(
+        &self,
+        user: UserId,
+        session: &TutorSession,
+        slots: &[Slot],
+    ) -> Result<(SessionResult, AssessmentStatus), AppError> {
+        let outcome = domain::chat_assessment_outcome(slots);
+        let mut level_changes = Vec::new();
+        for key in &session.plan {
+            let rows = self
+                .evidence
+                .list_for_skill(user, session.topic_id, key)
+                .await?;
+            // The evidence of this session only, oldest first: the net move of
+            // the skill across the whole assessment.
+            let mine: Vec<_> = rows
+                .iter()
+                .filter(|r| {
+                    r.evidence.session.as_ref().is_some_and(|s| {
+                        s.kind == SessionKind::Chat && s.id == session.id.as_uuid()
+                    })
+                })
+                .collect();
+            if let (Some(first), Some(last)) = (mine.first(), mine.last())
+                && first.level_before != last.level_after
+            {
+                level_changes.push(LevelChange {
+                    skill_key: key.clone(),
+                    from: first.level_before,
+                    to: last.level_after,
+                });
+            }
+        }
+        let status = outcome.result.status;
+        Ok((
+            SessionResult {
+                passed: domain::outcome_passed(status),
+                level_changes,
+                pending_count: outcome.pending_count,
+            },
+            status,
+        ))
+    }
+
+    /// A passed branch assessment makes its branch `passed`, for good
+    /// (`skills.md` §4), as the lesson one does. Safe to repeat.
+    async fn mark_branch_passed(
+        &self,
+        user: UserId,
+        session: &TutorSession,
+        status: AssessmentStatus,
+    ) -> Result<(), AppError> {
+        if status != AssessmentStatus::Passed
+            || session.assessment_kind != Some(domain::AssessmentKind::Branch)
+        {
+            return Ok(());
+        }
+        let Some(branch) = &session.branch_key else {
+            return Ok(());
+        };
+        match self
+            .skills
+            .set_branch_status(user, session.topic_id, branch, domain::BranchStatus::Passed)
+            .await
+        {
+            Ok(()) | Err(RepositoryError::NotFound) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Finishes an assessment session whose plan is exhausted (`chat.md` §6.1):
+    /// its `result` is computed from the slots, a slot still `open` counting as
+    /// failed (it is voided by the close), and a passed branch is marked. A
+    /// session already closed is left alone, so a retried call finds the work
+    /// done.
+    pub async fn finish_assessment(
+        &self,
+        user: UserId,
+        session_id: TutorSessionId,
+    ) -> Result<(), AppError> {
+        let Some(mut session) = self.sessions.get_session(user, session_id).await? else {
+            return Err(AppError::NotFound);
+        };
+        if session.mode != TutorMode::Assessment || !session.is_open() {
+            return Ok(());
+        }
+        let slots = self.sessions.slots(user, session_id).await?;
+        let (result, status) = self.assessment_result(user, &session, &slots).await?;
+        let now = now_millis(self.clock.as_ref());
+        match self
+            .close(user, &mut session, Closing::FinishWith(result), now)
+            .await
+        {
+            Ok(()) => {}
+            Err(AppError::Conflict(ConflictReason::SessionClosed)) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        self.mark_branch_passed(user, &session, status).await?;
+        // A slot graded between the read and the close found the session still
+        // open and left the result to this call: read it again.
+        self.settle_assessment(user, session_id).await
+    }
+
+    /// The hook of a slot settled after its assessment session finished
+    /// (`chat.md` §6.1, §6.5): the result is computed again from the slots, and
+    /// stored with `session_updated` only when it changed. `finished_at` stays,
+    /// so a failure found late starts the cooldown from the finish. An open
+    /// session is left to its own finish; any other session is not an
+    /// assessment.
+    pub async fn settle_assessment(
+        &self,
+        user: UserId,
+        session_id: TutorSessionId,
+    ) -> Result<(), AppError> {
+        let Some(mut session) = self.sessions.get_session(user, session_id).await? else {
+            return Err(AppError::NotFound);
+        };
+        if session.mode != TutorMode::Assessment || session.status != TutorSessionStatus::Finished {
+            return Ok(());
+        }
+        let slots = self.sessions.slots(user, session_id).await?;
+        let (result, status) = self.assessment_result(user, &session, &slots).await?;
+        if session.result.as_ref() != Some(&result) {
+            match self
+                .sessions
+                .update_finished_result(user, session_id, &result)
+                .await
+            {
+                Ok(()) => {}
+                Err(RepositoryError::Conflict) => return Ok(()),
+                Err(e) => return Err(e.into()),
+            }
+            session.result = Some(result);
+            self.publish(&session);
+        }
+        self.mark_branch_passed(user, &session, status).await
+    }
+
     /// Records a message of the session, so the idle clock restarts. A
     /// failure is logged, never returned: the message is already stored.
     pub async fn touch(&self, user: UserId, session: TutorSessionId) {
@@ -652,6 +800,259 @@ impl TutorSessionService {
                 tracing::warn!(error = %e, "cannot record the time of a tutor session message");
             }
         }
+    }
+}
+
+/// Tries of the slot race of `open_or_next_assessment_slot`, as in the diagnostic.
+const MAX_TRIES: usize = 3;
+
+/// A final assessment is active but its problem was never stored: the
+/// repository promises both happen in one write, so this is a defect.
+#[derive(Debug, thiserror::Error)]
+#[error("an active final assessment has no integrated problem")]
+struct MissingProblem;
+
+/// The plan of a branch assessment: the branch's `active` skills, in position
+/// order (`chat.md` §6.2). `None` when the branch is not in the tree.
+#[must_use]
+pub fn branch_assessment_plan(
+    branches: &[SkillBranch],
+    branch: &SkillKey,
+) -> Option<Vec<SkillKey>> {
+    let branch = branches.iter().find(|b| &b.key == branch)?;
+    Some(
+        branch
+            .skills
+            .iter()
+            .filter(|s| s.status == SkillStatus::Active)
+            .map(|s| s.key.clone())
+            .collect(),
+    )
+}
+
+/// The plan of a final assessment: the weakest active skill of each branch, in
+/// branch order. The `integrated` slot comes after it and is not listed.
+#[must_use]
+pub fn final_assessment_plan(branches: &[SkillBranch]) -> Vec<SkillKey> {
+    domain::weakest_per_branch(branches)
+        .into_iter()
+        .map(|(_, skill)| skill)
+        .collect()
+}
+
+impl TutorSessionService {
+    /// A `final` assessment session in chat, `preparing` until its
+    /// `assessment_preparation` job succeeds (`chat.md` §6.1, `jobs.md` §2).
+    /// Nothing is written when the owner has no usable key (the job could not
+    /// run) or when the topic already has an active preparation job: the
+    /// refusal comes before the session exists, like the other starts.
+    pub async fn start_final_assessment(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<TutorSession, AppError> {
+        let topic = self.require_topic(user, topic_id).await?;
+        let replaced = self.replaceable(user, topic_id).await?;
+        self.jobs.ensure_llm_key(user).await?;
+        let plan = final_assessment_plan(&self.skills.branches(user, topic_id).await?);
+        if plan.is_empty() {
+            return Err(AppError::Conflict(ConflictReason::NoActiveSkills));
+        }
+        let session = TutorSession::assessment(
+            TutorSessionId::new(self.ids.new_id()),
+            topic_id,
+            domain::AssessmentKind::Final,
+            None,
+            OpenedFrom::NextStep,
+            true,
+            now_millis(self.clock.as_ref()),
+        )
+        .and_then(|s| s.with_plan(plan))
+        .map_err(rule_failure)?;
+        self.finish_replaced(user, replaced).await?;
+        self.create(user, &topic, &session, None).await?;
+        // The job finds the session by the topic, so it is queued only now that
+        // the session is stored. A refusal (an earlier preparation job still
+        // active, a failed write) must not leave a session no job will open.
+        if let Err(e) = self
+            .jobs
+            .enqueue(user, topic_id, domain::JobKind::AssessmentPreparation)
+            .await
+        {
+            let mut failed = session.clone();
+            let now = now_millis(self.clock.as_ref());
+            if let Err(close) = self.close(user, &mut failed, Closing::Abandon, now).await {
+                tracing::error!(error = %close, "cannot abandon a session whose job was refused");
+            }
+            return Err(e);
+        }
+        Ok(session)
+    }
+
+    /// A `branch` assessment session in chat: `active` at once, with one slot
+    /// per active skill of the branch and no preparation job (`chat.md` §6.2).
+    /// A branch that is not in the tree or has no active skill has nothing to
+    /// ask: `no_active_skills`, and nothing is written.
+    pub async fn start_branch_assessment(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        branch_key: SkillKey,
+    ) -> Result<TutorSession, AppError> {
+        let topic = self.require_topic(user, topic_id).await?;
+        let replaced = self.replaceable(user, topic_id).await?;
+        let plan =
+            branch_assessment_plan(&self.skills.branches(user, topic_id).await?, &branch_key)
+                .filter(|plan| !plan.is_empty())
+                .ok_or(AppError::Conflict(ConflictReason::NoActiveSkills))?;
+        let session = TutorSession::assessment(
+            TutorSessionId::new(self.ids.new_id()),
+            topic_id,
+            domain::AssessmentKind::Branch,
+            Some(branch_key),
+            OpenedFrom::NextStep,
+            false,
+            now_millis(self.clock.as_ref()),
+        )
+        .and_then(|s| s.with_plan(plan))
+        .map_err(rule_failure)?;
+        self.finish_replaced(user, replaced).await?;
+        self.create(user, &topic, &session, None).await?;
+        Ok(session)
+    }
+
+    /// The topic's `preparing` final-assessment session, if it has one.
+    pub async fn preparing_final(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Option<TutorSession>, AppError> {
+        Ok(self.live_session(user, topic_id).await?.filter(|s| {
+            s.status == TutorSessionStatus::Preparing
+                && s.assessment_kind == Some(domain::AssessmentKind::Final)
+        }))
+    }
+
+    /// The preparation job succeeded: stores the problem and the session goes
+    /// `preparing` -> `active` in one write. The `integrated` slot is made on
+    /// its turn, after the skill slots (`chat.md` §6.2). A session that is not
+    /// `preparing` any more (abandoned meanwhile, or activated by another run)
+    /// is left alone and it is not an error: the job's work found nobody
+    /// waiting.
+    pub async fn finish_preparation(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        problem: &IntegratedProblem,
+    ) -> Result<(), AppError> {
+        let Some(mut session) = self.preparing_final(user, topic_id).await? else {
+            return Ok(());
+        };
+        match self
+            .sessions
+            .activate_with_problem(user, session.id, problem)
+            .await
+        {
+            Ok(()) => {}
+            // Closed between the read and the write: the same as not finding it.
+            Err(RepositoryError::Conflict | RepositoryError::NotFound) => {
+                tracing::info!(session_id = %session.id, "the assessment was closed before its problem was stored");
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        }
+        session.activate().map_err(rule_failure)?;
+        self.publish(&session);
+        Ok(())
+    }
+
+    /// The open slot of an assessment session or, when there is none, the next
+    /// one of its plan, made now (`chat.md` §6.2: slots are made one per
+    /// `next_question`). `None` when the plan is exhausted.
+    pub async fn open_or_next_assessment_slot(
+        &self,
+        user: UserId,
+        session: &TutorSession,
+    ) -> Result<Option<Slot>, AppError> {
+        for _ in 0..MAX_TRIES {
+            if let Some(open) = self.sessions.open_slot(user, session.id).await? {
+                return Ok(Some(open));
+            }
+            let slots = self.sessions.slots(user, session.id).await?;
+            let Some(plan) = self
+                .assessment_slot_plan(user, session, slots.len())
+                .await?
+            else {
+                return Ok(None);
+            };
+            let slot = Slot::new(
+                SlotId::new(self.ids.new_id()),
+                session.id,
+                u32::try_from(slots.len()).unwrap_or(u32::MAX),
+                plan,
+                now_millis(self.clock.as_ref()),
+            )
+            .map_err(rule_failure)?;
+            match self.sessions.create_slot(user, &slot).await {
+                Ok(()) => return Ok(Some(slot)),
+                // Another call handed out a question first: read again.
+                Err(RepositoryError::Conflict | RepositoryError::Duplicate) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(AppError::Conflict(ConflictReason::SessionClosed))
+    }
+
+    /// What the slot at `index` of the session's plan asks, or `None` past it.
+    async fn assessment_slot_plan(
+        &self,
+        user: UserId,
+        session: &TutorSession,
+        index: usize,
+    ) -> Result<Option<SlotPlan>, AppError> {
+        if let Some(key) = session.plan.get(index) {
+            let kind = if session.assessment_kind == Some(domain::AssessmentKind::Branch) {
+                SlotKind::Branch
+            } else {
+                SlotKind::FinalSkill
+            };
+            let description = self
+                .skills
+                .branches(user, session.topic_id)
+                .await?
+                .into_iter()
+                .flat_map(|b| b.skills)
+                .find(|s| &s.key == key)
+                .map_or_else(String::new, |s| s.description);
+            return Ok(Some(SlotPlan {
+                kind,
+                skill_key: Some(key.clone()),
+                difficulty: None,
+                probe: Probe::Standard,
+                prepared_text: None,
+                rubric: Some(surprise_rubric(&description, Probe::Standard)),
+                rubric_points: Vec::new(),
+            }));
+        }
+        if index != session.plan.len()
+            || session.assessment_kind != Some(domain::AssessmentKind::Final)
+        {
+            return Ok(None);
+        }
+        let problem = self
+            .sessions
+            .integrated_problem(user, session.id)
+            .await?
+            .ok_or_else(|| AppError::Storage(Box::new(MissingProblem)))?;
+        Ok(Some(SlotPlan {
+            kind: SlotKind::Integrated,
+            skill_key: None,
+            difficulty: None,
+            probe: Probe::Standard,
+            prepared_text: Some(problem.text),
+            rubric: None,
+            rubric_points: problem.points,
+        }))
     }
 }
 

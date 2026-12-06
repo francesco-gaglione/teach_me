@@ -441,3 +441,7 @@ v6: the granularity rule changes direction: with 3 or more areas, a thin area is
 7. Order has no check (the order of the arrays is the `position`).
 
 On violation: one repair call (`repair.md`: `{{errors}}` = list of violations in Italian, `- skills[3].key: la chiave «Main» non rispetta [a-z0-9_]{1,40}`), then `invalid_output`. The backend, not the model, creates the branch `main` for a flat list (name = Topic title cut to 80) and assigns `position` from the array order.
+
+## Assessment preparation (`assessment_preparation/`, `assessment-preparation-v1`)
+
+Writes the integrated problem of a final assessment held in a Socratic Tutor chat session (issue #40). Files: `system.md`, `context.md`, `output_schema.json`, `repair.md`, `VERSION`. Output `{"prepared_text": string, "rubric_points": [string]}`; the 2-6 points and 1-200 characters limits are stated in the prompt and must be checked by the Validator (the schema stays in the strict subset, without `minItems`/`maxLength`). Not yet registered in `application/src/prompts.rs` (rust-backend-dev). Placeholders of `context.md`: `{{topic_title}}` `{{mission_why}}` `{{content_language}}` `{{skills_section}}` (one line per active skill: `- [key] (branch) description`) `{{glossary_section}}` `{{lessons_section}}` (examples already used, `None.` if empty); `repair.md`: `{{content_language}}` `{{errors}}` `{{previous_output}}`. Recommended tier: mid (Sonnet-class), one call per assessment; `system.md` is the cacheable prefix.

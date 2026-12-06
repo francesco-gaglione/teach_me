@@ -899,8 +899,12 @@ async fn start_in_standard_mode_only_takes_an_unlocked_final_assessment() {
         map.body["final_assessment"],
         json!({"status": "available", "available_at": null})
     );
+    // In chat the unlocked final assessment opens a session that is preparing.
     let r = f.start(fin).await;
-    assert_error(&r, StatusCode::NOT_IMPLEMENTED, "not_implemented");
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["via"], "chat");
+    assert_eq!(r.body["session"]["assessment_kind"], "final");
+    assert_eq!(r.body["session"]["status"], "preparing");
 }
 
 #[tokio::test]

@@ -1,6 +1,9 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.16** (2026-12-06).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.19** (2026-12-06).
+> **v1.19:** socratic `start` with `via = chat` answers `409 assessment_locked` by the branch's state (below target, diagnosis pending, cooldown) or the final's state, before check 4, and `not_next_step` for a branch the Topic does not have (§10 check 3) (decided for #40).
+> **v1.18:** an unanswered chat assessment slot goes into `failed_skill_keys` and creates no `fail` evidence row (§7.8) (`chat.md` §6.1, v1.9).
+> **v1.17:** chat assessments wired as decided for #40: result as the assessment lessons, first graded attempt of each slot, unanswered slot failed (§7.8); cooldown from `finished_at` (§7.8); `assessment_locked` also for socratic `start` of the two assessments (§10 check 3); `501 not_implemented` no longer applies to `via = chat` for them (§10) (`chat.md` §6.1).
 > **v1.16:** the evidence row of a surprise-check answer given in chat takes as `id` the id of the learner's answer message in the chat (§6); diagnosis in chat (§7.4): the lesson plan order, the 2n − 12 medium-only rule in chat (no hard stop at 12 questions), the first and repeated diagnosis rule, `estimated` cleared by the placement, the medium-only placement when the follow-up is `void`, and `level_changed_at` with the placement applied at the end of the session; evidence of chat slots (surprise and diagnostic) dated by the answer message's `created_at`, also when graded late (§6); "first diagnosis" defined as no earlier diagnosis that placed the skill (§7.4).
 > **v1.15:** `start` with `via = chat` implemented for `diagnostic` and for `recheck` (surprise session); `branch_assessment` and `final_assessment` with `via = chat` keep `501 not_implemented` until issue #40 (§10). `start` checks `409 session_active` and the `branch_key` of a `recheck` step (§10).
 > **v1.14:** an open socratic `kind = lesson` lesson with `branch_key = null` (rows before the lesson kind existed) belongs to a branch when all its skills (`skill_keys`, or the skills cited by its exercises when empty) belong to that one branch; otherwise it matches no lesson step (§9).
@@ -200,11 +203,11 @@ Frequency: at most one surprise check per lesson, chosen when the lesson is gene
 ### 7.8 Branch and final assessments
 
 - **Unlock:** all `active` skills of the branch are at `target_level`. The final assessment unlocks when all `active` skills of the Topic are at `target_level` and, in `socratic` mode, every branch is `passed`; in `standard` mode the skills condition alone applies (§3, §9 rule 7).
-- **Outcome:** passed if all answers are `correct` and, in the final assessment, the integrated problem has all the points of its rubric.
+- **Outcome:** passed if all answers are `correct` and, in the final assessment, the integrated problem has all the points of its rubric. (decided for #40, also for chat assessments, `chat.md` §6.1) A slot unanswered at the end counts as failed, its skill goes into `failed_skill_keys` (`lessons.md` §6), and it creates no `fail` evidence row (decided for #40, v1.9, `chat.md` §6.1); only the first graded attempt of each slot counts; `passed` = every answered slot `correct`, and for `integrated` also all rubric points met (`partial` is not passed).
 - Each wrong answer creates its `fail` evidence immediately, so the demotion happens at evaluation time, even if the assessment is abandoned.
 - Correct answers in an assessment count as spontaneous recall (`unprompted`) for their skill, even when the assessment as a whole is not passed.
 - Answers from surprise checks, branch assessments and final assessments are always `unprompted`, even when the same session contains an explanation of the skill.
-- After a failed assessment: `cooldown` of 24 hours from its end; it is repeated when the skills are at `target_level` again.
+- After a failed assessment: `cooldown` of 24 hours from its `finished_at` (decided for #40: the same for chat assessments); it is repeated when the skills are at `target_level` again.
 - The integrated problem is graded with a points rubric generated with the problem. Partial = not passed. It does not change levels.
 
 ## 8. Topic completion
@@ -284,7 +287,7 @@ Response of `GET /topics/{id}/next-step` (§10).
 Checks of `start`, in this order; the first one that fails gives the answer:
 1. `422 validation_failed` (`issue: invalid`) for a malformed body or a `kind` that is never startable (`confirm_skills`, `reviews`, `wait`, `completed`, `unguided`);
 2. `409 no_active_skills` on a confirmed Topic with no `active` skill;
-3. standard mode: a `kind` other than `final_assessment`, or a final assessment locked or in cooldown → `409 assessment_locked`;
+3. standard mode: a `kind` other than `final_assessment`, or a final assessment locked or in cooldown → `409 assessment_locked`; socratic mode, `via = chat` (decided for #40): `409 assessment_locked` when, for `kind = final_assessment`, the final assessment is locked or in cooldown, and when, for `kind = branch_assessment`, the branch named by `branch_key` is below target, has a diagnosis pending (the branch diagnosis not finished, §7.4), or is in cooldown (§7.8). A branch the Topic does not have does not fail here: it falls through to check 4 (`409 not_next_step`). This check runs before check 4, as in standard mode;
 4. socratic mode: `kind` or `via` not offered by the next step → `409 not_next_step`;
 5. the step already has a `lesson_id` or `job_id` (§9) → `409 conflict`;
 6. temporary: `501 not_implemented` in the cases of the rule below;
@@ -294,7 +297,7 @@ Checks of `start`, in this order; the first one that fails gives the answer:
 - A refused start, at any of the checks above, writes nothing.
 - For a `recheck` step, `branch_key` in the body is the branch of the skill to recheck (§9).
 - In standard mode `start` accepts only `final_assessment`, when it is unlocked; otherwise `409 assessment_locked`.
-- **Temporary: `501 not_implemented`.** Until the remaining flows are wired, `start` that passes all the checks above answers `501 not_implemented`, instead of the `202` or `201` result of the table, in these cases: (a) `via = chat` with `kind` `branch_assessment` or `final_assessment`, until issue #40; (b) a `recheck` without `via = chat` (a recheck is a chat-only step). `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`); `via = chat` for `diagnostic` and for `recheck` (surprise session, `chat.md` §6.1) answers `201` with the `TutorSession`. The rule is temporary and is removed when those flows are implemented.
+- **Temporary: `501 not_implemented`.** Until the remaining flows are wired, `start` that passes all the checks above answers `501 not_implemented`, instead of the `202` or `201` result of the table, in this case: a `recheck` without `via = chat` (a recheck is a chat-only step). `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`); `via = chat` for `diagnostic`, for `recheck` (surprise session, `chat.md` §6.1) and, as decided for #40, for `branch_assessment` and `final_assessment` answers `201` with the `TutorSession`. The rule is temporary and is removed when those flows are implemented.
 
 ## 11. Errors
 

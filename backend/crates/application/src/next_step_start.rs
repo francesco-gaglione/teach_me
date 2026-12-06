@@ -2,8 +2,7 @@
 //! `docs/contracts/skills.md` §10): the checks in the contract's order, then
 //! the action. Every startable kind begins a `lesson_generation` job with
 //! `via = lesson`; with `via = chat` the diagnostic and the recheck open a
-//! Tutor session, and the assessments answer `NotImplemented` until the
-//! Tutor flow for them exists (issue #40).
+//! Tutor session, and so do the branch and final assessments (issue #40).
 
 use std::sync::Arc;
 
@@ -110,6 +109,13 @@ impl StepStarter {
                 return Err(AppError::Conflict(ConflictReason::StepInProgress));
             }
         } else {
+            // 3. Socratic, chat only (§10 check 3): a locked assessment or one in
+            // cooldown. A lesson start keeps check 4's `not_next_step`.
+            if action.via == Some(CheckVia::Chat)
+                && self.assessment_locked(user, &topic, &action).await?
+            {
+                return Err(AppError::Conflict(ConflictReason::AssessmentLocked));
+            }
             // 4. Socratic: the kind and the mode must be the step's.
             check_action(topic.tutoring_mode, &step, &action)
                 .map_err(|_| AppError::Conflict(ConflictReason::NotNextStep))?;
@@ -120,36 +126,23 @@ impl StepStarter {
                 return Err(AppError::Conflict(ConflictReason::StepInProgress));
             }
         }
-        // 6. Temporary: in chat only the diagnostic and the recheck are wired
-        // (assessments in chat: issue #40); a recheck is a chat-only step. A
-        // missing `via` means lesson.
+        // 6. Temporary: a recheck is a chat-only step. A missing `via` means
+        // lesson.
         let chat = action.via == Some(CheckVia::Chat);
         if chat
             && matches!(
                 action.kind,
-                NextStepKind::Diagnostic | NextStepKind::Recheck
+                NextStepKind::Diagnostic
+                    | NextStepKind::Recheck
+                    | NextStepKind::BranchAssessment
+                    | NextStepKind::FinalAssessment
             )
         {
             // Every refusal (an exam session already open, a skill gone) comes
             // from the start itself, before it writes anything: `last_check_via`
             // is saved only once the session exists (§10: a refused start
             // writes nothing).
-            let session = match (
-                action.kind,
-                step.skill_key.as_ref(),
-                step.branch_key.as_ref(),
-            ) {
-                (NextStepKind::Recheck, Some(skill), _) => {
-                    self.sessions.start_recheck(user, topic_id, skill).await?
-                }
-                (NextStepKind::Diagnostic, _, Some(branch)) => {
-                    self.sessions
-                        .start_diagnostic(user, topic_id, branch.clone())
-                        .await?
-                }
-                // `check_action` matched the step, which always names them.
-                _ => return Err(AppError::Conflict(ConflictReason::NotNextStep)),
-            };
+            let session = self.open_session(user, topic_id, &action, &step).await?;
             // The session is already there: failing now would answer a 500 for
             // something that happened, so a failed save is only logged.
             if let Err(e) = self
@@ -162,6 +155,7 @@ impl StepStarter {
             return Ok(StartOutcome::Chat(session));
         }
         if chat || action.kind == NextStepKind::Recheck {
+            // A chat start of any other kind is not offered by the step.
             return Err(AppError::NotImplemented);
         }
         // The branch is the step's, never the client's: standard mode skips
@@ -182,6 +176,107 @@ impl StepStarter {
             .request_generation_for(user, topic_id, spec)
             .await?;
         Ok(StartOutcome::Lesson(job))
+    }
+}
+
+impl StepStarter {
+    /// Opens the Tutor session of a chat start.
+    async fn open_session(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        action: &RequestedAction,
+        step: &domain::NextStep,
+    ) -> Result<TutorSession, AppError> {
+        match (
+            action.kind,
+            step.skill_key.as_ref(),
+            step.branch_key.as_ref(),
+        ) {
+            (NextStepKind::Recheck, Some(skill), _) => {
+                self.sessions.start_recheck(user, topic_id, skill).await
+            }
+            (NextStepKind::Diagnostic, _, Some(branch)) => {
+                self.sessions
+                    .start_diagnostic(user, topic_id, branch.clone())
+                    .await
+            }
+            (NextStepKind::BranchAssessment, _, Some(branch)) => {
+                self.sessions
+                    .start_branch_assessment(user, topic_id, branch.clone())
+                    .await
+            }
+            (NextStepKind::FinalAssessment, _, _) => {
+                self.sessions.start_final_assessment(user, topic_id).await
+            }
+            // `check_action` matched the step, which always names them.
+            _ => Err(AppError::Conflict(ConflictReason::NotNextStep)),
+        }
+    }
+}
+
+impl StepStarter {
+    /// Check 3 in socratic mode: the assessment asked for is locked (skills
+    /// not at target, a branch not passed, a diagnosis pending) or cooling down.
+    /// Any other kind, or a branch the topic does not have, is check 4's.
+    async fn assessment_locked(
+        &self,
+        user: UserId,
+        topic: &domain::Topic,
+        action: &RequestedAction,
+    ) -> Result<bool, AppError> {
+        if !matches!(
+            action.kind,
+            NextStepKind::BranchAssessment | NextStepKind::FinalAssessment
+        ) {
+            return Ok(false);
+        }
+        let branches = self.skills.branches(user, topic.id).await?;
+        let failed = self.steps.failed_assessments(user, topic.id).await?;
+        let now = self.clock.now();
+        if action.kind == NextStepKind::FinalAssessment {
+            return Ok(final_availability(
+                topic.tutoring_mode,
+                topic.skills_state == SkillsState::Confirmed,
+                &branches,
+                topic.target_level,
+                &failed,
+                now,
+            ) != FinalAvailability::Available);
+        }
+        let Some(branch) = action
+            .branch_key
+            .as_ref()
+            .and_then(|key| branches.iter().find(|b| &b.key == key))
+        else {
+            return Ok(false);
+        };
+        let skills: Vec<_> = branch
+            .skills
+            .iter()
+            .filter(|s| s.status == SkillStatus::Active)
+            .cloned()
+            .collect();
+        if skills.is_empty() {
+            return Ok(false);
+        }
+        let diagnosis_pending = (matches!(
+            branch.status,
+            domain::BranchStatus::NotStarted | domain::BranchStatus::Diagnosing
+        ) || skills.iter().any(|s| s.estimated))
+            && branch.status != domain::BranchStatus::Passed;
+        let ended = failed
+            .iter()
+            .filter(|f| f.scope == domain::AssessmentScope::Branch(branch.key.clone()))
+            .map(|f| f.ended_at)
+            .max();
+        let target = topic.target_level.level();
+        let retry = match ended {
+            Some(ended) => domain::assessment_retry(&skills, target, ended, now),
+            None if skills.iter().all(|s| s.level >= target) => domain::AssessmentRetry::Ready,
+            None => domain::AssessmentRetry::SkillsBelowTarget,
+        };
+        Ok(diagnosis_pending || retry != domain::AssessmentRetry::Ready)
     }
 }
 

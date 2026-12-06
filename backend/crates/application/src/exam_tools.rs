@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::{
-    ChatRepository, Clock, MessageId, Probe, Skill, Slot, SlotId, SlotKind, SlotStatus, Topic,
-    TopicId, TopicRepository, TutorMode, TutorSession, TutorSessionId, TutorSessionRepository,
-    UserId, parse_uuid,
+    AssessmentKind, ChatRepository, Clock, MessageId, Probe, Skill, Slot, SlotId, SlotKind,
+    SlotStatus, Topic, TopicId, TopicRepository, TutorMode, TutorSession, TutorSessionId,
+    TutorSessionRepository, TutorSessionStatus, UserId, parse_uuid,
 };
 use serde_json::{Value, json};
 
@@ -97,9 +97,9 @@ impl ExamTools for UnavailableExamTools {
 
 /// The exam tools over the slots of the session (`chat.md` §6.3-§6.5).
 ///
-/// It serves the `surprise` and `diagnostic` sessions; the slots of the
-/// assessments are created by a stage that has not landed, so a call in that
-/// mode is answered as an internal error instead of guessing what it asks.
+/// It serves the `surprise`, `diagnostic` and `assessment` sessions. The
+/// assessment slots (`branch`, `final_skill`, `integrated`) are made lazily,
+/// one per `next_question`, along the plan fixed at the start of the session.
 pub struct SessionExamTools {
     sessions: Arc<dyn TutorSessionRepository>,
     topics: Arc<dyn TopicRepository>,
@@ -178,10 +178,10 @@ impl SessionExamTools {
     fn not_served(loaded: &Loaded) -> Option<ExamOutcome> {
         (!matches!(
             loaded.session.mode,
-            TutorMode::Surprise | TutorMode::Diagnostic
+            TutorMode::Surprise | TutorMode::Diagnostic | TutorMode::Assessment
         ))
         .then(|| {
-            tracing::error!(mode = %loaded.session.mode, "an exam tool of a mode whose slots are not wired yet");
+            tracing::error!(mode = %loaded.session.mode, "an exam tool of a mode that has no slots");
             ExamOutcome::Refused(ExamRefusal::InternalError)
         })
     }
@@ -225,6 +225,10 @@ impl ExamTools for SessionExamTools {
         if let Some(refusal) = Self::not_served(&loaded) {
             return Ok(refusal);
         }
+        // A `preparing` assessment has no slot yet: its job is still running.
+        if loaded.session.status == TutorSessionStatus::Preparing {
+            return Ok(ExamOutcome::Refused(ExamRefusal::SlotNotOpen));
+        }
         let (user, session) = (call.user, loaded.session.id);
         // Retries share one deadline with the rest of the call (§6.5).
         let deadline = self.grading.deadline();
@@ -234,17 +238,24 @@ impl ExamTools for SessionExamTools {
             .map_err(|e| app_abort(&e))?;
 
         // A diagnostic makes its slots as the Tutor asks, following the
-        // verdicts so far; a surprise session has its single slot from the start.
-        let open = if loaded.session.mode == TutorMode::Diagnostic {
-            self.diagnostic
+        // verdicts so far, and an assessment along its plan; a surprise session
+        // has its single slot from the start.
+        let open = match loaded.session.mode {
+            TutorMode::Diagnostic => self
+                .diagnostic
                 .open_or_next_slot(user, &loaded.topic, &loaded.session)
                 .await
-                .map_err(|e| app_abort(&e))?
-        } else {
-            self.sessions
+                .map_err(|e| app_abort(&e))?,
+            TutorMode::Assessment => self
+                .service
+                .open_or_next_assessment_slot(user, &loaded.session)
+                .await
+                .map_err(|e| app_abort(&e))?,
+            _ => self
+                .sessions
                 .open_slot(user, session)
                 .await
-                .map_err(|e| storage_abort(&e))?
+                .map_err(|e| storage_abort(&e))?,
         };
         let Some(mut slot) = open else {
             return self.end_of_session(&loaded).await;
@@ -270,14 +281,24 @@ impl ExamTools for SessionExamTools {
                 .map_err(|e| app_abort(&e))?,
             None => None,
         };
-        // Questions after this one: a surprise session has the one question.
-        let remaining = if loaded.session.mode == TutorMode::Diagnostic {
-            self.diagnostic
+        // Questions after this one: a surprise session has the one question; an
+        // assessment has the planned slots not made yet (§6.3).
+        let remaining = match loaded.session.mode {
+            TutorMode::Diagnostic => self
+                .diagnostic
                 .questions_left(user, &loaded.topic, &loaded.session)
                 .await
-                .map_err(|e| app_abort(&e))?
-        } else {
-            0
+                .map_err(|e| app_abort(&e))?,
+            TutorMode::Assessment => {
+                let made = self
+                    .sessions
+                    .slots(user, session)
+                    .await
+                    .map_err(|e| storage_abort(&e))?
+                    .len();
+                loaded.session.planned_slots().saturating_sub(made)
+            }
+            _ => 0,
         };
         Ok(ExamOutcome::Done(json!({
             "slot_id": slot.id.to_string(),
@@ -327,11 +348,19 @@ impl ExamTools for SessionExamTools {
             return Ok(ExamOutcome::Refused(ExamRefusal::SlotNotOpen));
         };
         // The slot is of the kind its session makes; anything else is a defect.
-        let kind_fits = matches!(
-            (slot.plan.kind, loaded.session.mode),
+        let kind_fits = match (slot.plan.kind, loaded.session.mode) {
             (SlotKind::Surprise, TutorMode::Surprise)
-                | (SlotKind::Diagnostic, TutorMode::Diagnostic)
-        );
+            | (SlotKind::Diagnostic, TutorMode::Diagnostic) => true,
+            (kind, TutorMode::Assessment) => matches!(
+                (kind, loaded.session.assessment_kind),
+                (SlotKind::Branch, Some(AssessmentKind::Branch))
+                    | (
+                        SlotKind::FinalSkill | SlotKind::Integrated,
+                        Some(AssessmentKind::Final)
+                    )
+            ),
+            _ => false,
+        };
         if !kind_fits {
             return Ok(ExamOutcome::Refused(ExamRefusal::InternalError));
         }
@@ -405,12 +434,21 @@ impl SessionExamTools {
                 .map_err(|e| app_abort(&e))?;
             return Ok(ExamOutcome::Done(done_json(&completed.summary)));
         }
-        // A recheck session whose slot closed without the session finishing
-        // (a crash between the two writes) finishes here.
-        self.service
-            .settle_recheck(user, session, None)
-            .await
-            .map_err(|e| app_abort(&e))?;
+        if loaded.session.mode == TutorMode::Assessment {
+            // The plan is exhausted and no slot is open: the result is decided
+            // here (`chat.md` §6.1). A retry finds the session finished.
+            self.service
+                .finish_assessment(user, session)
+                .await
+                .map_err(|e| app_abort(&e))?;
+        } else {
+            // A recheck session whose slot closed without the session finishing
+            // (a crash between the two writes) finishes here.
+            self.service
+                .settle_recheck(user, session, None)
+                .await
+                .map_err(|e| app_abort(&e))?;
+        }
         let slots = self
             .sessions
             .slots(user, session)
@@ -480,6 +518,10 @@ impl SessionExamTools {
             // closed without the change this evidence makes (idempotent).
             self.service
                 .settle_recheck(loaded.topic.user_id, slot.session_id, change)
+                .await
+                .map_err(|e| app_abort(&e))?;
+            self.service
+                .settle_assessment(loaded.topic.user_id, slot.session_id)
                 .await
                 .map_err(|e| app_abort(&e))?;
         }

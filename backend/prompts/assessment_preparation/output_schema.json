@@ -1,0 +1,23 @@
+{
+  "version": "assessment-preparation-v1",
+  "name": "assessment_preparation",
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "prepared_text",
+      "rubric_points"
+    ],
+    "properties": {
+      "prepared_text": {
+        "type": "string"
+      },
+      "rubric_points": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

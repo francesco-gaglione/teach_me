@@ -64,17 +64,6 @@ pub(super) fn plan(case: &Case) -> (Vec<Value>, Vec<Step>) {
     )
 }
 
-/// The case's world for the scripted modes runner: [`seed_session`] without
-/// the session (a case that runs there has none).
-pub(super) async fn seed(
-    env: &Env,
-    case: &Case,
-    default_state: &str,
-) -> anyhow::Result<(crate::seed::App, Vec<Value>, Vec<Step>)> {
-    let (app, history, steps, _) = seed_session(env, case, default_state).await?;
-    Ok((app, history, steps))
-}
-
 /// The case's world, shared by the Tutor suites: the topic with its mission,
 /// preferences and history, the steps to play and, for a case of a production
 /// mode, its Tutor session with the Grader scripted.
@@ -136,11 +125,6 @@ async fn seed_session(
 }
 
 pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRun> {
-    // A case with a mode the production path does not serve yet (assessment,
-    // until issue #40) has its own scripted loop (suite `tutor/modes`).
-    if case.get("mode").is_some() && !super::tutor_session::is_production(case) {
-        return super::tutor_modes::run(env, suite, case).await;
-    }
     let (app, history, steps, live) = seed_session(env, case, "interviewing").await?;
 
     let base = suite.deterministic(case);
