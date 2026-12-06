@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -103,7 +104,8 @@ class LoopScrollerTest {
                 val listState = rememberLazyListState()
                 gap = with(LocalDensity.current) { 24.dp.toPx() }
                 scope = rememberCoroutineScope()
-                scroller = rememberLoopScroller(env.anchors, listState, viewport, mutableStateOf(items), gap)
+                val itemsState = remember { mutableStateOf(items) }
+                scroller = rememberLoopScroller(env.anchors, listState, viewport, itemsState, gap)
                 CompositionLocalProvider(LocalSdui provides env) {
                     LazyColumn(Modifier.height(600.dp).trackViewport(viewport), listState) {
                         item(key = "pad") { Spacer(Modifier.height(1500.dp)) }

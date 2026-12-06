@@ -2,6 +2,7 @@ package com.teachme.feature.lesson
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -162,7 +163,7 @@ class LoopA11yTest {
                             ready = ready,
                             audio = LessonAudioUiState(),
                             qualityNote = buildQualityNote(emptyList()) { true },
-                            qualityFocus = FocusRequester(),
+                            qualityFocus = remember { FocusRequester() },
                             qualityFocusKey = null,
                             blockLabel = { it },
                             goToBlock = {},

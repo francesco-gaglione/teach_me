@@ -524,7 +524,7 @@ internal fun LessonContent(
                                     missingCount = if (prediction != null) maxOf(1, missing.size) else missing.size,
                                     onContinue = onContinue,
                                     onLockedTap = onLockedTap,
-                                    rowModifier =
+                                    modifier =
                                         if (followsPrediction(items, index)) {
                                             // The blocks a prediction was hiding fade in where they are: no scroll, no slide
                                             // (prediction.md, Gating). With "riduci animazioni" they simply appear.

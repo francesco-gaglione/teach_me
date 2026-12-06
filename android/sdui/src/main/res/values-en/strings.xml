@@ -138,7 +138,10 @@
     <!-- Open answer -->
     <string name="sdui_open_instruction">Answer in your own words.</string>
     <string name="sdui_open_reason">Write your answer to send it.</string>
-    <string name="sdui_answer_a11y">Answer to: %1$s. Edit text, length %2$d/%3$d</string>
+    <plurals name="sdui_answer_a11y">
+        <item quantity="one">Answer to: %1$s. Edit text, length %2$d/%3$d</item>
+        <item quantity="other">Answer to: %1$s. Edit text, length %2$d/%3$d</item>
+    </plurals>
     <string name="sdui_answer_limit">Limit reached</string>
     <string name="sdui_answer_registered">Answer recorded</string>
     <string name="sdui_open_registered_pending">I\'ll grade it as soon as I can. At the latest, when you complete the lesson.</string>
@@ -164,7 +167,10 @@
     <string name="sdui_open_talk_prompt">This is how I answered the question “%1$s…”: “%2$s”. Can you help me see what\'s missing?</string>
     <string name="sdui_open_followup_eyebrow">Follow-up</string>
     <string name="sdui_open_followup_announce">Follow-up: %1$s.</string>
-    <string name="sdui_open_followup_a11y">%1$s. Answer to the follow-up, edit text, %2$d characters of %3$d</string>
+    <plurals name="sdui_open_followup_a11y">
+        <item quantity="one">%1$s. Answer to the follow-up, edit text, %2$d character of %3$d</item>
+        <item quantity="other">%1$s. Answer to the follow-up, edit text, %2$d characters of %3$d</item>
+    </plurals>
     <string name="sdui_open_explained_title">Here is how it works</string>
     <string name="sdui_open_guided_caption">The answer came after a follow-up.</string>
     <string name="sdui_open_turn_label">Previous answer · %1$s</string>
@@ -216,7 +222,10 @@
     <string name="sdui_prediction_skipped">That is fine: we start from zero.</string>
     <string name="sdui_prediction_fixed_announce">Prediction locked in. The rest of the section is now visible.</string>
     <string name="sdui_prediction_skipped_announce">That is fine: we start from zero. The rest of the section is now visible.</string>
-    <string name="sdui_prediction_a11y">Prediction, edit text, %2$d characters out of %3$d</string>
+    <plurals name="sdui_prediction_a11y">
+        <item quantity="one">%1$s. Prediction, edit text, %2$d character out of %3$d</item>
+        <item quantity="other">%1$s. Prediction, edit text, %2$d characters out of %3$d</item>
+    </plurals>
     <!-- Diagnostic and assessment cards (assessment-lessons.md sections 3-5) -->
     <string name="sdui_type_problem">Problem</string>
     <string name="sdui_open_instruction_integrated">Solve the problem by writing the steps, not only the result.</string>

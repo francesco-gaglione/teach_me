@@ -198,7 +198,7 @@ private fun FollowUp(
                 maxChars = block.maxChars,
                 locked = false,
                 subject = plain(followUp),
-                descriptionRes = R.string.sdui_open_followup_a11y,
+                descriptionRes = R.plurals.sdui_open_followup_a11y,
                 showCounter = true,
                 onText = { text -> update { ExerciseReducers.setFollowUpDraft(it, text, block.maxChars) } },
                 // Tapping into the field with the keyboard open: the list brings the follow-up into the free part (S2.6).

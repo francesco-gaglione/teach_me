@@ -154,7 +154,7 @@ internal fun PredictionBlock(block: Prediction) {
                 maxChars = PredictionLogic.MAX_CHARS,
                 locked = !open,
                 subject = plain(block.prompt),
-                descriptionRes = R.string.sdui_prediction_a11y,
+                descriptionRes = R.plurals.sdui_prediction_a11y,
                 showCounter = open,
                 onText = { text -> update { PredictionLogic.setDraft(it, text) } },
                 minHeight = PREDICTION_MIN_HEIGHT,

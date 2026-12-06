@@ -62,7 +62,7 @@ internal fun LessonItemRow(
     onContinue: () -> Unit,
     onLockedTap: () -> Unit,
     /** The modifier of the row root from the lazy list (item animation); empty outside a list. */
-    rowModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val item = items[index]
     // A control row below the previous block takes 16 dp of the gap (lesson-audio.md section 1).
@@ -79,10 +79,10 @@ internal fun LessonItemRow(
         LessonItem.LateReopenNote -> LateReopenLine()
         is LessonItem.BlockItem ->
             Box(
-                rowModifier
+                modifier
                     .padding(top = blockTopPadding(items, index, audio))
                     .sectionReveal(ready.justRevealed == item.sectionIndex)
-                    .then(questionPane(ready, item))
+                    .questionPane(ready, item)
                     .then(
                         if (qualityFocusKey == item.key) {
                             Modifier.focusRequester(qualityFocus).focusable()
@@ -207,17 +207,17 @@ internal fun PdfLine(
 
 /** Each question of a diagnostic or an assessment is a group titled "Domanda k di N" (assessment-lessons.md section 8). */
 @Composable
-private fun questionPane(
+private fun Modifier.questionPane(
     ready: LessonUiState.Ready,
     item: LessonItem.BlockItem,
 ): Modifier {
-    if (!ready.paged || item.block !is com.teachme.sdui.model.OpenAnswer) return Modifier
+    if (!ready.paged || item.block !is com.teachme.sdui.model.OpenAnswer) return this
     val number =
         ready.sections.sections
             .getOrNull(item.sectionIndex)
-            ?.number ?: return Modifier
+            ?.number ?: return this
     val title = stringResource(R.string.lesson_subtitle_question, number, ready.sections.numberedCount)
-    return Modifier.semantics { paneTitle = title }
+    return semantics { paneTitle = title }
 }
 
 /** Fade + slide (at most 24 dp) of a freshly revealed section; instant with "reduce animations". */

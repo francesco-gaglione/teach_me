@@ -1,6 +1,8 @@
 package com.teachme.sdui.render
 
+import android.annotation.SuppressLint
 import android.content.res.Configuration
+import android.os.LocaleList
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -34,6 +36,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -177,7 +182,7 @@ internal fun OpenAnswerBlock(block: OpenAnswer) {
             maxChars = block.maxChars,
             locked = state.submitted,
             subject = question,
-            descriptionRes = R.string.sdui_answer_a11y,
+            descriptionRes = R.plurals.sdui_answer_a11y,
             showCounter = !state.submitted,
             onText = { text -> update { ExerciseReducers.setAnswer(it, text, block.maxChars) } },
             // The question steps of a diagnostic or assessment keep the field in the free part of the screen with the
@@ -256,7 +261,7 @@ internal fun AnswerInput(
     val count = field.value.text.length
     val nearLimit = count >= (maxChars * NEAR_LIMIT).toInt()
     val atLimit = count >= maxChars
-    val description = stringResource(descriptionRes, subject, count, maxChars)
+    val description = pluralStringResource(descriptionRes, count, subject, count, maxChars)
     Column(verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xxs)) {
         var focused by remember { mutableStateOf(false) }
         AnswerFrame(
@@ -518,8 +523,14 @@ private fun DiagnosticActions(
     onDontKnow: () -> Unit,
 ) {
     val reason = stringResource(R.string.sdui_open_reason)
+    val density = LocalDensity.current
+    val widthDp =
+        with(density) {
+            LocalWindowInfo.current.containerSize.width
+                .toDp()
+        }
     val stacked =
-        LocalConfiguration.current.screenWidthDp.dp < STACKED_BELOW ||
+        widthDp < STACKED_BELOW ||
             LocalDensity.current.fontScale >= STACKED_FONT_SCALE
     val send: @Composable (Modifier) -> Unit = { m ->
         TeachButton(
@@ -560,19 +571,23 @@ private fun DiagnosticActions(
 internal fun fixedAnswerLanguage(lang: String): String =
     if (lang.substringBefore('-').equals("it", ignoreCase = true)) "it" else "en"
 
-/** A string in the language of the Topic (the fixed "Non lo so." is sent as the learner's answer): it or en only, English otherwise. */
+/** A string in the language of the Topic (the fixed "Non lo so." is sent as the learner's answer): it or en only, English otherwise.
+ * Suppressed: the app is sideloaded (ADR 0001), not an App Bundle, so there are no language splits to download. */
+@SuppressLint("AppBundleLocaleChanges")
 @Composable
 private fun topicString(
     res: Int,
     lang: String,
 ): String {
     val context = LocalContext.current
-    return remember(res, lang, context) {
+    val configuration = LocalConfiguration.current
+    val resources = LocalResources.current
+    return remember(res, lang, context, configuration, resources) {
         runCatching {
-            val config = Configuration(context.resources.configuration)
-            config.setLocale(Locale.forLanguageTag(fixedAnswerLanguage(lang)))
-            context.createConfigurationContext(config).getString(res)
-        }.getOrElse { context.getString(res) }
+            val config = Configuration(configuration)
+            config.setLocales(LocaleList(Locale.forLanguageTag(fixedAnswerLanguage(lang))))
+            context.createConfigurationContext(config).resources.getString(res)
+        }.getOrElse { resources.getString(res) }
     }
 }
 
