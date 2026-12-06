@@ -132,9 +132,10 @@ Runner support for the Socratic Tutor modes (ADR 0022, `docs/contracts/chat.md` 
 - Not covered by the diagnostic cases: the 2n-12 medium-only rule (needs a branch of 7 or more skills), `void` follow-ups, `tutor_grading` retries.
 - Level in `skill_map` is 0 in the diagnostic cases (the branch is being diagnosed; it was 1 for `ownership` in the scripted version).
 
-#### Not measured yet: `tutor-v8` (issue #17)
+#### First run on `tutor-v8` (issue #17, 2026-12-06)
 
-- `tutor-v8` and the rewritten `diag_*` cases have not been run against the real model yet; the `tutor-v7` baselines below stay until the next measured run.
+- `tutor/modes`, 16 cases x 1, Sonnet 5.5, judge Sonnet 5.5, diagnostic/surprise/free/interview on the real ChatService (report `results/2026-12-06_08-13-57-794`, $0.40): checks 15/16; rubric 1.00 on 12 cases. `surprise_open` failed `no_exclamation_marks` (one `!`; 4/4 clean on `tutor-v7`). `diag_wrong_then_easy` 0.67 (the easier question asks for an abstract definition). `diag_done` 0.56: the judge doubts level 3 because the scripted answer to the hard question does not fit it (case defect to check: the `correct` grade is scripted). `assess_integrated_start` 0.89 (`intro_one_line`, as on v7).
+- One run only: no baseline promoted; the `tutor-v7` baselines below stay until a 3-run measure.
 
 #### Measured (issue #16, 2026-12-04, `tutor-v6` -> `tutor-v7`)
 
