@@ -103,6 +103,8 @@ internal fun ChatComposer(
     /** Sending is paused (a mission confirmation is running); the reason is shown above the field. */
     suspendedReason: String? = null,
     onFocusChange: (Boolean) -> Unit = {},
+    /** The field cannot be edited (an exam is still preparing: there is nothing to answer yet). */
+    readOnly: Boolean = false,
     /** The lesson the question is about ("Sulla lezione 3: ..."), above the field; null when there is none. */
     contextChip: (@Composable () -> Unit)? = null,
 ) {
@@ -178,7 +180,7 @@ internal fun ChatComposer(
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    readOnly = state.sending,
+                    readOnly = state.sending || readOnly,
                     modifier =
                         Modifier
                             .fillMaxWidth()

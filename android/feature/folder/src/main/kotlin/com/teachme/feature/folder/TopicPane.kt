@@ -205,6 +205,13 @@ fun TopicPane(
     var confirmedSignal by remember { mutableIntStateOf(0) }
     val prefsFocus = remember { FocusRequester() }
     val currentTab = state.tab ?: TopicTab.Chat
+    // The chat opens its Tutor session when it is first shown, never before the Topic is loaded and its tab resolved:
+    // `state.tab` is null until then, and `initialTab` is applied by an effect declared above this one.
+    LaunchedEffect(state.topic != null, state.tab) {
+        if (viewModel.state.value.let { it.topic != null && it.tab == TopicTab.Chat }) {
+            chatViewModel.enter(chatOpenedFrom(askedFromLesson = ask != null, talkToTutor = false))
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -383,7 +390,11 @@ fun TopicPane(
         nextStepViewModel.effects.collect { effect ->
             when (effect) {
                 is NextStepEffect.OpenLesson -> onOpenLesson(effect.lessonId)
-                NextStepEffect.OpenChat -> viewModel.selectTab(TopicTab.Chat)
+                is NextStepEffect.OpenChat -> {
+                    // The 201 already holds the session: the chat takes it as is, with no POST of its own.
+                    chatViewModel.enter(session = effect.session)
+                    viewModel.selectTab(TopicTab.Chat)
+                }
                 NextStepEffect.FollowJob -> lessonsViewModel.reload()
                 // The job goes into the lessons state: the card of the preparation shows at once.
                 is NextStepEffect.LessonStarted -> lessonsViewModel.onJobStarted(effect.job)
@@ -394,7 +405,10 @@ fun TopicPane(
                         toast.show(
                             resources.getString(R.string.next_step_toast_session_active),
                             resources.getString(R.string.next_step_toast_go_to_chat),
-                        ) { viewModel.selectTab(TopicTab.Chat) }
+                        ) {
+                            chatViewModel.resumeSession()
+                            viewModel.selectTab(TopicTab.Chat)
+                        }
                     }
                 NextStepEffect.AttemptPending ->
                     launch { toast.show(resources.getString(R.string.next_step_toast_attempt_pending)) }
@@ -539,7 +553,11 @@ fun TopicPane(
                     },
                     onOpenReview = { onOpenReview(topicId, state.title) },
                     onOpenSettings = { settingsOpen = true },
-                    onTalkToTutor = { viewModel.selectTab(TopicTab.Chat) },
+                    onTalkToTutor = {
+                        // A no-op when the chat was entered already (see chatOpenedFrom).
+                        chatViewModel.enter(chatOpenedFrom(askedFromLesson = ask != null, talkToTutor = true))
+                        viewModel.selectTab(TopicTab.Chat)
+                    },
                     // The introduction opens by itself the first time the card is drawn (topic-settings.md section 5).
                     onShown = { state.topic?.let(settingsViewModel::onNextStepCardShown) },
                 ),

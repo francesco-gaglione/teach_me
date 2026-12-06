@@ -90,6 +90,7 @@ internal fun List<ChatMessage>.applyEvent(event: ChatEvent): List<ChatMessage> =
         is ChatEvent.PreferenceSaved,
         is ChatEvent.PreferenceDeleted,
         is ChatEvent.JobUpdated,
+        is ChatEvent.SessionUpdated,
         -> this
     }
 

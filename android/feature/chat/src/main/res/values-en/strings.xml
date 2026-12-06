@@ -105,4 +105,46 @@
     </plurals>
     <string name="chat_lesson_back">Back to the lesson</string>
     <string name="chat_prefilled_announce">Question prefilled in the message field. Edit it and send it whenever you like.</string>
+
+    <!-- Exam sessions (chat design 14) -->
+    <string name="exam_chip_diagnosis">Diagnosis in progress</string>
+    <string name="exam_chip_branch">Branch check in progress</string>
+    <string name="exam_chip_final">Final check in progress</string>
+    <string name="exam_chip_branch_preparing">Preparing the branch check</string>
+    <string name="exam_chip_final_preparing">Preparing the final check</string>
+    <string name="exam_abandon">Abandon</string>
+    <string name="exam_abandon_loading">Abandoning…</string>
+    <string name="exam_abandon_description_diagnosis">Abandon the diagnosis</string>
+    <string name="exam_abandon_description_assessment">Abandon the check</string>
+    <string name="exam_preparing_title_final">Preparing the final check</string>
+    <string name="exam_preparing_title_branch">Preparing the branch check</string>
+    <string name="exam_preparing_body">It takes a moment. You can write as soon as it is ready.</string>
+    <string name="exam_reason_preparing">The check is being prepared. You can write as soon as it is ready.</string>
+    <string name="exam_failed_title">Preparation failed</string>
+    <string name="exam_failed_body">I could not prepare the check. You haven\'t lost anything: you can try again or abandon it.</string>
+    <string name="exam_retry">Try again</string>
+    <string name="exam_retry_loading">Trying again…</string>
+    <string name="exam_hint_title">Whenever you like, let\'s start</string>
+    <string name="exam_hint_body_diagnosis">Write a message, even just «I\'m ready»: the Tutor will ask the first question after yours.</string>
+    <string name="exam_hint_body_assessment">Write a message, even just «I\'m ready»: the Tutor will ask the first question after yours. Answer in your own words.</string>
+    <string name="exam_composer_hint_first">Write to start…</string>
+    <string name="exam_dialog_title_diagnosis">Abandon the diagnosis?</string>
+    <string name="exam_dialog_title_assessment">Abandon the check?</string>
+    <string name="exam_dialog_body_diagnosis">The answers you already gave stay recorded. The diagnosis is not applied, though: the next step stays the current one.</string>
+    <string name="exam_dialog_body_assessment">The answers you already gave stay recorded. The check is not passed, though. If you already got some answers wrong, you may have to wait before trying it again.</string>
+    <string name="exam_dialog_body_assessment_preparing">The check is not passed.</string>
+    <string name="exam_dialog_keep_diagnosis">Continue the diagnosis</string>
+    <string name="exam_dialog_keep_assessment">Continue the check</string>
+    <string name="exam_dialog_confirm_diagnosis">Abandon the diagnosis</string>
+    <string name="exam_dialog_confirm_assessment">Abandon the check</string>
+    <string name="exam_dialog_error_title">I could not abandon it.</string>
+    <string name="exam_dialog_error_body">Check the connection and try again.</string>
+    <string name="exam_toast_already_ended">The session had already ended.</string>
+    <string name="exam_toast_retry_failed">I could not try again. Check the connection.</string>
+    <string name="exam_ready_announce">The check is ready. Write to start.</string>
+    <string name="exam_ended_finished_diagnosis">The diagnosis is over.</string>
+    <string name="exam_ended_finished_assessment">The check is over.</string>
+    <string name="exam_ended_abandoned_diagnosis">You abandoned the diagnosis.</string>
+    <string name="exam_ended_abandoned_assessment">You abandoned the check.</string>
+    <string name="exam_ended_closed">The session was closed.</string>
 </resources>

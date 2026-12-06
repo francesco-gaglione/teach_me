@@ -83,12 +83,14 @@ class ChatViewModelTest {
     }
 
     private val keys = RecordingMonitor()
+    private val sessions = FakeTutorSessionRepository()
+    private val jobs = FakeJobsRepository()
 
     /** The device clock the budget wait is counted from: 2026-11-22 18:00 UTC. */
     private val nowMs = Instant.parse("2026-11-22T18:00:00Z").toEpochMilli()
 
     private fun vm(handle: SavedStateHandle = SavedStateHandle()) =
-        ChatViewModel("t1", repo, keys, handle, AppClock { nowMs })
+        ChatViewModel("t1", repo, sessions, jobs, keys, handle, AppClock { nowMs })
 
     private fun event(
         id: Long,

@@ -30,11 +30,12 @@ internal data class StartStepRequest(
     val via: String,
 )
 
-/** `202 {via: "lesson", job}` or `201 {via: "chat", session}`; the session body is not read. */
+/** `202 {via: "lesson", job}` or `201 {via: "chat", session}`. */
 @Serializable
 internal data class StartStepResponseDto(
     val via: String? = null,
     val job: JobDto? = null,
+    val session: TutorSessionDto? = null,
 )
 
 /** Unknown values in `via` are dropped; `default_via` counts only when it is one of them (section 9). */
@@ -56,7 +57,7 @@ internal fun NextStepDto.toModel(): NextStep {
 /** A body that is neither a lesson job nor a chat session is a malformed answer: the caller sees an unexpected failure. */
 internal fun StartStepResponseDto.toModel(): StartedStep =
     when {
-        via == "chat" -> StartedStep.Chat
+        via == "chat" && session != null -> StartedStep.Chat(session.toModel())
         job != null -> StartedStep.Lesson(job.toModel())
         else -> error("start answered neither a job nor a session")
     }

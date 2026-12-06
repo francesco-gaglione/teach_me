@@ -29,6 +29,9 @@ abstract class NetworkBindingsModule {
     abstract fun bindChatApi(impl: KtorChatApi): ChatApi
 
     @Binds
+    abstract fun bindTutorSessionApi(impl: KtorTutorSessionApi): TutorSessionApi
+
+    @Binds
     abstract fun bindMissionApi(impl: KtorMissionApi): MissionApi
 
     @Binds

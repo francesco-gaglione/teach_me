@@ -137,11 +137,17 @@ class KtorNextStepApiTest {
         }
 
     @Test
-    fun `start on a chat step reads the session without keeping it`() =
+    fun `start on a chat step carries the returned session`() =
         runBlocking {
-            val r = api("""{"via":"chat","session":{"id":"S1","mode":"surprise"}}""", HttpStatusCode.Created)
+            val r =
+                api(
+                    """{"via":"chat","session":{"id":"S1","topic_id":"T1","created_at":"2026-12-01T10:00:00Z","mode":"surprise","opened_from":"next_step","status":"active"}}""",
+                    HttpStatusCode.Created,
+                )
             val started = (r.api.start("T1", NextStepKind.Recheck, null, StepVia.Chat) as ApiResult.Success).value
-            assertEquals(StartedStep.Chat, started)
+            val session = (started as StartedStep.Chat).session
+            assertEquals("S1", session.id)
+            assertEquals(com.teachme.core.model.TutorSessionMode.Surprise, session.mode)
             assertEquals("""{"kind":"recheck","via":"chat"}""", r.bodies.single())
         }
 

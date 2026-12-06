@@ -197,15 +197,15 @@ class NextStepViewModelTest {
         }
 
     @Test
-    fun `a chat answer opens the chat tab`() =
+    fun `a chat answer opens the chat tab and hands over the session it opened`() =
         runTest {
-            steps.started = ApiResult.Success(StartedStep.Chat)
+            steps.started = ApiResult.Success(StartedStep.Chat(chatSession()))
             val vm = vm()
             vm.setVisible(true)
             runCurrent()
             vm.start(StepVia.Chat)
             runCurrent()
-            assertEquals(NextStepEffect.OpenChat, vm.effects.first())
+            assertEquals(NextStepEffect.OpenChat(chatSession()), vm.effects.first())
             vm.viewModelScope.cancel()
         }
 

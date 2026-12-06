@@ -114,6 +114,8 @@
     <string name="llmkey_fail_research_reassure">The mission is safe.</string>
     <string name="llmkey_fail_generate_action">write the lesson</string>
     <string name="llmkey_fail_generate_reassure">You haven\'t lost anything.</string>
+    <string name="llmkey_fail_assessment_action">prepare the check</string>
+    <string name="llmkey_fail_assessment_reassure">You haven\'t lost anything.</string>
     <string name="llmkey_fail_complete_action">close the lesson</string>
     <string name="llmkey_fail_complete_reassure">The lesson is complete and your answers are safe.</string>
 

@@ -7,6 +7,7 @@ import com.teachme.core.model.FolderRepository
 import com.teachme.core.model.Topic
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicRepository
+import com.teachme.core.model.TutorSessionRepository
 import com.teachme.core.model.TutoringMode
 import com.teachme.core.network.FolderApi
 import com.teachme.core.network.TopicApi
@@ -76,6 +77,9 @@ abstract class RepositoryBindingsModule {
 
     @Binds
     abstract fun bindChatRepository(impl: DefaultChatRepository): ChatRepository
+
+    @Binds
+    abstract fun bindTutorSessionRepository(impl: DefaultTutorSessionRepository): TutorSessionRepository
 
     @Binds
     abstract fun bindMissionRepository(impl: DefaultMissionRepository): com.teachme.core.model.MissionRepository

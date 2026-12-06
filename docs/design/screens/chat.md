@@ -500,3 +500,131 @@ Il Tutor non genera blocchi SDUI ma **testo markdown** per questo schermo. Per r
 - Riprova fallito per rete: toast "Non sono riuscito a riprovare. Controlla la connessione." (il messaggio resta `failed` con il suo pannello).
 - Lo stream si considera caduto dopo 45 s senza dati né ping (3 heartbeat persi) e si riconnette: per l'utente vale lo stato "Connessione persa. Riconnetto…".
 - Il messaggio dell'utente non è selezionabile: la pressione lunga apre "Copia". I link si aprono con il browser di sistema.
+
+## 14. Tutor sessions: exam indicator, abandon, resume
+
+> Contract: `chat.md` §1, §3 (`session_updated`), §6.1; `skills.md` §10-11; `jobs.md` §3. Tablet landscape (column 600 dp) first; compact differs only where stated. Strings in Italian are final.
+
+### 14.1 When it appears (and when nothing changes)
+
+Only for a session with `mode` `diagnostic` or `assessment` (`assessment_kind` `branch` or `final`) and `status` `preparing` or `active`. For `surprise` (plain or from a recheck), `interview`, `free`, `finished`, `abandoned`, or no session: **nothing** is drawn and the chat is exactly as in §2-§13 (no-cue rule, `next-step.md` §1: a surprise check must not be recognisable). No placeholder, no spacing reserved for the strip.
+
+### 14.2 `ExamSessionBar` (indicator + abandon)
+
+```
+Expanded, inside the 600 dp column, pinned above the message list (does not scroll):
+┌──────────────────────────────────────────────────────┐
+│ ( i  Diagnosi in corso )                  [Abbandona] │  48 dp row, 12 dp below the tab row
+└──────────────────────────────────────────────────────┘
+Compact: same row, margins 16 dp. Font > 1.3x or no room: chip above, button below, full width.
+```
+
+- Chip: `StatusChip` variant `info` (base-components §5: icon + `ui.labelS`, not interactive). No fill for the row: the strip is the chip plus the button on `bg`.
+- Button: text `Button` (base-components §1), label «Abbandona», 48 dp, `inkSoft` label; not danger red (abandoning is allowed, not a fault). It is the **only** entry point to abandon (no item in the ⋮ menu).
+- Chip text by session:
+
+| Session | Chip |
+|---|---|
+| `diagnostic` | «Diagnosi in corso» |
+| `assessment` + `branch` | «Verifica del ramo in corso» |
+| `assessment` + `final` | «Verifica finale in corso» |
+| `preparing` (any assessment) | «Preparo la verifica finale» / «Preparo la verifica del ramo» |
+
+- Never: remaining questions, counter, progress bar, skill names, `branch_key` name, level changes. The branch name is not shown either (the contract gives only the key; resolving it adds nothing to the decision).
+- Height < 480 dp usable (keyboard open): the strip scrolls away with TopBar and chip (§2); it returns on scroll to top.
+- Change of state animates with `feedbackAppear` 200 ms; removal fades in 100 ms; with "reduce animations" it is instant. The strip is outside the list, so its appearance or removal never moves the scroll position of the messages.
+
+### 14.3 States
+
+| State | Strip | Slot at the end of the list (`SessionNotice`) | Composer |
+|---|---|---|---|
+| `active`, no message with this `session_id` yet | chip + Abandon | hint (14.4) | normal; placeholder «Scrivi per cominciare…» |
+| `active`, with messages | chip + Abandon | — | normal (§8, §6.3) |
+| `preparing`, job `queued`/`running` | chip «Preparo…» + Abandon | `StatusPanel progress`: title «Preparo la verifica finale», body «Ci vuole un momento. Potrai scrivere appena è pronta.» | **disabled**: field read-only, Send disabled, reason row (icon `clock`) «La verifica si sta preparando. Potrai scrivere appena è pronta.» No draft: there is nothing to answer yet |
+| `preparing`, job `failed` | chip «Preparo…» + Abandon | `StatusPanel danger` «Preparazione non riuscita», body «Non sono riuscito a preparare la verifica. Non hai perso niente: puoi riprovare o abbandonarla.» + `Button` secondary «Riprova» (icon `rotate-ccw`) | disabled, same reason row |
+| retry in flight | unchanged | button «Riprovo…» (loading), panel stays | disabled |
+| abandon in flight | Abandon in loading «Abbandono…» (also inside the dialog, 14.5) | unchanged | unchanged |
+| ending (`finished`/`abandoned` received) | fades out | hint/panel removed | normal |
+
+- The slot is the **last item of the list** (like the typing indicator), column width, 12 dp from the last message, 48 dp from the top when the list is empty. It is not a `ChatMessage`: not copyable, no «Tutor» label. When it is the only item, the list is aligned at the top (as §9.1); with history the list scrolls to it once on appearance, only if it was at the bottom (§7).
+- **Preparation job**: the session has no job id. Find the job as in `jobs.md` §3: first of `GET /topics/{id}/jobs` with `kind = assessment_preparation`; then follow `job_updated`. No job in the list yet is treated as running. `session_updated` to `active` ends the preparing state (the job result is `null`: do not wait for it).
+- **Riprova**: `POST /topics/{id}/jobs/{job_id}/retry` → `202`: the panel becomes progress again. `409 conflict`: silent refetch of jobs and of `GET .../current`, then render what they say. `409 llm_key_missing` / `502 llm_key_rejected` / `502 llm_credit_exhausted` (also as the failed job's `error.code`): the `LlmKeyNotice` of `../llm-key.md` in the same slot, instead of the danger panel; network error: Toast «Non sono riuscito a riprovare. Controlla la connessione.»
+- Preparing ends in 24 h at most (backend abandon): treat as 14.6.
+
+### 14.4 First turn: the person writes first
+
+The Tutor speaks only after the person's first message; the app sends nothing by itself. For an `active` exam session with no message of its `session_id`, the slot shows:
+
+```
+Diagnosi:        title ui.title3  «Quando vuoi, cominciamo»
+                 body  ui.bodyL   «Scrivi un messaggio, anche solo «Sono pronto»: il Tutor farà la prima domanda dopo il tuo.»
+Verifica:        same title, body «Scrivi un messaggio, anche solo «Sono pronto»: il Tutor farà la prima domanda dopo il tuo. Rispondi con parole tue.»
+```
+
+- Plain text on `bg`, `ink`, no panel, no suggestion chips (a ready-made reply is not needed, and a chip would invite a prepared answer). It disappears (100 ms) at the first message of the session, never returns.
+- Focus as §9.1: physical keyboard focuses the composer on open; virtual keyboard is not opened.
+- The same text is the TalkBack hint: the composer's `stateDescription` stays empty; the slot is read in list order, just before the field.
+- Preparing to active: Polite announcement «La verifica è pronta. Scrivi per cominciare.» (once per session).
+
+### 14.5 Abandon flow
+
+1. Tap «Abbandona» → `ConfirmDialog` (base-components §8, §11: 480 dp centred on the window on expanded). Initial focus on the safe action. Labels are verbs, not «Annulla»/«Sì». Confirm is a primary `Button`, not destructive red (nothing is deleted).
+
+| | Diagnosi | Verifica (ramo or final) |
+|---|---|---|
+| Title | «Abbandonare la diagnosi?» | «Abbandonare la verifica?» |
+| Body | «Le risposte già date restano registrate. La diagnosi però non viene applicata: il passo successivo resta quello di adesso.» | «Le risposte già date restano registrate. La verifica però non risulta superata. Se hai già sbagliato qualche risposta, prima di riprovarla può servire un'attesa.» |
+| Safe action | «Continua la diagnosi» | «Continua la verifica» |
+| Confirm | «Abbandona la diagnosi» | «Abbandona la verifica» |
+
+   Same text in `preparing` (for a verifica no answers exist: use only «La verifica non risulta superata.»; drop the «risposte» and «attesa» sentences).
+2. Confirm → `POST /topics/{id}/tutor-sessions/{session_id}/abandon`. In flight (base-components §8): confirm «Abbandono…» loading, the other action disabled, scrim and Back ignored.
+3. `200`: dialog closes, the returned session (`abandoned`) is applied at once, the strip and slot disappear (14.6). The later `session_updated` is idempotent (no second announcement).
+4. Errors (the dialog stays open, `StatusPanel danger` above the actions, confirm active again):
+   - network / `5xx`: «Non sono riuscito ad abbandonare. Controlla la connessione e riprova.»
+   - `409 conflict` or `404`: not an error for the person. Close the dialog, `GET .../current`: `404` or another session decides what is drawn; Toast «La sessione era già conclusa.» if none. Topic `404`: §9.7.
+   - `401`: login (`login.md`).
+5. The composer keeps its draft. After the abandon the chat is a normal chat; the app does not open another session by itself (it does at the next opening of the chat).
+
+### 14.6 Resume and end
+
+- On opening the chat the app opens the session (`POST .../tutor-sessions`, `200` for an open exam session) and draws the strip from the answer: **no dialog, no «bentornato»**. On `resync_required` and on SSE reconnection, refetch `GET .../current`: `404` means no strip.
+- `session_updated` with `finished` or `abandoned` (or `404` from `current`): remove strip and slot; the `result` is **not** shown. One Polite announcement, once per session id and status:
+
+| Event | Announcement |
+|---|---|
+| `finished`, diagnostic | «La diagnosi è terminata.» |
+| `finished`, assessment | «La verifica è terminata.» |
+| `abandoned` by the person | «Hai abbandonato la diagnosi.» / «Hai abbandonato la verifica.» |
+| `abandoned` by someone else or after 24 h | «La sessione è stata chiusa.» |
+
+- A `failed` Tutor message does not change the session (`chat.md` §6.6): the strip stays; `Riprova` of §9.2 works as usual.
+
+### 14.7 Accessibility
+
+- Order (extends §11): TopBar → status chip → tab row → **strip (chip, then «Abbandona»)** → list (the slot is its last node) → reason row → field → Send → context pane.
+- Chip: text read as «Diagnosi in corso» (the icon `contentDescription = null`). Button: `contentDescription` «Abbandona la diagnosi» / «Abbandona la verifica», `Role.Button`. In flight: `stateDescription = "In corso"`.
+- Live regions, all Polite and once: the preparing panel when it appears, the failure panel, the announcements of 14.4 and 14.6. They use the persistent invisible node of §11. Never Assertive.
+- Dialog: `paneTitle` = title; focus trapped. On dismiss (or a failed abandon) focus returns to «Abbandona». On success the button is gone: TalkBack focus moves to the TopBar title (stable anchor; this is the one exception to «focus is never moved» of §11, justified because the focused node was removed); physical-keyboard focus goes to the composer.
+- Not colour alone: icon + words in every state. Contrast: `info`/`infoSoft`, `danger`/`dangerSoft` from design-system §2.4; no new pair.
+- Font 200%: strip in column, labels wrap, never truncated; panels and the dialog actions in column (>1.3x). Targets 48 dp.
+
+### 14.8 Avoid
+
+- Any signal on non-exam sessions (see 14.1), including a neutral «Sessione libera».
+- Counters, «domanda 2 di 5», progress bars, percentages, skill or level names, «ultima domanda».
+- Red or alarm colour for Abandon; «Sei sicuro?»; guilt («perderai tutto»): the text states consequences only.
+- A message sent by the app to start the exam; suggestion chips in the exam hint.
+- A dialog on resume; showing `result` (out of scope).
+- Promising what the contract does not: no «potrai rifarla subito», no cooldown length.
+
+### 14.9 Constants (code)
+
+`ExamBarMinHeight = 48.dp` · `ExamBarTopGap = 12.dp` · `SessionNoticeTopGap = 48.dp` (empty list) · `SessionNoticeGap = 12.dp` · `PreparationJobKind = "assessment_preparation"` · `ExamBarFadeMs = 100`. No new tokens, no new icons (`info`, `clock`, `rotate-ccw` exist).
+
+### 14.10 Open (for the tech lead)
+
+1. **Cooldown copy.** Contract §6.1: an abandoned assessment does not start the cooldown only if it had no wrong answers, so with wrong answers it may. The dialog hedges («può servire un'attesa»). If the backend never starts it, drop that sentence.
+2. **Job lookup.** `TutorSession` has no `job_id`: the app finds the job in `GET .../jobs`. Adding `preparation_job_id` to the session would remove the lookup.
+3. **Send while preparing.** The contract does not say what `POST messages` answers on a `preparing` session; the design disables the composer, the backend should still reject it.
+4. **Abandon in `preparing` without a job failure** works per contract; confirm that the active job is cancelled or ignored.

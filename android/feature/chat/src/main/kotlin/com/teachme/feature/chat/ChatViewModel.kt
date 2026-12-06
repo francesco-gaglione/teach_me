@@ -12,13 +12,21 @@ import com.teachme.core.model.ChatMessageStatus
 import com.teachme.core.model.ChatRepository
 import com.teachme.core.model.ChatRole
 import com.teachme.core.model.ChatStreamSignal
+import com.teachme.core.model.JobStatus
 import com.teachme.core.model.KeyNotice
 import com.teachme.core.model.KeyNoticeSource
+import com.teachme.core.model.LessonRepository
 import com.teachme.core.model.LlmKeyMonitor
 import com.teachme.core.model.LlmKeyVariant
 import com.teachme.core.model.LoadError
+import com.teachme.core.model.SessionOpenedFrom
 import com.teachme.core.model.Topic
+import com.teachme.core.model.TopicJob
+import com.teachme.core.model.TutorSession
+import com.teachme.core.model.TutorSessionRepository
+import com.teachme.core.model.TutorSessionStatus
 import com.teachme.core.model.budgetResetInstant
+import com.teachme.core.model.llmKeyVariant
 import com.teachme.core.model.toLoadError
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -49,6 +57,8 @@ internal const val RECONNECT_HINT_MS = 30_000L
 private const val MAX_IMMEDIATE_RESYNCS = 3
 private const val MISSION_EVENT_BUFFER = 64
 private const val SAVED_LAST_EVENT_ID = "last_event_id"
+
+private const val SAVED_SESSION_OPENED = "tutor_session_opened"
 private val HEALTHY_STREAM = 15.seconds
 
 /** Reconnection delays of the contract (chat.md section 4): 1, 2, 5, then every 10 seconds. */
@@ -124,7 +134,18 @@ data class ChatUiState(
     /** Last Topic received on the stream; the Topic screen mirrors it into its title and chip. */
     val topic: Topic? = null,
     val announcement: Announcement? = null,
+    /** The open Tutor session of the Topic (any mode), or null. The UI reads [exam]. */
+    val session: TutorSession? = null,
+    /** The `assessment_preparation` job of a preparing [session], once found (chat.md 14.3). */
+    val preparationJob: TopicJob? = null,
+    val abandoning: Boolean = false,
+    val examRetrying: Boolean = false,
+    /** The last "Riprova" of the preparation was refused for the LLM key. */
+    val examKeyVariant: LlmKeyVariant? = null,
 ) {
+    /** Exam strip, slot and composer state (chat.md section 14); null unless the session is an open exam. */
+    val exam: ExamSessionUi? get() = examSessionUi(this)
+
     /** A turn is running when an assistant message is still streaming (contract: one per Topic). */
     val turnInProgress: Boolean
         get() = messages.any { it.role == ChatRole.Assistant && it.status == ChatMessageStatus.Streaming }
@@ -153,6 +174,26 @@ sealed interface ChatEffect {
 
     /** Retry could not reach the backend. */
     data object RetryFailedToast : ChatEffect
+
+    /** An exam session ended (once per session and status): the one polite TalkBack announcement of chat.md 14.6. */
+    data class ExamEnded(
+        val kind: ExamKind,
+        val reason: ExamEndReason,
+    ) : ChatEffect
+
+    /** A preparing exam became active (once per session): announce "La verifica è pronta" (chat.md 14.4). */
+    data class ExamReady(
+        val kind: ExamKind,
+    ) : ChatEffect
+
+    /** Abandon could not reach the backend: the dialog stays open with its error panel (chat.md 14.5). */
+    data object ExamAbandonFailed : ChatEffect
+
+    /** Abandon met 409/404: nothing to abandon any more. Toast "La sessione era già conclusa." */
+    data object ExamAlreadyEnded : ChatEffect
+
+    /** Retry of the preparation could not reach the backend: Toast (chat.md 14.3). */
+    data object ExamRetryFailedToast : ChatEffect
 }
 
 @HiltViewModel(assistedFactory = ChatViewModel.Factory::class)
@@ -161,6 +202,8 @@ class ChatViewModel
     constructor(
         @Assisted private val topicId: String,
         private val chat: ChatRepository,
+        private val tutorSessions: TutorSessionRepository,
+        private val jobs: LessonRepository,
         private val llmKey: LlmKeyMonitor,
         private val savedState: SavedStateHandle,
         private val clock: AppClock = AppClock { System.currentTimeMillis() },
@@ -220,6 +263,13 @@ class ChatViewModel
 
         /** The screen became visible: load the history and open the stream (stream first, REST after). */
         fun onStart() {
+            // Back in the foreground: the session may have ended or changed while the stream was closed.
+            if (sessionEntered) {
+                refreshSession()
+            } else {
+                // The open of the Tutor session failed while offline: try again now that the screen is back.
+                reopenFrom?.let { enter(it) }
+            }
             if (sessionJob?.isActive == true) {
                 // Back after a sign-in over this screen (login.md): the same user is back, so it reloads by itself, with no
                 // "Riprova ora".
@@ -322,6 +372,7 @@ class ChatViewModel
                     }
                     if (resync) {
                         needsSnapshot = true
+                        refreshSession()
                         // A few immediate repeats are fine; a server that keeps asking is not hammered.
                         if (++resyncs <= MAX_IMMEDIATE_RESYNCS) continue
                     } else {
@@ -380,8 +431,12 @@ class ChatViewModel
                 is ChatEvent.MissionConfirmed,
                 is ChatEvent.PreferenceSaved,
                 is ChatEvent.PreferenceDeleted,
-                is ChatEvent.JobUpdated,
                 -> _missionEvents.tryEmit(event)
+                is ChatEvent.JobUpdated -> {
+                    _missionEvents.tryEmit(event)
+                    onPreparationJob(event.job)
+                }
+                is ChatEvent.SessionUpdated -> applySession(event.session)
                 is ChatEvent.TopicUpdated -> _state.update { it.copy(topic = event.topic) }
                 else ->
                     _state.update { s ->
@@ -649,6 +704,297 @@ class ChatViewModel
             val result = chat.listMessages(topicId, null)
             if (result is ApiResult.Success) {
                 _state.update { it.copy(messages = it.messages.upsertAll(result.value.items)) }
+            }
+        }
+
+        // --- Tutor sessions (chat.md section 6.1, design chat.md section 14) ---
+
+        private var sessionEntered = false
+        private var syncJob: Job? = null
+
+        /** Bumped whenever a session is applied or cleared: a read that started before it is stale and dropped. */
+        private var sessionVersion = 0
+
+        /** Set when the open failed with nothing known about the session: the next entry or start POSTs again. */
+        private var reopenFrom: SessionOpenedFrom? = null
+        private var jobsJob: Job? = null
+        private var abandonedByUser = HashSet<String>()
+        private val announced = HashSet<String>()
+
+        /**
+         * Entry of the chat: opens the Tutor session (`POST /topics/{id}/tutor-sessions`) exactly once per entry. Call it
+         * when the chat is shown; calling it again (recomposition, rotation) does nothing, and the fact is kept in the
+         * SavedStateHandle so a process-death restore reads `current` instead of opening again.
+         *
+         * [openedFrom] defaults to topic;
+         * `next_step` is never sent (the backend refuses it). [session] is a session the caller already holds (entry from
+         * `next-step/start` with `via = chat`): it is used as is, with no POST.
+         */
+        fun enter(
+            openedFrom: SessionOpenedFrom? = null,
+            session: TutorSession? = null,
+        ) {
+            if (session != null) {
+                // A session in hand wins even after an earlier entry (Chat tab visited, then a diagnosis started from
+                // the Lessons tab): it is applied as is, and a read still in flight must not overwrite it.
+                sessionEntered = true
+                savedState[SAVED_SESSION_OPENED] = true
+                syncJob?.cancel()
+                applySession(session)
+                return
+            }
+            if (sessionEntered) return
+            reopenFrom = null
+            sessionEntered = true
+            val alreadyOpened = savedState.get<Boolean>(SAVED_SESSION_OPENED) == true
+            savedState[SAVED_SESSION_OPENED] = true
+            when {
+                alreadyOpened -> refreshSession()
+                else -> {
+                    val from =
+                        openedFrom?.takeIf {
+                            it == SessionOpenedFrom.AskAgent || it == SessionOpenedFrom.TalkToTutor
+                        } ?: SessionOpenedFrom.Topic
+                    syncJob =
+                        viewModelScope.launch {
+                            when (val result = tutorSessions.open(topicId, from)) {
+                                is ApiResult.Success -> applySession(result.value.session)
+                                // Not possible or failed: the session may exist anyway, read it.
+                                is ApiResult.Failure ->
+                                    if (!readCurrent() && result.failure !is ApiFailure.Validation) {
+                                        // Nothing is known (offline): forget the entry so the next one POSTs again.
+                                        sessionEntered = false
+                                        savedState[SAVED_SESSION_OPENED] = false
+                                        reopenFrom = from
+                                    }
+                            }
+                        }
+                }
+            }
+        }
+
+        /**
+         * The person is sent to the chat because a session is known to be open (409 session_active of next-step/start):
+         * a normal entry when the chat was not entered yet (POST answers 200 with the open session), otherwise a read of
+         * `GET current`, because the session may have been opened elsewhere since.
+         */
+        fun resumeSession() {
+            if (sessionEntered) refreshSession(supersede = true) else enter(SessionOpenedFrom.Topic)
+        }
+
+        /** Reads `GET current` to refresh the session (resume, resync, foreground). `404` clears it. */
+        private fun refreshSession(supersede: Boolean = false) {
+            if (syncJob?.isActive == true) {
+                if (!supersede) return
+                syncJob?.cancel()
+            }
+            syncJob = viewModelScope.launch { readCurrent() }
+        }
+
+        /** Reads and applies `current`; false when the read failed. An answer older than a newer state is dropped. */
+        private suspend fun readCurrent(): Boolean {
+            val version = sessionVersion
+            return when (val result = tutorSessions.current(topicId)) {
+                is ApiResult.Success -> {
+                    if (version == sessionVersion) {
+                        val current = result.value
+                        if (current == null) clearSession(ExamEndReason.Closed) else applySession(current)
+                    }
+                    true
+                }
+                is ApiResult.Failure -> false // keep what is shown; the next resync tries again
+            }
+        }
+
+        /** Applies a session received from open, current, abandon or `session_updated`. */
+        private fun applySession(incoming: TutorSession) {
+            sessionVersion++
+            val held = _state.value.session
+            if (incoming.isClosed) {
+                // An old session closing must not clear the one that replaced it.
+                if (held != null && held.id != incoming.id) return
+                val reason =
+                    when {
+                        incoming.status == TutorSessionStatus.Finished -> ExamEndReason.Finished
+                        incoming.id in abandonedByUser || _state.value.abandoning -> ExamEndReason.AbandonedByUser
+                        else -> ExamEndReason.Closed
+                    }
+                clearSession(reason, incoming)
+                return
+            }
+            _state.update {
+                val sameSession = it.session?.id == incoming.id
+                it.copy(
+                    session = incoming,
+                    preparationJob =
+                        if (sameSession &&
+                            incoming.status == TutorSessionStatus.Preparing
+                        ) {
+                            it.preparationJob
+                        } else {
+                            null
+                        },
+                    examKeyVariant = if (sameSession) it.examKeyVariant else null,
+                )
+            }
+            if (held?.id == incoming.id &&
+                held.status == TutorSessionStatus.Preparing &&
+                incoming.status == TutorSessionStatus.Active
+            ) {
+                incoming.examKind()?.let { kind ->
+                    if (announced.add("${incoming.id}:ready")) effectChannel.trySend(ChatEffect.ExamReady(kind))
+                }
+            }
+            if (incoming.status == TutorSessionStatus.Preparing && incoming.isOpenExam) loadPreparationJob()
+        }
+
+        /**
+         * Drops the session. When it was an exam (or [closed] says it was) the single announcement is emitted, once per
+         * session id and status.
+         */
+        private fun clearSession(
+            reason: ExamEndReason?,
+            closed: TutorSession? = null,
+        ) {
+            sessionVersion++
+            val prior = _state.value.session
+            val ended = closed ?: prior?.takeIf { it.isOpenExam }
+            val kind = ended?.examKind()
+            _state.update {
+                it.copy(
+                    session = null,
+                    preparationJob = null,
+                    abandoning = false,
+                    examRetrying = false,
+                    examKeyVariant = null,
+                )
+            }
+            if (reason != null && kind != null && ended != null && announced.add(ended.id)) {
+                effectChannel.trySend(ChatEffect.ExamEnded(kind, reason))
+            }
+        }
+
+        /** "Abbandona" confirmed. Never sent twice at once. */
+        fun abandonExam() {
+            val s = _state.value
+            val session = s.session?.takeIf { it.isOpenExam } ?: return
+            if (s.abandoning) return
+            _state.update { it.copy(abandoning = true) }
+            viewModelScope.launch {
+                when (val result = tutorSessions.abandon(topicId, session.id)) {
+                    is ApiResult.Success -> {
+                        abandonedByUser += session.id
+                        val done =
+                            if (result.value.isClosed) {
+                                result.value
+                            } else {
+                                result.value.copy(
+                                    status = TutorSessionStatus.Abandoned,
+                                )
+                            }
+                        _state.update { it.copy(abandoning = false) }
+                        applySession(done)
+                    }
+                    is ApiResult.Failure ->
+                        when (result.failure) {
+                            ApiFailure.Conflict, ApiFailure.NotFound -> {
+                                // Already over: not an error for the person. `current` decides what is drawn.
+                                val read = tutorSessions.current(topicId)
+                                if (read !is ApiResult.Success) {
+                                    // Cannot tell what is true: keep the session, the person may try again.
+                                    _state.update { it.copy(abandoning = false) }
+                                    effectChannel.send(ChatEffect.ExamAbandonFailed)
+                                    return@launch
+                                }
+                                val current = read.value
+                                clearSession(null)
+                                if (current !=
+                                    null
+                                ) {
+                                    applySession(current)
+                                } else {
+                                    effectChannel.send(ChatEffect.ExamAlreadyEnded)
+                                }
+                            }
+                            ApiFailure.Unauthorized -> _state.update { it.copy(abandoning = false) }
+                            else -> {
+                                _state.update { it.copy(abandoning = false) }
+                                effectChannel.send(ChatEffect.ExamAbandonFailed)
+                            }
+                        }
+                }
+            }
+        }
+
+        /** Finds the preparation job of a preparing session: the first `assessment_preparation` of `GET .../jobs`. */
+        private fun loadPreparationJob() {
+            if (jobsJob?.isActive == true) return
+            jobsJob =
+                viewModelScope.launch {
+                    val list = (jobs.listJobs(topicId) as? ApiResult.Success)?.value ?: return@launch
+                    val job = list.firstOrNull { it.kind == PREPARATION_JOB_KIND }
+                    // No job in the list yet counts as running.
+                    if (job !=
+                        null
+                    ) {
+                        _state.update {
+                            if (it.session?.status ==
+                                TutorSessionStatus.Preparing
+                            ) {
+                                it.copy(preparationJob = job)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                }
+        }
+
+        private fun onPreparationJob(job: TopicJob) {
+            if (job.kind != PREPARATION_JOB_KIND || job.topicId != topicId) return
+            _state.update {
+                if (it.session?.status != TutorSessionStatus.Preparing) {
+                    it
+                } else {
+                    it.copy(
+                        preparationJob = job,
+                        examKeyVariant = if (job.status == JobStatus.Failed) it.examKeyVariant else null,
+                    )
+                }
+            }
+        }
+
+        /** "Riprova" of a failed preparation (chat.md 14.3): `POST /topics/{id}/jobs/{job_id}/retry`. */
+        fun retryPreparation() {
+            val s = _state.value
+            val job = s.preparationJob ?: return
+            if (s.exam?.status != ExamStatus.PreparingFailed || s.examRetrying) return
+            _state.update { it.copy(examRetrying = true, examKeyVariant = null) }
+            viewModelScope.launch {
+                when (val result = jobs.retryJob(topicId, job.id)) {
+                    is ApiResult.Success ->
+                        _state.update {
+                            it.copy(
+                                examRetrying = false,
+                                preparationJob = result.value,
+                                examKeyVariant = null,
+                            )
+                        }
+                    is ApiResult.Failure -> {
+                        val variant = result.failure.llmKeyVariant()
+                        _state.update { it.copy(examRetrying = false, examKeyVariant = variant) }
+                        when {
+                            variant != null -> Unit
+                            result.failure == ApiFailure.Conflict || result.failure == ApiFailure.NotFound -> {
+                                // The job or the session moved on: read both again and draw what they say.
+                                loadPreparationJob()
+                                refreshSession()
+                            }
+                            result.failure == ApiFailure.Unauthorized -> Unit
+                            else -> effectChannel.send(ChatEffect.ExamRetryFailedToast)
+                        }
+                    }
+                }
             }
         }
     }
