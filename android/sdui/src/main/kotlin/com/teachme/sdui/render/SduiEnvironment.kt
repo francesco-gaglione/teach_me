@@ -2,6 +2,7 @@ package com.teachme.sdui.render
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.teachme.core.model.LessonKind
 import com.teachme.core.model.LlmKeyVariant
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.model.LessonDocument
@@ -74,6 +75,20 @@ class SduiEnvironment(
      * "it" until the host knows better.
      */
     val contentLanguage: String = DEFAULT_CONTENT_LANGUAGE,
+    /**
+     * The lesson has `tutoring_mode = socratic`: a practice `open_answer` asks follow-up questions (open_answer.md section
+     * S2). False for a standard lesson, a lesson without the field and a sample: they behave as they always did.
+     */
+    val socratic: Boolean = false,
+    /** `Lesson.kind`: a diagnostic or assessment lesson has its own cards (assessment-lessons.md); [LessonKind.Lesson] otherwise. */
+    val kind: LessonKind = LessonKind.Lesson,
+    /**
+     * An assessment lesson holds every verdict and feedback until its last question is sent (assessment-lessons.md
+     * section 4): the cards of the answered questions show one saved line instead of a panel.
+     */
+    val assessmentHeld: Boolean = false,
+    /** Where the open answers sit on screen, for the scroll of the lesson list (open_answer.md S2.6). */
+    val anchors: LoopAnchors = LoopAnchors(),
 ) {
     /** True while keyboard focus is inside an exercise card: Ctrl+Enter then belongs to the exercise. */
     var focusInExercise: Boolean = false

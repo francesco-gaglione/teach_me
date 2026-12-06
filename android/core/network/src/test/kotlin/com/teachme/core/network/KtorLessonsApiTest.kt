@@ -1,5 +1,6 @@
 package com.teachme.core.network
 
+import com.teachme.core.model.ATTEMPT_PENDING_CODE
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AttemptOutcome
@@ -277,6 +278,31 @@ class KtorLessonsApiTest {
                 }
             val failure = (invalid.submitAttempts(lessonId, one) as ApiResult.Failure).failure as ApiFailure.Validation
             assertTrue(failure.hasIssue("attempts[1].answer", "invalid"))
+        }
+
+    @Test
+    fun `submit attempts keeps the 409 attempt_pending code apart from a closed lesson`() =
+        runBlocking {
+            val one =
+                listOf(
+                    QueuedAttempt(
+                        lessonId,
+                        "oa",
+                        "open_answer",
+                        2,
+                        buildJsonObject { put("text", "Seconda.") },
+                        null,
+                        0,
+                    ),
+                )
+            val pending =
+                api { respond("""{"error":{"code":"attempt_pending","message":"p"}}""", HttpStatusCode.Conflict, json) }
+            val failure = (pending.submitAttempts(lessonId, one) as ApiResult.Failure).failure
+            assertEquals(409, (failure as ApiFailure.Unexpected).httpStatus)
+            assertEquals(ATTEMPT_PENDING_CODE, failure.error?.code)
+            val closed =
+                api { respond("""{"error":{"code":"conflict","message":"closed"}}""", HttpStatusCode.Conflict, json) }
+            assertEquals(ApiResult.Failure(ApiFailure.Conflict), closed.submitAttempts(lessonId, one))
         }
 
     @Test

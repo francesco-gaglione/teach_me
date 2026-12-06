@@ -4,11 +4,11 @@
 
 ## Prediction block
 
-> **Decided (owner, 2026-11-29):** the prediction block belongs to the Socratic lessons (option a). The spec below is normative. It is small, local-only and opens the socratic lessons of kind `lesson` (`sdui.md` v1.9 §11.4). The Generator puts it only in socratic lessons; the app renders it wherever it appears.
+> **Decided (owner, 2026-11-29):** the prediction block belongs to the Socratic lessons (option a). The spec below is normative. It is small, local-only and opens the socratic lessons of kind `lesson` (`sdui.md` v1.11 §11.4). The Generator puts it only in socratic lessons; the app renders it wherever it appears.
 
 ### Didactic purpose
 
-**Pretesting / prediction before instruction** (Kornell, Hays and Bjork; prediction-observation-explanation): a wrong or vague guess made *before* the explanation improves what is learned afterwards, because the person attends to the gap between the guess and the idea (hypercorrection, P6) and the explanation answers a question the person already holds. It opens a socratic lesson of kind `lesson` (`sdui.md` v1.9 §11.4: exactly one, first block after the optional opening `heading`). It is **not graded and not shown as right or wrong**: the point is generation, not correctness (P9).
+**Pretesting / prediction before instruction** (Kornell, Hays and Bjork; prediction-observation-explanation): a wrong or vague guess made *before* the explanation improves what is learned afterwards, because the person attends to the gap between the guess and the idea (hypercorrection, P6) and the explanation answers a question the person already holds. It opens a socratic lesson of kind `lesson` (`sdui.md` v1.11 §11.4: exactly one, first block after the optional opening `heading`). It is **not graded and not shown as right or wrong**: the point is generation, not correctness (P9).
 
 ### Anatomy
 
@@ -82,4 +82,4 @@ In the recap (`lesson.md` §7.1), one quiet row «All'inizio avevi pensato: «�
 
 ### Contract status
 
-No contract change. The 400-character limit of the learner's prediction text is a design rule of this spec (not a contract field). Resolved (tech lead, `lessons.md` v1.12): the Generator puts `prediction` only in socratic lessons; the app renders it wherever it appears.
+No contract change. The 400-character limit of the learner's prediction text is a design rule of this spec (not a contract field). Resolved (tech lead, `lessons.md` v1.17): the Generator puts `prediction` only in socratic lessons; the app renders it wherever it appears.

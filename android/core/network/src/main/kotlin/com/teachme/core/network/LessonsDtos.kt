@@ -1,15 +1,19 @@
 package com.teachme.core.network
 
+import com.teachme.core.model.AssessmentResult
+import com.teachme.core.model.AssessmentStatus
 import com.teachme.core.model.Attempt
 import com.teachme.core.model.AttemptGrade
 import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.DocumentSource
+import com.teachme.core.model.FollowUp
 import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.HighlightRecord
 import com.teachme.core.model.LearningRecord
 import com.teachme.core.model.Lesson
 import com.teachme.core.model.LessonCompletion
 import com.teachme.core.model.LessonInProgress
+import com.teachme.core.model.LessonKind
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
 import com.teachme.core.model.QualityWarning
@@ -18,6 +22,7 @@ import com.teachme.core.model.RecordKind
 import com.teachme.core.model.RecordStatus
 import com.teachme.core.model.StrokeRecord
 import com.teachme.core.model.TopicLanguage
+import com.teachme.core.model.TutoringMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -43,6 +48,19 @@ internal data class LessonDto(
     @SerialName("completed_at") val completedAt: String? = null,
     /** Absent from a backend older than contract v1.8: no document sources. */
     @SerialName("document_sources") val documentSources: List<DocumentSourceDto> = emptyList(),
+    /** Contract v1.10; absent from an older backend: a plain lesson in standard mode. */
+    val kind: String? = null,
+    @SerialName("tutoring_mode") val tutoringMode: String? = null,
+    @SerialName("branch_key") val branchKey: String? = null,
+    @SerialName("skill_keys") val skillKeys: List<String> = emptyList(),
+    @SerialName("assessment_result") val assessmentResult: AssessmentResultDto? = null,
+)
+
+@Serializable
+internal data class AssessmentResultDto(
+    val status: String? = null,
+    @SerialName("failed_skill_keys") val failedSkillKeys: List<String> = emptyList(),
+    @SerialName("integrated_passed") val integratedPassed: Boolean? = null,
 )
 
 @Serializable
@@ -68,6 +86,12 @@ internal data class LessonInProgressDto(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("document_sources") val documentSources: List<DocumentSourceDto> = emptyList(),
+    /** Contract v1.10; absent from an older backend: a plain lesson in standard mode. */
+    val kind: String? = null,
+    @SerialName("tutoring_mode") val tutoringMode: String? = null,
+    @SerialName("branch_key") val branchKey: String? = null,
+    @SerialName("skill_keys") val skillKeys: List<String> = emptyList(),
+    @SerialName("assessment_result") val assessmentResult: AssessmentResultDto? = null,
     @SerialName("topic_title") val topicTitle: String = "",
     @SerialName("last_activity_at") val lastActivityAt: String? = null,
 )
@@ -77,6 +101,15 @@ internal data class AttemptGradeDto(
     val verdict: String? = null,
     val feedback: String = "",
     val misconception: String? = null,
+    /** Contract v1.10; absent outside socratic practice and from an older backend. */
+    @SerialName("follow_up") val followUp: FollowUpDto? = null,
+    val explained: Boolean = false,
+)
+
+@Serializable
+internal data class FollowUpDto(
+    val number: Int = 0,
+    val question: String = "",
 )
 
 @Serializable
@@ -224,7 +257,15 @@ internal fun LessonDto.toModel() =
         createdAt = parseInstantOrNull(createdAt),
         completedAt = parseInstantOrNull(completedAt),
         documentSources = documentSources.map { it.toModel() },
+        kind = LessonKind.fromWire(kind),
+        tutoringMode = TutoringMode.lessonFromWire(tutoringMode),
+        branchKey = branchKey?.takeIf(String::isNotEmpty),
+        skillKeys = skillKeys,
+        assessmentResult = assessmentResult?.toModel(),
     )
+
+internal fun AssessmentResultDto.toModel(): AssessmentResult? =
+    AssessmentStatus.fromWire(status)?.let { AssessmentResult(it, failedSkillKeys, integratedPassed) }
 
 internal fun DocumentSourceDto.toModel() = DocumentSource(documentId, title, pageStart, pageEnd)
 
@@ -244,6 +285,11 @@ internal fun LessonInProgressDto.toModel() =
                 createdAt = parseInstantOrNull(createdAt),
                 completedAt = parseInstantOrNull(completedAt),
                 documentSources = documentSources.map { it.toModel() },
+                kind = LessonKind.fromWire(kind),
+                tutoringMode = TutoringMode.lessonFromWire(tutoringMode),
+                branchKey = branchKey?.takeIf(String::isNotEmpty),
+                skillKeys = skillKeys,
+                assessmentResult = assessmentResult?.toModel(),
             ),
         topicTitle = topicTitle,
         lastActivityAt = parseInstantOrNull(lastActivityAt),
@@ -259,7 +305,17 @@ internal fun AttemptDto.toModel() =
         outcome = AttemptOutcome.fromWire(outcome),
         grade =
             grade?.let {
-                AttemptGrade(AttemptOutcome.fromWire(it.verdict), it.feedback, it.misconception)
+                AttemptGrade(
+                    verdict = AttemptOutcome.fromWire(it.verdict),
+                    feedback = it.feedback,
+                    misconception = it.misconception,
+                    // Contract: number 1..3 and a question of 1-400 characters; anything else is no follow-up.
+                    followUp =
+                        it.followUp
+                            ?.takeIf { f -> f.number in 1..3 && f.question.isNotBlank() && f.question.length <= 400 }
+                            ?.let { f -> FollowUp(f.number, f.question) },
+                    explained = it.explained,
+                )
             },
         answeredAt = parseInstantOrNull(answeredAt),
     )

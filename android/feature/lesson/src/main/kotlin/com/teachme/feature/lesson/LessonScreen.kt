@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,16 +55,19 @@ import com.teachme.core.designsystem.TeachHandwriting
 import com.teachme.core.designsystem.TeachHighlight
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.designsystem.components.TeachToastState
+import com.teachme.core.designsystem.components.teachTween
 import com.teachme.core.designsystem.screenMargin
 import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.gradeBlocker
 import com.teachme.core.ui.LocalLlmKeyStatus
 import com.teachme.core.ui.LocalOpenLlmKeySettings
 import com.teachme.sdui.highlight.LocalHighlightHost
+import com.teachme.sdui.highlight.NoHighlights
 import com.teachme.sdui.ink.InkEdit
 import com.teachme.sdui.logic.LessonProgress
 import com.teachme.sdui.model.Heading
 import com.teachme.sdui.render.LocalSdui
+import com.teachme.sdui.render.LoopAnchors
 import com.teachme.sdui.render.SduiEnvironment
 import com.teachme.sdui.render.dp
 import com.teachme.sdui.render.rememberHardwareKeyboard
@@ -119,6 +123,13 @@ internal fun LessonContent(
     val eraserOffSpoken = stringResource(R.string.lesson_eraser_off_spoken)
     val announcer = remember { PoliteAnnouncer() }
     announcer.Run()
+    // The held verdicts of an assessment are released when its last question is sent: one polite announcement.
+    val outcomesAvailable = stringResource(R.string.assessment_outcomes_available)
+    var wasHeld by remember { mutableStateOf(ready.assessmentHeld) }
+    androidx.compose.runtime.LaunchedEffect(ready.assessmentHeld) {
+        if (wasHeld && !ready.assessmentHeld && !ready.readOnly && !ready.showSummary) announcer.say(outcomesAvailable)
+        wasHeld = ready.assessmentHeld
+    }
     // Undo and Redo of the notes (palette buttons and keyboard): a limit says so, a change is announced to TalkBack.
     val inkStep =
         rememberUpdatedState { edit: InkEdit, spoken: String ->
@@ -156,8 +167,22 @@ internal fun LessonContent(
             onOpenLesson = onOpenLesson,
             openKeySettings = { openKey(it) },
         )
+    // One holder for the whole screen: the environment is rebuilt when its keys change, the anchors must survive it.
+    val loopAnchors = remember { LoopAnchors() }
+    DisposableEffect(loopAnchors) { onDispose { loopAnchors.clear() } }
     val environment =
-        remember(ready.document, host, states, hardwareKeyboard, ready.readOnly, keyProblem, ready.contentLanguage) {
+        remember(
+            ready.document,
+            host,
+            states,
+            hardwareKeyboard,
+            ready.readOnly,
+            keyProblem,
+            ready.contentLanguage,
+            ready.socratic,
+            ready.kind,
+            ready.assessmentHeld,
+        ) {
             SduiEnvironment(
                 ready.document,
                 host,
@@ -166,17 +191,51 @@ internal fun LessonContent(
                 readOnly = ready.readOnly,
                 keyProblem = keyProblem,
                 contentLanguage = ready.contentLanguage,
+                socratic = ready.socratic,
+                kind = ready.kind,
+                assessmentHeld = ready.assessmentHeld,
+                anchors = loopAnchors,
             )
         }
 
     val items =
-        remember(ready.document, ready.sections, ready.saved.revealedCount, ready.readOnly, ready.qualityWarnings) {
+        remember(
+            ready.document,
+            ready.sections,
+            ready.saved.revealedCount,
+            ready.readOnly,
+            ready.qualityWarnings,
+            ready.predictionPending?.id,
+            ready.introSkipped,
+            ready.lateReopenNote && ready.assessmentHeld,
+        ) {
+            // The blocks after a prediction not yet fixed are not composed at all (prediction.md, Gating).
+            val shown = ready.shownSections.associate { it.index to it.items }
             buildLessonItems(
                 ready.document,
                 ready.sections,
                 ready.saved.revealedCount,
                 showContinue = !ready.readOnly,
                 showQualityNote = ready.qualityWarnings.isNotEmpty() && ready.isLastSection,
+                shown = { shown[it.index] ?: it.items },
+                paged =
+                    if (ready.paged) {
+                        PagedItems(
+                            intro =
+                                if (ready.introSkipped) {
+                                    null
+                                } else {
+                                    LessonItem.AssessmentIntro(
+                                        ready.kind,
+                                        ready.document.title,
+                                        ready.document.estimatedMinutes,
+                                    )
+                                },
+                            lateNote = ready.lateReopenNote && ready.assessmentHeld,
+                        )
+                    } else {
+                        null
+                    },
             )
         }
     val listState = rememberLazyListState()
@@ -237,6 +296,10 @@ internal fun LessonContent(
         return (block as? Heading)?.text ?: (kindNames[block?.type] ?: kindNames.getValue(null))
     }
 
+    val revealFade = teachTween<Float>(TeachTheme.motion.feedbackAppear)
+    val listViewport = remember { ListViewport() }
+    val loopScroller =
+        rememberLoopScroller(environment.anchors, listState, listViewport, latestItems, scrollGap.toFloat())
     LessonScrollEffects(
         ready = ready,
         vm = vm,
@@ -256,20 +319,27 @@ internal fun LessonContent(
         rememberLessonListening(audio, audioVm, listState, latestItems, latest, toast, scope, ::scrollToKey)
 
     val current = ready.sections.sections[ready.currentIndex]
-    val missing = LessonProgress.missing(current) { ready.exercise(it) }
+    val missing = LessonProgress.missing(current, ready.socratic) { ready.exercise(it) }
     val onContinue = { vm.continueLesson() }
+    val prediction = ready.predictionPending
     val onLockedTap = {
-        missing.firstOrNull()?.let { scrollToKey(blockKey(it.id)) }
+        // A pending prediction comes first: a tap goes to its field.
+        val target = prediction?.id ?: missing.firstOrNull()?.id
+        if (target != null) {
+            // An open follow-up: to its field (open_answer.md S2.6); anything else: to the block.
+            if (prediction == null && ready.exercise(target).awaitingFollowUp) {
+                loopScroller.request(scope) { if (!toFollowUp(target)) scrollToKey(blockKey(target)) }
+            } else {
+                scrollToKey(blockKey(target))
+            }
+        }
         Unit
     }
-    val subtitle =
-        when {
-            ready.readOnly -> stringResource(R.string.lesson_subtitle_completed)
-            !ready.sections.showsProgress -> null
-            current.number == null -> stringResource(R.string.lesson_subtitle_intro)
-            else -> stringResource(R.string.lesson_subtitle_section, current.number!!, ready.sections.numberedCount)
-        }
-    val progress = LessonProgress.value(ready.sections, current, { ready.exercise(it) }, ready.saved.completed)
+    val subtitle = lessonSubtitle(ready, current)
+    val progress =
+        LessonProgress.value(ready.sections, current, {
+            ready.exercise(it)
+        }, ready.saved.completed, ready.socratic)
     val title =
         ready.document.title.ifBlank {
             (ready.document.blocks.firstOrNull() as? com.teachme.sdui.model.Heading)?.text.orEmpty()
@@ -294,12 +364,12 @@ internal fun LessonContent(
         }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSdui provides environment,
-        LocalHighlightHost provides highlightHost,
+        LocalHighlightHost provides if (ready.hasStudyTools) highlightHost else NoHighlights,
     ) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .penWatcher(palette::onPenEvent)
+                .then(if (ready.hasStudyTools) Modifier.penWatcher(palette::onPenEvent) else Modifier)
                 .onPreviewKeyEvent { e ->
                     when {
                         e.type == KeyEventType.KeyDown && e.key == Key.F6 -> {
@@ -310,13 +380,23 @@ internal fun LessonContent(
                             onClose()
                             true
                         }
+                        // The closing screen of a diagnostic or an assessment: Ctrl+Enter is "Vai al prossimo passo".
+                        e.type == KeyEventType.KeyDown &&
+                            e.isCtrlPressed &&
+                            (e.key == Key.Enter || e.key == Key.NumPadEnter) &&
+                            ready.showSummary &&
+                            ready.kind != com.teachme.core.model.LessonKind.Lesson -> {
+                            vm.requestLessonsTab()
+                            onClose()
+                            true
+                        }
                         // Outside an exercise Ctrl+Enter is "Continua"; inside, the exercise card takes it.
                         // Preview phase, so a focused button does not turn it into a plain click.
                         e.type == KeyEventType.KeyDown &&
                             e.isCtrlPressed &&
                             (e.key == Key.Enter || e.key == Key.NumPadEnter) &&
                             !environment.focusInExercise -> {
-                            if (missing.isEmpty()) onContinue() else onLockedTap()
+                            if (missing.isEmpty() && prediction == null) onContinue() else onLockedTap()
                             true
                         }
                         else -> false
@@ -325,7 +405,7 @@ internal fun LessonContent(
                 // Not in the preview pass: a text field that is focused takes Ctrl+Z for its own text first, and only
                 // what nobody handled reaches the notes (handwriting.md section 6.2).
                 .onKeyEvent { e ->
-                    when (inkShortcut(e)) {
+                    when (inkShortcut(e).takeIf { ready.hasStudyTools }) {
                         InkShortcut.UNDO -> {
                             undoInk()
                             true
@@ -338,7 +418,8 @@ internal fun LessonContent(
                     }
                 },
         ) {
-            val wide = maxWidth >= layout.contextPaneBreakpoint
+            // A diagnostic or assessment has no context pane and no index: the column is centred (assessment-lessons.md 2).
+            val wide = maxWidth >= layout.contextPaneBreakpoint && !ready.paged
             val margin = screenMargin()
             val columnWidth: Dp =
                 if (wide) {
@@ -370,11 +451,11 @@ internal fun LessonContent(
                         title = title,
                         subtitle = subtitle,
                         progress = progress,
-                        showIndexButton = !wide,
+                        showIndexButton = !wide && !ready.paged,
                         onClose = onClose,
                         onIndex = { sheet = SheetCode.INDEX },
                         queueIndicator = queueIndicator,
-                        listen = listenAction,
+                        listen = listenAction.takeIf { ready.hasStudyTools },
                     )
                     AnimatedVisibility(
                         visible = audio.continuous,
@@ -405,10 +486,22 @@ internal fun LessonContent(
                                     Float.MAX_VALUE
                                 },
                         )
-                    Box(Modifier.weight(1f).fillMaxWidth().inkInput(ink)) {
+                    Box(
+                        Modifier
+                            .weight(
+                                1f,
+                            ).fillMaxWidth()
+                            .then(if (ready.hasStudyTools) Modifier.inkInput(ink) else Modifier),
+                    ) {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().focusRequester(columnFocus).focusGroup(),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .trackViewport(
+                                        listViewport,
+                                    ).focusRequester(columnFocus)
+                                    .focusGroup(),
                             contentPadding =
                                 PaddingValues(
                                     start = startPad,
@@ -428,9 +521,21 @@ internal fun LessonContent(
                                     qualityFocusKey = qualityFocusKey,
                                     blockLabel = ::blockLabel,
                                     goToBlock = ::goToBlock,
-                                    missingCount = missing.size,
+                                    missingCount = if (prediction != null) maxOf(1, missing.size) else missing.size,
                                     onContinue = onContinue,
                                     onLockedTap = onLockedTap,
+                                    modifier =
+                                        if (followsPrediction(items, index)) {
+                                            // The blocks a prediction was hiding fade in where they are: no scroll, no slide
+                                            // (prediction.md, Gating). With "riduci animazioni" they simply appear.
+                                            Modifier.animateItem(
+                                                fadeInSpec = if (reducedMotion) null else revealFade,
+                                                placementSpec = null,
+                                                fadeOutSpec = null,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
                                 )
                             }
                         }
@@ -459,12 +564,12 @@ internal fun LessonContent(
                             }
                         }
                         // Over everything in the column, panel included (it clips to the writing area); no touches.
-                        InkLayers(ink)
+                        if (ready.hasStudyTools) InkLayers(ink)
                     }
                 }
             }
 
-            if (!ready.showSummary) {
+            if (!ready.showSummary && ready.hasStudyTools) {
                 LessonPaletteBar(
                     ready = ready,
                     palette = palette,

@@ -1,5 +1,6 @@
 package com.teachme.feature.lesson
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,8 +10,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -23,6 +29,7 @@ import com.teachme.core.designsystem.components.ButtonSize
 import com.teachme.core.designsystem.components.ButtonVariant
 import com.teachme.core.designsystem.components.StatusVariant
 import com.teachme.core.designsystem.components.TeachButton
+import com.teachme.core.designsystem.components.TeachDisclosure
 import com.teachme.core.designsystem.components.TeachIcon
 import com.teachme.core.designsystem.components.TeachStatusPanel
 import com.teachme.core.designsystem.components.TeachText
@@ -32,6 +39,32 @@ import com.teachme.sdui.inline.InlineText
 import com.teachme.sdui.logic.LessonSummary
 import com.teachme.sdui.logic.OpenStatus
 import com.teachme.sdui.logic.SectionResult
+
+/** "All'inizio avevi pensato…": the prediction the learner fixed, in a closed disclosure, with no judgement. */
+@Composable
+private fun PredictionRecap(text: String) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    TeachDisclosure(
+        title = stringResource(R.string.lesson_summary_prediction_title),
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(TeachTheme.colors.surfaceSunken, TeachTheme.shapes.sm)
+                .padding(TeachTheme.spacing.sm),
+        ) {
+            SelectionContainer {
+                TeachText(
+                    stringResource(R.string.lesson_summary_prediction_text, text),
+                    style = TeachTheme.typography.reading.body,
+                    color = TeachTheme.colors.ink,
+                )
+            }
+        }
+    }
+}
 
 /**
  * The summary after "Completa lezione" (docs/design/screens/lesson.md section 7): the local part (what you did, what to
@@ -162,6 +195,8 @@ fun LessonSummaryView(
                             stringResource(
                                 when (item.status) {
                                     OpenStatus.Correct -> R.string.lesson_summary_open_correct
+                                    OpenStatus.CorrectAfterFollowUp -> R.string.lesson_summary_after_follow_up
+                                    OpenStatus.Explained -> R.string.lesson_summary_explained
                                     OpenStatus.Review -> R.string.lesson_summary_review
                                     OpenStatus.Pending -> R.string.lesson_summary_open_pending
                                 },
@@ -176,15 +211,15 @@ fun LessonSummaryView(
                         ) {
                             TeachIcon(
                                 when (item.status) {
-                                    OpenStatus.Correct -> TeachIcons.CheckCircle
-                                    OpenStatus.Review -> TeachIcons.MinusCircle
+                                    OpenStatus.Correct, OpenStatus.CorrectAfterFollowUp -> TeachIcons.CheckCircle
+                                    OpenStatus.Review, OpenStatus.Explained -> TeachIcons.MinusCircle
                                     OpenStatus.Pending -> TeachIcons.Clock
                                 },
                                 contentDescription = null,
                                 tint =
                                     when (item.status) {
-                                        OpenStatus.Correct -> colors.correct
-                                        OpenStatus.Review -> colors.partial
+                                        OpenStatus.Correct, OpenStatus.CorrectAfterFollowUp -> colors.correct
+                                        OpenStatus.Review, OpenStatus.Explained -> colors.partial
                                         OpenStatus.Pending -> colors.inkSoft
                                     },
                             )
@@ -201,6 +236,7 @@ fun LessonSummaryView(
                     }
                 }
             }
+            summary.prediction?.let { PredictionRecap(it) }
             if (summary.toReview.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs)) {
                     TeachText(

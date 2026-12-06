@@ -57,6 +57,7 @@
     <!-- Continue bar -->
     <string name="lesson_continue">Continue</string>
     <string name="lesson_complete">Complete lesson</string>
+    <string name="lesson_locked_followup">Answer the follow-up to continue.</string>
     <string name="lesson_locked_one">Answer the question to continue.</string>
     <plurals name="lesson_missing_count">
         <item quantity="one">%1$d question still missing.</item>
@@ -635,4 +636,75 @@
     <string name="nextstep_via_a11y">%1$s: %2$s.</string>
     <string name="nextstep_via_a11y_last">%1$s: %2$s. Last choice.</string>
     <string name="nextstep_escape_line">Prefer to choose yourself?</string>
+
+    <!-- Prediction (docs/design/components/prediction.md, docs/design/screens/lesson.md section 7.1) -->
+    <string name="lesson_block_kind_prediction">Prediction</string>
+    <string name="lesson_locked_prediction">Write your prediction, or choose "I have no idea", to continue.</string>
+    <string name="lesson_summary_prediction_title">At the start you thought…</string>
+    <string name="lesson_summary_prediction_text">"%1$s"</string>
+    <!-- Diagnostic and assessment lessons: paged presentation (assessment-lessons.md sections 2-5) -->
+    <string name="lesson_start">Start</string>
+    <string name="lesson_next">Next</string>
+    <string name="lesson_complete_diagnostic">Finish the diagnostic</string>
+    <string name="lesson_complete_assessment">Finish the check</string>
+    <string name="lesson_subtitle_question">Question %1$d of %2$d</string>
+    <string name="assessment_intro_diagnostic_1">A few questions to see what you already know, from the easiest to the hardest. Answer in your own words, even by instinct.</string>
+    <string name="assessment_intro_diagnostic_2">I will not tell you how it went until we are done: it serves to start from the right point, not to judge you. If you do not know something, it is fine to say so.</string>
+    <string name="assessment_intro_diagnostic_note">Each question has a single answer. If you leave, you pick up where you were.</string>
+    <plurals name="assessment_intro_minutes">
+        <item quantity="one">About %d minute.</item>
+        <item quantity="other">About %d minutes.</item>
+    </plurals>
+    <string name="assessment_intro_branch_1">One open question for each skill of the branch. Each question has a single answer, with no follow-ups.</string>
+    <string name="assessment_intro_branch_2">Answers count right away, even if you leave halfway. A right answer counts as evidence even if the check as a whole does not pass.</string>
+    <string name="assessment_intro_branch_3">Here \"almost\" counts as to review.</string>
+    <string name="assessment_intro_final_1">One question per branch, on the weakest skill, and then a problem that puts them together. Each question has a single answer, with no follow-ups.</string>
+    <string name="assessment_intro_final_2">Answers count right away, even if you leave halfway.</string>
+    <string name="assessment_intro_final_3">The problem needs every step.</string>
+    <string name="assessment_intro_outcome_at_end">You will see the outcome of the questions at the end.</string>
+    <string name="assessment_late_reopen">Your answers already count; the outcome comes at the end</string>
+    <string name="assessment_outcomes_available">Question outcomes are available.</string>
+    <!-- Summary of a diagnostic or an assessment (assessment-lessons.md section 6) -->
+    <string name="lesson_summary_after_follow_up">Correct after a follow-up</string>
+    <string name="lesson_summary_explained">Explained</string>
+    <string name="assessment_title_diagnostic">Diagnosis complete</string>
+    <string name="assessment_title_branch">Branch check complete</string>
+    <string name="assessment_title_final">Final check complete</string>
+    <string name="assessment_hero_running_diagnostic">Your starting point</string>
+    <string name="assessment_hero_running_assessment">Result of the check</string>
+    <string name="completion_step_grading_diagnostic">Grading your answers…</string>
+    <string name="completion_step_grading_assessment">Grading the remaining answers…</string>
+    <string name="completion_step_assessing_diagnostic">Working out where to start…</string>
+    <string name="completion_step_assessing_assessment">Checking the result of the check…</string>
+    <string name="assessment_running_slow">This is taking longer than usual. You can leave: the result stays here.</string>
+    <string name="assessment_failed_title">I could not grade all the answers</string>
+    <string name="assessment_failed_body_diagnostic">Your answers are safe. To work out where you start I need all the grades: try again, it often works.</string>
+    <string name="assessment_failed_body_assessment">Your answers are safe. To work out the result I need all the grades: try again, it often works.</string>
+    <string name="assessment_placement_title">Your starting point</string>
+    <string name="assessment_placement_zero_note">Level 0 is not a mark: it is the point you start from.</string>
+    <string name="assessment_placement_next">The next lessons start from here.</string>
+    <string name="assessment_placement_on_map">Your starting point is on the map.</string>
+    <string name="assessment_review_answers">Review your answers</string>
+    <string name="assessment_review_hide">Hide your answers</string>
+    <string name="assessment_your_answer">Your answer</string>
+    <string name="assessment_passed_branch_title">Branch “%1$s” passed</string>
+    <string name="assessment_passed_branch_title_unnamed">Branch passed</string>
+    <string name="assessment_passed_branch_body">You showed every skill of the branch. The path continues from the topic.</string>
+    <string name="assessment_passed_final_title">Topic completed</string>
+    <string name="assessment_passed_final_body">You showed every skill and passed the final check. Reviews will keep them in training.</string>
+    <string name="assessment_retry_title">Check to repeat</string>
+    <string name="assessment_retry_body">Some answers did not hold up yet. It happens: the check is there to find what to strengthen.</string>
+    <string name="assessment_question_number">Question %1$d</string>
+    <string name="assessment_integrated_row">Problem that brings the skills together</string>
+    <string name="assessment_integrated_retry">To try again</string>
+    <string name="assessment_to_reinforce">To strengthen</string>
+    <string name="assessment_now_title">What happens now</string>
+    <string name="assessment_now_counts">Correct answers still count as evidence.</string>
+    <string name="assessment_now_levels_down">A wrong answer can lower the level of that skill by one (at most once a day); you climb back.</string>
+    <string name="assessment_now_levels_none">The problem does not change the levels.</string>
+    <string name="assessment_now_retry_when">The next lessons focus on these skills. You can repeat the check %1$s, once they are back at target. The time between two tries helps it stick.</string>
+    <string name="assessment_now_retry_24h">The next lessons focus on these skills. You can repeat the check once they are back at target and not before 24 hours. The time between two tries helps it stick.</string>
+    <string name="assessment_next_step">Go to the next step</string>
+    <string name="assessment_see_map">See the map</string>
+    <string name="assessment_ask_done">I just finished the check “%1$s”. Can you help me review the points that aren\'t clear to me?</string>
 </resources>

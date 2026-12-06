@@ -46,7 +46,10 @@ class LessonParserTest {
                 .map { it.type }
                 .toSet() +
                 Fixtures.validLessons.flatMap { usable(it).document.allBlocks() }.map { it.type }
-        assertEquals(CATALOG_V1_TYPES, types)
+        // `prediction` (v1.7) lives in the socratic fixture, which is not part of docs/contracts/fixtures.
+        val socratic = checkNotNull(javaClass.classLoader?.getResource("socratic/lesson-socratic.json")).readText()
+        val socraticTypes = (LessonParser.parse(socratic) as ParseResult.Usable).document.allBlocks().map { it.type }
+        assertEquals(CATALOG_V1_TYPES, types + socraticTypes)
     }
 
     @Test

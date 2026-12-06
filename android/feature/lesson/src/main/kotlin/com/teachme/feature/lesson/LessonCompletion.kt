@@ -10,6 +10,7 @@ import com.teachme.core.model.LessonRepository
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
 import com.teachme.core.model.LlmKeyVariant
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.budgetResetAt
 import com.teachme.core.model.llmKeyVariant
 import com.teachme.core.model.llmKeyVariantOfCode
@@ -262,6 +263,7 @@ internal class LessonCompletion(
                             host.exercises.values.toList(),
                             view.attempts,
                             unsent,
+                            socratic = view.lesson.tutoringMode == TutoringMode.Socratic,
                         )
                     val completed = view.lesson.status == LessonStatus.Completed
                     val base =

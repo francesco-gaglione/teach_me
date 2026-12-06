@@ -65,6 +65,8 @@ object TeachIcons {
 
     @DrawableRes val HelpCircle = R.drawable.ic_lucide_circle_help
 
+    @DrawableRes val MessageCircleQuestion = R.drawable.ic_lucide_message_circle_question
+
     @DrawableRes val Send = R.drawable.ic_lucide_send
 
     @DrawableRes val Copy = R.drawable.ic_lucide_copy

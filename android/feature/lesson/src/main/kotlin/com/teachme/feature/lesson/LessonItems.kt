@@ -1,8 +1,11 @@
 package com.teachme.feature.lesson
 
+import com.teachme.core.model.LessonKind
 import com.teachme.sdui.logic.LessonSavedState
 import com.teachme.sdui.logic.LessonSections
+import com.teachme.sdui.logic.Section
 import com.teachme.sdui.model.Block
+import com.teachme.sdui.model.Heading
 import com.teachme.sdui.model.LessonDocument
 import com.teachme.sdui.render.BlockGap
 import com.teachme.sdui.render.gapBetween
@@ -46,11 +49,44 @@ sealed interface LessonItem {
         override val key = "quality_note"
     }
 
+    /** Step 0 of a diagnostic or assessment lesson: the panel the app draws (assessment-lessons.md sections 3-5). */
+    data class AssessmentIntro(
+        val kind: LessonKind,
+        val title: String,
+        val minutes: Int,
+    ) : LessonItem {
+        override val key = "assessment_intro"
+    }
+
+    /** The quiet line above the first card of an assessment reopened late (assessment-lessons.md section 4). */
+    data object LateReopenNote : LessonItem {
+        override val key = "late_reopen_note"
+    }
+
     /** The "Continua" bar at the end of the current section. */
     data class Continue(
         val sectionIndex: Int,
     ) : LessonItem {
         override val key: String get() = "continue_$sectionIndex"
+    }
+}
+
+/** What a paged lesson adds to the column: the intro panel (null once skipped) and the late-reopen line. */
+data class PagedItems(
+    val intro: LessonItem.AssessmentIntro?,
+    val lateNote: Boolean = false,
+)
+
+/** The row [index] is a block that comes after the prediction of its own section: what the prediction hides until it is fixed. */
+internal fun followsPrediction(
+    items: List<LessonItem>,
+    index: Int,
+): Boolean {
+    val item = items.getOrNull(index) as? LessonItem.BlockItem ?: return false
+    if (item.block is com.teachme.sdui.model.Prediction) return false
+    return (index - 1 downTo 0).any { i ->
+        val before = items[i] as? LessonItem.BlockItem
+        before != null && before.sectionIndex == item.sectionIndex && before.block is com.teachme.sdui.model.Prediction
     }
 }
 
@@ -64,6 +100,10 @@ fun buildLessonItems(
     revealedCount: Int,
     showContinue: Boolean = true,
     showQualityNote: Boolean = false,
+    /** What is drawn of a revealed section: all of it, or only up to a prediction not yet fixed (prediction.md). */
+    shown: (Section) -> List<Block> = { it.items },
+    /** Set for a paged lesson (diagnostic, assessments): the intro step and the late note replace the title and the objective. */
+    paged: PagedItems? = null,
 ): List<LessonItem> {
     val items = mutableListOf<LessonItem>()
     if (document.newerCatalog) items += LessonItem.NewerCatalogBanner
@@ -73,10 +113,25 @@ fun buildLessonItems(
     val revealed = sections.sections.take(revealedCount.coerceAtLeast(1))
     for (section in revealed) {
         var first = true
-        for (block in section.items) {
+        if (paged != null) {
+            if (section.index == 0 && paged.intro != null) items += paged.intro
+            if (section.index == 1 && paged.lateNote) items += LessonItem.LateReopenNote
+        }
+        // The title is in the intro panel: the document's own title block is not drawn on a paged lesson.
+        val blocks =
+            if (paged != null &&
+                section.index == 0
+            ) {
+                shown(section).filter { it !is Heading }
+            } else {
+                shown(section)
+            }
+        for (block in blocks) {
             // The h2 that opens a revealed section sits right under the previous "Continua" bar: it gets the section rhythm.
             val gap =
                 when {
+                    paged != null && first && section.index > 0 && (section.index > 1 || paged.intro != null) ->
+                        BlockGap.Section
                     afterObjective -> BlockGap.Block
                     previous == null -> BlockGap.None
                     first && section.index > 0 -> BlockGap.Section
@@ -84,7 +139,7 @@ fun buildLessonItems(
                 }
             afterObjective = false
             items += LessonItem.BlockItem(block, section.index, gap, ordinal++)
-            if (block.id == document.titleBlockId && document.objective.isNotBlank()) {
+            if (paged == null && block.id == document.titleBlockId && document.objective.isNotBlank()) {
                 val pdf = document.sources.filter { it.isUserPdf }
                 items +=
                     LessonItem.Objective(

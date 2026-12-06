@@ -125,6 +125,8 @@ class LessonBackendTest {
         ),
         syncQueue,
         inbox,
+        NoSkillsRepository,
+        NoNextStepRepository,
         keys,
     ).also { created += it }
 

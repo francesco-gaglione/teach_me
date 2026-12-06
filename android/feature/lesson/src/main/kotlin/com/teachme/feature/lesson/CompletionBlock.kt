@@ -46,6 +46,7 @@ import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.JobError
 import com.teachme.core.model.JobProgress
 import com.teachme.core.model.JobStatus
+import com.teachme.core.model.LessonKind
 import com.teachme.core.model.TopicJob
 import com.teachme.core.model.isLlmBudgetCode
 import com.teachme.core.model.jobBudgetReset
@@ -59,15 +60,39 @@ import java.time.Instant
 private const val SLOW_AFTER_MS = 60_000L
 
 /** Which fixed sentence a `lesson_completion` step gets (lesson.md section 7.2, state A). */
-internal fun completionStepText(step: String?): Int =
-    when (step) {
-        "grading" -> R.string.completion_step_grading
-        "saving" -> R.string.completion_step_saving
+internal fun completionStepText(
+    step: String?,
+    kind: LessonKind = LessonKind.Lesson,
+): Int =
+    when {
+        // The diagnostic and the assessments have their own lines for the two steps they change (assessment-lessons.md 6.1).
+        kind == LessonKind.Diagnostic && step == "grading" -> R.string.completion_step_grading_diagnostic
+        kind == LessonKind.Diagnostic && step == "assessing" -> R.string.completion_step_assessing_diagnostic
+        kind != LessonKind.Lesson && step == "grading" -> R.string.completion_step_grading_assessment
+        kind != LessonKind.Lesson && step == "assessing" -> R.string.completion_step_assessing_assessment
+        step == "grading" -> R.string.completion_step_grading
+        step == "saving" -> R.string.completion_step_saving
         else -> R.string.completion_step_recording
     }
 
 /** Title and body of a failed closing job, by `error.code` (lesson.md section 7.2, state D). */
-internal fun completionFailure(code: String?): Pair<Int, Int> =
+internal fun completionFailure(
+    code: String?,
+    kind: LessonKind = LessonKind.Lesson,
+): Pair<Int, Int> =
+    when {
+        // A failed job of these kinds usually means an answer stayed pending (assessment-lessons.md 6.4).
+        kind != LessonKind.Lesson && code != "rate_limited" ->
+            R.string.assessment_failed_title to
+                if (kind == LessonKind.Diagnostic) {
+                    R.string.assessment_failed_body_diagnostic
+                } else {
+                    R.string.assessment_failed_body_assessment
+                }
+        else -> lessonCompletionFailure(code)
+    }
+
+private fun lessonCompletionFailure(code: String?): Pair<Int, Int> =
     when (code) {
         "invalid_output" -> R.string.completion_failed_invalid_title to R.string.completion_failed_invalid_body
         "upstream_failed" -> R.string.completion_failed_upstream_title to R.string.completion_failed_upstream_body
@@ -91,10 +116,16 @@ fun CompletionBlock(
     onRetryJob: () -> Unit,
     modifier: Modifier = Modifier,
     originOf: (String?) -> LessonOrigin? = { null },
+    /** The lesson kind: a diagnostic or an assessment words the steps and the failure differently. */
+    kind: LessonKind = LessonKind.Lesson,
+    /** Replaces the title of the panel (the hero of a diagnostic or an assessment). */
+    title: String? = null,
+    /** Replaces the step of the running job (the hero waits for the skills while the job is done). */
+    stepOverride: String? = null,
 ) {
     if (completion == CompletionUi.None || completion == CompletionUi.Sending) return
     val padding = if (currentWindowWidthClass() == WindowWidthClass.Compact) TeachTheme.spacing.md else 20.dp
-    val pane = stringResource(R.string.completion_title)
+    val pane = title ?: stringResource(R.string.completion_title)
     TeachSurface(
         modifier.fillMaxWidth().semantics { paneTitle = pane },
         border = BorderStroke(TeachTheme.stroke.hairline, TeachTheme.colors.line),
@@ -106,9 +137,9 @@ fun CompletionBlock(
             TeachText(pane, Modifier.semantics { heading() }, style = TeachTheme.typography.ui.title3)
             when (completion) {
                 is CompletionUi.NeedsSend -> NeedsSend(completion.retrying, onRetrySend)
-                is CompletionUi.Running -> Running(completion.job)
+                is CompletionUi.Running -> Running(completion.job, kind, stepOverride)
                 is CompletionUi.Done -> Done(completion, onOpenTerm, onSeeRegister, onAskTutor, originOf)
-                is CompletionUi.Failed -> Failed(completion, onRetryJob)
+                is CompletionUi.Failed -> Failed(completion, onRetryJob, kind)
                 else -> Unit
             }
             Announcer(completion)
@@ -135,7 +166,11 @@ private fun NeedsSend(
 }
 
 @Composable
-private fun Running(job: TopicJob?) {
+internal fun Running(
+    job: TopicJob?,
+    kind: LessonKind = LessonKind.Lesson,
+    stepOverride: String? = null,
+) {
     val slow by produceState(false, job?.id) {
         value = false
         delay(SLOW_AFTER_MS)
@@ -147,7 +182,7 @@ private fun Running(job: TopicJob?) {
     ) {
         TeachSpinner(size = TeachTheme.layout.iconSizeSmall)
         TeachText(
-            stringResource(completionStepText(job?.progress?.step)),
+            stringResource(completionStepText(stepOverride ?: job?.progress?.step, kind)),
             style = TeachTheme.typography.ui.body,
         )
     }
@@ -155,7 +190,13 @@ private fun Running(job: TopicJob?) {
         TeachText(it, style = TeachTheme.typography.ui.bodyS, color = TeachTheme.colors.inkSoft)
     }
     TeachText(
-        stringResource(if (slow) R.string.completion_running_slow else R.string.completion_running_footer),
+        stringResource(
+            when {
+                !slow -> R.string.completion_running_footer
+                kind == LessonKind.Lesson -> R.string.completion_running_slow
+                else -> R.string.assessment_running_slow
+            },
+        ),
         style = TeachTheme.typography.ui.bodyS,
         color = TeachTheme.colors.inkSoft,
     )
@@ -218,6 +259,7 @@ private fun Done(
 private fun Failed(
     failed: CompletionUi.Failed,
     onRetry: () -> Unit,
+    kind: LessonKind = LessonKind.Lesson,
 ) {
     val keyVariant =
         failed.retryNotice?.variant
@@ -260,7 +302,7 @@ private fun Failed(
         )
         return
     }
-    val (title, body) = completionFailure(failed.job.error?.code)
+    val (title, body) = completionFailure(failed.job.error?.code, kind)
     var details by rememberSaveable { mutableStateOf(false) }
     TeachStatusPanel(
         StatusVariant.Danger,

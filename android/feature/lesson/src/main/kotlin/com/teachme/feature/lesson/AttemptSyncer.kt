@@ -1,5 +1,6 @@
 package com.teachme.feature.lesson
 
+import com.teachme.core.model.ATTEMPT_PENDING_CODE
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.Attempt
@@ -50,6 +51,12 @@ data class FlushResult(
     val saved: List<SavedAttempt>,
     /** Refused for good (`422`) and dropped from the queue. */
     val discarded: List<QueuedAttempt>,
+    /**
+     * Follow-up turns the backend refused because they do not fit its state (`409 attempt_pending`, `422 out_of_order` or
+     * `attempt_limit`): dropped from the queue and not an error; the screen reloads the attempts and rebuilds the block
+     * (open_answer.md section S2.3, state L10).
+     */
+    val reconcile: List<QueuedAttempt> = emptyList(),
 )
 
 /**
@@ -97,6 +104,7 @@ class AttemptSyncer
                 val attempted = mutableListOf<QueuedAttempt>()
                 val saved = mutableListOf<SavedAttempt>()
                 val discarded = mutableListOf<QueuedAttempt>()
+                val reconcile = mutableListOf<QueuedAttempt>()
                 var singles = false
                 var status = FlushStatus.Done
                 while (true) {
@@ -125,6 +133,11 @@ class AttemptSyncer
                             }
                             is ApiResult.Failure -> result.failure
                         } ?: continue
+                    if (failure.isAttemptPending() && batch.size == 1) {
+                        queue.remove(batch)
+                        reconcile += batch
+                        continue
+                    }
                     when (failure) {
                         ApiFailure.Conflict -> {
                             queue.clear(lessonId)
@@ -153,7 +166,11 @@ class AttemptSyncer
                                 singles = true
                             } else {
                                 queue.remove(bad)
-                                discarded += bad
+                                if (bad.all { it.isOpenAnswer } && (failure as? ApiFailure.Validation).isOutOfSync()) {
+                                    reconcile += bad
+                                } else {
+                                    discarded += bad
+                                }
                             }
                             continue
                         }
@@ -175,7 +192,7 @@ class AttemptSyncer
                     }
                     break
                 }
-                FlushResult(status, attempted, saved, discarded)
+                FlushResult(status, attempted, saved, discarded, reconcile)
             }
 
         private fun nextBatch(
@@ -214,6 +231,13 @@ class AttemptSyncer
                     ?.get(1)
                     ?.toIntOrNull()
             }
+
+        private fun ApiFailure.isAttemptPending(): Boolean =
+            this is ApiFailure.Unexpected && httpStatus == 409 && error?.code == ATTEMPT_PENDING_CODE
+
+        /** `422 validation_failed` with issue `out_of_order` or `attempt_limit` on an attempt number (lessons.md section 5). */
+        private fun ApiFailure.Validation?.isOutOfSync(): Boolean =
+            this != null && details.any { it.issue == "out_of_order" || it.issue == "attempt_limit" }
 
         private companion object {
             val INDEX = Regex("""attempts\[(\d+)]""")

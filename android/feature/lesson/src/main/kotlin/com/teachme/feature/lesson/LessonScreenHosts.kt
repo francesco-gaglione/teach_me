@@ -136,6 +136,7 @@ internal fun LessonScrollEffects(
     val view = LocalView.current
     val reducedMotion = TeachTheme.reducedMotion
     val announceTemplate = stringResource(R.string.lesson_section_announce)
+    val questionTemplate = stringResource(R.string.lesson_subtitle_question)
 
     // Leaving the screen (close, background, dispose) stores the exact reading position first.
     fun rememberPosition() {
@@ -186,12 +187,17 @@ internal fun LessonScrollEffects(
         if (section?.number != null) {
             @Suppress("DEPRECATION")
             view.announceForAccessibility(
-                String.format(
-                    announceTemplate,
-                    section.number,
-                    ready.sections.numberedCount,
-                    section.title.orEmpty(),
-                ),
+                // A diagnostic or an assessment names the question, not a section (assessment-lessons.md 8).
+                if (ready.paged) {
+                    String.format(questionTemplate, section.number, ready.sections.numberedCount)
+                } else {
+                    String.format(
+                        announceTemplate,
+                        section.number,
+                        ready.sections.numberedCount,
+                        section.title.orEmpty(),
+                    )
+                },
             )
         }
         delay(REVEAL_CLEAR_MS)
@@ -220,7 +226,19 @@ internal fun rememberLessonListening(
 ): LessonListenAction? {
     val stoppedAtExercise = stringResource(R.string.lesson_audio_stopped_at_exercise)
     val playbackFailed = stringResource(R.string.lesson_audio_playback_failed)
-    val slots = { readingSlots(latestItems.value) { latest.value.exercise(it).done } }
+    val slots = {
+        readingSlots(
+            latestItems.value,
+            { id ->
+                // Only the section being read holds the voice: a late follow-up of a passed section stops nothing.
+                latest.value.exercise(id).inFollowUpLoop &&
+                    latest.value.sections.sections
+                        .getOrNull(latest.value.currentIndex)
+                        ?.items
+                        ?.any { it.id == id } == true
+            },
+        ) { latest.value.exercise(it).done }
+    }
 
     // Continuous reading: bring a block into view only when it is not fully visible (lesson-audio.md section 3).
     fun revealIfHidden(key: String) {

@@ -198,7 +198,7 @@ Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiorn
 | GET | `/lessons?status=in_progress` | `200` lista paginata di `LessonInProgress` (§3.2) | `400 bad_request` (`status` mancante o diverso da `in_progress`) |
 | GET | `/lessons/{id}` | `200` `LessonView` (§3.1); prepara l'audio (`audio.md` §1) | `400 invalid_id`, `404` |
 | GET | `/lessons/{id}/audio` | `200` manifest dell'audio (`audio.md` §3) | `400 invalid_id`, `404` |
-| POST | `/lessons/{id}/attempts` | `200` `{ "attempts": [Attempt] }` (§5) | `400 invalid_id`, `404`, `409 conflict` (lezione `completed`), `422 validation_failed` |
+| POST | `/lessons/{id}/attempts` | `200` `{ "attempts": [Attempt] }` (§5) | `400 invalid_id`, `404`, `409 conflict` (lezione `completed`), `409 attempt_pending` (tentativo N+1 mentre il tentativo N è `pending`, §5), `422 validation_failed` |
 | PUT | `/lessons/{id}/highlights` | `200` `{ "highlights": [Highlight] }` (§10) | `400 invalid_id`, `404`, `422 validation_failed` |
 | PUT | `/lessons/{id}/strokes` | `200` `{ "strokes": [Stroke] }` (§11) | `400 invalid_id`, `404`, `413 payload_too_large` (corpo oltre 4 MiB), `422 validation_failed` |
 | POST | `/lessons/{id}/complete` | `202` il `Job` `lesson_completion` (`queued`) | `400 invalid_id`, `404`, `409 conflict` (già `completed`) |

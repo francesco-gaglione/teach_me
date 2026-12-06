@@ -43,7 +43,8 @@ fun LessonContextContent(
     modifier: Modifier = Modifier,
 ) {
     val document = ready.document
-    val revealed = ready.sections.sections.take(ready.saved.revealedCount)
+    // Terms and sources of blocks hidden behind a pending prediction are not listed (prediction.md).
+    val revealed = ready.shownSections
     val terms = remember(document, revealed) { LessonIndex.encounteredTerms(document, revealed) }
     val sources = remember(document, revealed) { LessonIndex.citedSources(document, revealed) }
     val saved = ready.saved

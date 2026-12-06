@@ -87,9 +87,12 @@ object AttemptFactory {
                 attempt(1, buildJsonObject { put("rating", rating.wire()) }, null)
             }
             is OpenAnswer -> {
-                if (!new.submitted || old.submitted) return null
+                // The first "Invia", or the answer to a follow-up (socratic loop): the attempt number grew.
+                val first = new.submitted && !old.submitted
+                val next = new.submitted && old.submitted && new.openAttempt > old.openAttempt
+                if (!first && !next) return null
                 attempt(
-                    1,
+                    new.openAttempt,
                     buildJsonObject { put("text", new.texts[ExerciseReducers.ANSWER_KEY].orEmpty().trim()) },
                     null,
                 )
@@ -130,7 +133,7 @@ object AttemptFactory {
         lessonId,
         block.id,
         block.type,
-        attemptNumber = 1,
+        attemptNumber = state.openAttempt,
         answer = buildJsonObject { put("text", state.texts[ExerciseReducers.ANSWER_KEY].orEmpty().trim()) },
         outcome = null,
         answeredAtMs = nowMs,
@@ -142,13 +145,18 @@ object AttemptRestore {
     /**
      * Applies the backend [attempts] to [saved]. The backend wins where the device is behind (another device, cleared
      * data); where the device already has the same or a later attempt it is kept. [unsent] are the (block, attempt number)
-     * pairs still in the local queue: those stay as they are.
+     * pairs still in the local queue: those stay as they are. [socratic] is the lesson's `tutoring_mode`: the history of the
+     * follow-up loop is rebuilt from all the attempts of a practice open answer (open_answer.md section S2.3). [rebuild] are
+     * the blocks whose device state is known to be out of step with the backend (state L10): the backend wins for them even
+     * if the device looks ahead.
      */
     fun apply(
         saved: LessonSavedState,
         exercises: List<Exercise>,
         attempts: List<Attempt>,
         unsent: Set<Pair<String, Int>> = emptySet(),
+        socratic: Boolean = false,
+        rebuild: Set<String> = emptySet(),
     ): LessonSavedState {
         var result = saved
         val byBlock = attempts.groupBy { it.blockId }
@@ -157,8 +165,11 @@ object AttemptRestore {
             if (server.isEmpty()) continue
             val local = result.exercise(block.id)
             val latest = server.last()
-            if ((block.id to latest.attemptNumber) in unsent) continue
-            val restored = restoreOne(block, local, server) ?: continue
+            val forced = block.id in rebuild
+            if (!forced && (block.id to latest.attemptNumber) in unsent) continue
+            // The device already sent (or queued) a later turn than the backend knows: it is ahead, keep it.
+            if (!forced && block is OpenAnswer && local.openAttempt > latest.attemptNumber) continue
+            val restored = restoreOne(block, local, server, OpenLoop.applies(block, socratic)) ?: continue
             result = result.withExercise(block.id, restored)
         }
         return result
@@ -168,11 +179,12 @@ object AttemptRestore {
         block: Exercise,
         local: ExerciseState,
         server: List<Attempt>,
+        loop: Boolean,
     ): ExerciseState? {
         val first = server.firstOrNull { it.attemptNumber == 1 } ?: server.first()
         val latest = server.last()
         return when (block) {
-            is OpenAnswer -> restoreOpen(local, latest)
+            is OpenAnswer -> restoreOpen(local, server, loop)
             is Flashcard ->
                 if (local.rating != null) {
                     null
@@ -233,8 +245,17 @@ object AttemptRestore {
 
     private fun restoreOpen(
         local: ExerciseState,
-        server: Attempt,
+        attempts: List<Attempt>,
+        loop: Boolean,
     ): ExerciseState? {
+        val server = attempts.last()
+        // The history comes from the backend's attempts, not from memory: a reopened lesson draws the same turns.
+        val turns =
+            if (loop) {
+                attempts.dropLast(1).mapNotNull { turnOf(it) }
+            } else {
+                emptyList()
+            }
         val text = server.answer["text"]?.jsonPrimitive?.contentOrNull
         val base =
             local.copy(
@@ -243,22 +264,66 @@ object AttemptRestore {
                 notEvaluable = false,
                 texts =
                     if (text != null) local.texts + (ExerciseReducers.ANSWER_KEY to text) else local.texts,
+                openAttempt = server.attemptNumber,
+                turns = turns,
             )
         val verdict = server.outcome.toLocalOutcome()
         val feedback = server.grade?.feedback
         return if (verdict != null && feedback != null) {
-            if (local.graded && local.outcome == verdict && local.feedback == feedback) return null
+            val followUp =
+                server.grade
+                    ?.followUp
+                    ?.question
+                    ?.takeIf { loop && verdict != Outcome.Correct }
+            val explained = loop && server.grade?.explained == true
+            if (local.graded &&
+                local.outcome == verdict &&
+                local.feedback == feedback &&
+                local.openAttempt == server.attemptNumber &&
+                local.followUp == followUp &&
+                local.explained == explained &&
+                local.turns == turns
+            ) {
+                return null
+            }
+            // The turn the backend refused goes back into the field: what the learner typed is not lost (state L10).
+            val dropped = local.openAttempt > server.attemptNumber && local.texts[ExerciseReducers.ANSWER_KEY] != null
+            val awaiting = followUp != null && !explained && server.attemptNumber < ExerciseReducers.MAX_OPEN_ATTEMPTS
             base.copy(
+                texts =
+                    if (dropped && awaiting) {
+                        base.texts +
+                            (ExerciseReducers.FOLLOW_UP_KEY to local.texts.getValue(ExerciseReducers.ANSWER_KEY))
+                    } else {
+                        base.texts
+                    },
                 outcome = verdict,
                 feedback = feedback,
-                firstOutcome = verdict,
+                followUp = followUp,
+                explained = explained,
+                firstOutcome = attempts.first().outcome.toLocalOutcome() ?: verdict,
                 serverPending = false,
                 reevalFailed = false,
             )
         } else {
             // Pending (or a newer backend's value): the answer counts as done, to be graded.
-            if (local.submitted && local.graded) return null
-            base.copy(serverPending = true)
+            if (local.submitted && local.graded && local.openAttempt >= server.attemptNumber) return null
+            val moved = server.attemptNumber > local.openAttempt
+            base.copy(
+                serverPending = true,
+                outcome = if (moved) null else local.outcome,
+                feedback = if (moved) null else local.feedback,
+                followUp = if (moved) null else local.followUp,
+                explained = if (moved) false else local.explained,
+            )
         }
+    }
+
+    /** A graded earlier attempt as a history row; one still waiting for its grade has nothing to show. */
+    private fun turnOf(attempt: Attempt): OpenTurn? {
+        val verdict = attempt.outcome.toLocalOutcome() ?: return null
+        val feedback = attempt.grade?.feedback ?: return null
+        val text = attempt.answer["text"]?.jsonPrimitive?.contentOrNull ?: return null
+        return OpenTurn(attempt.attemptNumber, text, verdict, feedback)
     }
 }

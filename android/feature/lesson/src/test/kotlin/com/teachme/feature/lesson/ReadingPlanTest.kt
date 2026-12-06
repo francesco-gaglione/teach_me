@@ -73,4 +73,14 @@ class ReadingPlanTest {
         assertFalse(isFullyVisible(-1, 100, 0, 500))
         assertFalse(isFullyVisible(450, 100, 0, 500))
     }
+
+    @Test
+    fun `an answered exercise with an open follow-up loop still stops the reading`() {
+        val slots = readingSlots(items, inFollowUpLoop = { it == "q1" }) { true }
+        assertTrue(slots.contains(ReadingSlot.Gate("q1")))
+        // An optional exercise never stops the reading, even with a loop open (lesson-audio.md).
+        assertTrue(readingSlots(items, inFollowUpLoop = { it == "f1" }) { true }.none { it is ReadingSlot.Gate })
+        // The loop is over: the reading goes past it like any answered exercise.
+        assertTrue(readingSlots(items, inFollowUpLoop = { false }) { true }.none { it is ReadingSlot.Gate })
+    }
 }

@@ -4,17 +4,33 @@ import com.teachme.core.model.LlmKeyMonitor
 import com.teachme.sdui.logic.AttemptFactory
 import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.ExerciseState
+import com.teachme.sdui.logic.OpenLoop
 import com.teachme.sdui.logic.toLocalOutcome
 import com.teachme.sdui.model.OpenAnswer
+import com.teachme.sdui.model.OpenAnswerPurpose
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** How reloading the attempts after a refused follow-up ended (state L10). */
+internal enum class ReconcileResult {
+    /** The block was rebuilt from the backend's attempts. */
+    Done,
+
+    /** Offline or a server problem: try again with the queue. */
+    Retry,
+
+    /** Nothing to retry: the lesson is gone or the session ended (the screen already says so). */
+    Stop,
+}
 
 /** Sends the learner's answers: queue, local-to-server transitions of exercises, retries, answers of the Grader. */
 internal class AttemptSubmitter(
     private val host: LessonStateHost,
     private val syncer: AttemptSyncer,
     private val llmKey: LlmKeyMonitor,
+    /** Reloads the attempts of these blocks from the backend and rebuilds them (state L10 of open_answer.md section S2.3). */
+    private val reconcile: suspend (Set<String>) -> ReconcileResult = { ReconcileResult.Done },
     /** The backend says the lesson is already closed (another device). */
     private val onClosed: suspend () -> Unit,
 ) {
@@ -24,6 +40,9 @@ internal class AttemptSubmitter(
     private val isSample get() = host.isSample
     private val dispatchers get() = host.dispatchers
     private var retryJob: Job? = null
+
+    /** Blocks whose follow-up turn was refused and whose attempts could not be reloaded yet: retried with the queue. */
+    private val reconcilePending = mutableSetOf<String>()
 
     fun updateExercise(
         blockId: String,
@@ -78,7 +97,9 @@ internal class AttemptSubmitter(
                 ready.exercise(id).let {
                     it.submitted &&
                         it.serverPending &&
-                        !it.autoRetried
+                        !it.autoRetried &&
+                        // A diagnostic answer is saved pending by design and graded only when the lesson closes.
+                        (host.exercises[id] as? OpenAnswer)?.purpose != OpenAnswerPurpose.Diagnostic
                 }
             }
         pending.forEach { reevaluate(it, manual = false) }
@@ -89,9 +110,18 @@ internal class AttemptSubmitter(
         if (isSample) return FlushStatus.Done
         val result = syncer.flush(key) { saved -> applySaved(saved, manualBlock) }
         applyLeftovers(result, manualBlock)
+        reconcilePending += result.reconcile.map { it.blockId }
+        var reloadFailed = false
+        if (reconcilePending.isNotEmpty()) {
+            when (reconcile(reconcilePending.toSet())) {
+                ReconcileResult.Done, ReconcileResult.Stop -> reconcilePending.clear()
+                ReconcileResult.Retry -> reloadFailed = true
+            }
+        }
         when (result.status) {
             FlushStatus.Done -> {
-                retryJob?.cancel()
+                // A reload that failed keeps the retry loop alive: the block must not stay "registered" for good.
+                if (reloadFailed) scheduleRetry() else retryJob?.cancel()
                 host.setAuthError(false)
             }
             FlushStatus.Offline -> scheduleRetry()
@@ -123,11 +153,28 @@ internal class AttemptSubmitter(
             var s = ready.saved
             for (item in opens) {
                 val id = item.queued.blockId
+                val current = s.exercise(id)
+                // An answer to an attempt that is no longer the latest one (a reconciled turn) says nothing about it.
+                if (item.attempt.attemptNumber != current.openAttempt) {
+                    // A newer turn than this device knows (reconciled meanwhile) must not leave it "evaluating" for good.
+                    if (item.attempt.attemptNumber > current.openAttempt && current.evaluating) {
+                        s = s.withExercise(id, current.copy(evaluating = false))
+                    }
+                    continue
+                }
                 val verdict = item.attempt.outcome.toLocalOutcome()
                 val feedback = item.attempt.grade?.feedback
+                val loop = OpenLoop.applies(host.exercises[id] ?: continue, ready.socratic)
                 val next =
                     if (verdict != null && feedback != null) {
-                        ExerciseReducers.graded(s.exercise(id), verdict, feedback)
+                        val grade = item.attempt.grade
+                        ExerciseReducers.graded(
+                            current,
+                            verdict,
+                            feedback,
+                            followUp = grade?.followUp?.question?.takeIf { loop },
+                            explained = loop && grade?.explained == true,
+                        )
                     } else {
                         ExerciseReducers.registered(
                             s.exercise(id),
@@ -186,9 +233,11 @@ internal class AttemptSubmitter(
         retryJob =
             scope.launch {
                 // Keeps trying, every retryMs, for as long as something is queued and the network is the problem.
-                while (syncer.hasPending(key)) {
+                while (syncer.hasPending(key) || reconcilePending.isNotEmpty()) {
                     delay(dispatchers.retryMs)
-                    if (!syncer.hasPending(key) || flush() != FlushStatus.Offline) break
+                    if (!syncer.hasPending(key) && reconcilePending.isEmpty()) break
+                    val status = flush()
+                    if (status != FlushStatus.Offline && reconcilePending.isEmpty()) break
                 }
             }
     }

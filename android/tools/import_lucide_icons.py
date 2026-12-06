@@ -32,6 +32,7 @@ ICONS = [
     "eraser",
     "volume-2", "square",
     "highlighter", "undo-2", "redo-2",
+    "message-circle-question",
 ]
 NS = "{http://www.w3.org/2000/svg}"
 

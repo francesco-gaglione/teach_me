@@ -13,6 +13,7 @@ import com.teachme.core.designsystem.components.ButtonVariant
 import com.teachme.core.designsystem.components.TeachBottomSheet
 import com.teachme.core.designsystem.components.TeachButton
 import com.teachme.core.model.GlossaryTerm
+import com.teachme.core.model.LessonKind
 import com.teachme.sdui.logic.SummaryBuilder
 import com.teachme.sdui.render.GlossarySheet
 import com.teachme.sdui.render.SduiHost
@@ -118,17 +119,22 @@ internal fun LessonSummaryPane(
 ) {
     Column(Modifier.fillMaxSize()) {
         LessonTopBar(title, null, 1f, showIndexButton = false, onClose = onClose, onIndex = {})
-        val summary =
-            remember(ready.sections, ready.saved) {
-                SummaryBuilder.build(
-                    ready.sections,
-                    { ready.exercise(it) },
-                ) { ready.document.glossaryEntry(it)?.term }
-            }
         val backToTopic = {
             vm.requestLessonsTab()
             onClose()
         }
+        if (ready.kind != LessonKind.Lesson) {
+            AssessmentSummaryPane(ready, title, vm, onClose, onAsk, onOpenTerm, backToTopic)
+            return@Column
+        }
+        val summary =
+            remember(ready.sections, ready.saved, ready.socratic) {
+                SummaryBuilder.build(
+                    ready.sections,
+                    { ready.exercise(it) },
+                    ready.socratic,
+                ) { ready.document.glossaryEntry(it)?.term }
+            }
         val askDone = stringResource(R.string.lesson_summary_ask_done, title)
         val askEmpty = stringResource(R.string.lesson_summary_ask_empty, title)
         LessonSummaryView(

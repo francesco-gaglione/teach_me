@@ -138,7 +138,10 @@
     <!-- Open answer -->
     <string name="sdui_open_instruction">Rispondi con parole tue.</string>
     <string name="sdui_open_reason">Scrivi la risposta per inviare.</string>
-    <string name="sdui_answer_a11y">Risposta a: %1$s. Modifica testo, lunghezza %2$d/%3$d</string>
+    <plurals name="sdui_answer_a11y">
+        <item quantity="one">Risposta a: %1$s. Modifica testo, lunghezza %2$d/%3$d</item>
+        <item quantity="other">Risposta a: %1$s. Modifica testo, lunghezza %2$d/%3$d</item>
+    </plurals>
     <string name="sdui_answer_limit">Limite raggiunto</string>
     <string name="sdui_answer_registered">Risposta registrata</string>
     <string name="sdui_open_registered_pending">La valuto appena riesco. Al più tardi lo faccio quando completi la lezione.</string>
@@ -162,6 +165,19 @@
     <string name="sdui_open_show_less">Mostra meno</string>
     <string name="sdui_open_talk">Ne parlo col Tutor</string>
     <string name="sdui_open_talk_prompt">Ho risposto così alla domanda «%1$s…»: «%2$s». Mi aiuti a capire cosa manca?</string>
+    <string name="sdui_open_followup_eyebrow">Rilancio</string>
+    <string name="sdui_open_followup_announce">Rilancio: %1$s.</string>
+    <plurals name="sdui_open_followup_a11y">
+        <item quantity="one">%1$s. Risposta al rilancio, modifica testo, %2$d carattere su %3$d</item>
+        <item quantity="other">%1$s. Risposta al rilancio, modifica testo, %2$d caratteri su %3$d</item>
+    </plurals>
+    <string name="sdui_open_explained_title">Ecco come funziona</string>
+    <string name="sdui_open_guided_caption">La risposta è arrivata dopo un rilancio.</string>
+    <string name="sdui_open_turn_label">Risposta precedente · %1$s</string>
+    <string name="sdui_open_turn_a11y_closed">Risposta precedente, %1$s. Chiusa, tocca per aprire.</string>
+    <string name="sdui_open_turn_a11y_open">Risposta precedente, %1$s. Aperta, tocca per chiudere.</string>
+    <string name="sdui_open_turn_show">Mostra</string>
+    <string name="sdui_open_turn_hide">Nascondi</string>
     <string name="sdui_exercise_closed">Questa lezione è chiusa: non si possono più inviare risposte.</string>
 
     <!-- Checklist -->
@@ -190,4 +206,31 @@
         <item quantity="other">%d note a mano</item>
     </plurals>
     <string name="sdui_ink_clear_action">Elimina le note a mano del blocco</string>
+
+    <!-- Surprise check and strict verdicts (open_answer.md sections S3 and S4) -->
+    <string name="sdui_open_surprise_disclosure">Questa era una domanda a sorpresa su qualcosa che avevi già visto.</string>
+    <string name="sdui_open_strict_partial">In questa domanda «quasi» conta come da rivedere.</string>
+    <string name="sdui_open_strict_partial_integrated">Nel problema servono tutti i passaggi: «quasi» conta come da riprovare.</string>
+
+    <!-- Prediction (docs/design/components/prediction.md) -->
+    <string name="sdui_prediction_label">Prima di spiegarti</string>
+    <string name="sdui_prediction_hint">Dì cosa ti aspetti, anche a intuito. Dopo ne parliamo.</string>
+    <string name="sdui_prediction_fix">Fissa la previsione</string>
+    <string name="sdui_prediction_skip">Non ne ho idea</string>
+    <string name="sdui_prediction_reason">Scrivi cosa ti aspetti, o scegli «Non ne ho idea».</string>
+    <string name="sdui_prediction_fixed">Previsione fissata.</string>
+    <string name="sdui_prediction_skipped">Va bene: partiamo da zero.</string>
+    <string name="sdui_prediction_fixed_announce">Previsione fissata. Il resto della sezione è ora visibile.</string>
+    <string name="sdui_prediction_skipped_announce">Va bene: partiamo da zero. Il resto della sezione è ora visibile.</string>
+    <plurals name="sdui_prediction_a11y">
+        <item quantity="one">%1$s. Previsione, modifica testo, %2$d carattere su %3$d</item>
+        <item quantity="other">%1$s. Previsione, modifica testo, %2$d caratteri su %3$d</item>
+    </plurals>
+    <!-- Diagnostic and assessment cards (assessment-lessons.md sections 3-5) -->
+    <string name="sdui_type_problem">Problema</string>
+    <string name="sdui_open_instruction_integrated">Risolvi il problema scrivendo i passaggi, non solo il risultato.</string>
+    <string name="sdui_diagnostic_dont_know">Non lo so ancora</string>
+    <string name="sdui_diagnostic_dont_know_answer">Non lo so.</string>
+    <string name="sdui_diagnostic_saved">Risposta salvata. La vedremo alla fine.</string>
+    <string name="sdui_assessment_saved_held">Risposta salvata. Vedrai l\'esito alla fine della verifica.</string>
 </resources>
