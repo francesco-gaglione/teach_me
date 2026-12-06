@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Messages -->
     <string name="chat_tutor_label">Tutor</string>
     <string name="chat_user_description">Tu: %1$s</string>
@@ -118,7 +118,7 @@
     <string name="exam_abandon_description_assessment">Abbandona la verifica</string>
     <string name="exam_preparing_title_final">Preparo la verifica finale</string>
     <string name="exam_preparing_title_branch">Preparo la verifica del ramo</string>
-    <string name="exam_preparing_body">Ci vuole un momento. Potrai scrivere appena è pronta.</string>
+    <string name="exam_preparing_body" tools:ignore="Typos">Ci vuole un momento. Potrai scrivere appena è pronta.</string>
     <string name="exam_reason_preparing">La verifica si sta preparando. Potrai scrivere appena è pronta.</string>
     <string name="exam_failed_title">Preparazione non riuscita</string>
     <string name="exam_failed_body">Non sono riuscito a preparare la verifica. Non hai perso niente: puoi riprovare o abbandonarla.</string>
