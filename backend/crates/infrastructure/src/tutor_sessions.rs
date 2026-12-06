@@ -838,6 +838,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_preparation_job_id_is_written_by_create_and_update() {
+        let f = fixture().await;
+        let job = domain::JobId::new(Uuid::from_u128(0x10b));
+        let mut s = TutorSession::assessment(
+            sid(20),
+            tid(1),
+            AssessmentKind::Final,
+            None,
+            OpenedFrom::NextStep,
+            true,
+            T0,
+        )
+        .unwrap()
+        .with_preparation_job(job)
+        .unwrap();
+        f.repo.create_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, Some(job));
+
+        // Kept when the session becomes active.
+        s.activate().unwrap();
+        f.repo.update_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, Some(job));
+
+        // Cleared by an update (a session abandoned because its job was refused).
+        s.preparation_job_id = None;
+        s.abandon(None, T0 + Duration::minutes(1)).unwrap();
+        f.repo.update_session(ALICE, &s).await.unwrap();
+        let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
+        assert_eq!(back.preparation_job_id, None);
+        assert_eq!(back, s);
+    }
+
+    #[tokio::test]
     async fn a_diagnostic_session_keeps_its_branch() {
         let f = fixture().await;
         let s = TutorSession::diagnostic(
