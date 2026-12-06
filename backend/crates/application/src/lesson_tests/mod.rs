@@ -111,14 +111,12 @@ fn skilled_doc(skill: &str) -> Value {
     doc
 }
 
-/// A valid diagnostic of a branch: a medium and a hard question per skill
-/// (`skills.md` §7.4, up to 6 skills).
+/// A valid diagnostic of a branch: the heading, then a medium and a hard
+/// question per skill (`skills.md` §7.4, up to 6 skills); no `primary_source`,
+/// no `ask_agent`, no sources and no glossary (contract v1.11).
 fn diagnostic_doc(skills: &[&str]) -> Value {
     let mut doc = lesson_doc();
-    let keep = |b: &Value| matches!(b["type"].as_str(), Some("primary_source" | "ask_agent"));
-    let blocks = doc["blocks"].as_array().unwrap();
-    let head: Vec<Value> = blocks.iter().take(1).cloned().collect();
-    let tail: Vec<Value> = blocks.iter().skip(1).filter(|b| keep(b)).cloned().collect();
+    let head = doc["blocks"].as_array().unwrap()[0].clone();
     let questions = skills.iter().flat_map(|skill| {
         ["medium", "hard"].map(|difficulty| {
             json!({
@@ -128,16 +126,9 @@ fn diagnostic_doc(skills: &[&str]) -> Value {
             })
         })
     });
-    // Only what the blocks cite stays: the Validator refuses unused entries.
-    let cited = tail
-        .iter()
-        .find_map(|b| b["source"].as_str().map(str::to_owned));
     doc["glossary"] = json!([]);
-    doc["sources"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|s| s["key"].as_str() == cited.as_deref());
-    doc["blocks"] = Value::Array(head.into_iter().chain(questions).chain(tail).collect());
+    doc["sources"] = json!([]);
+    doc["blocks"] = Value::Array(std::iter::once(head).chain(questions).collect());
     doc
 }
 

@@ -1474,18 +1474,12 @@ async fn the_lesson_exposes_kind_branch_skills_and_assessment_result() {
     );
 }
 
-/// The document a diagnostic of the `main` branch is: the lesson fixture with
-/// one medium and one hard question per skill instead of its exercises.
+/// The document a diagnostic of the `main` branch is: the lesson fixture's
+/// heading followed by one medium and one hard question per skill, with no
+/// `primary_source`, no `ask_agent`, no sources and no glossary (contract v1.11).
 fn diagnostic_document(skills: &[&str]) -> String {
     let mut doc: Value = serde_json::from_str(&document()).unwrap();
-    let blocks = doc["blocks"].as_array().unwrap().clone();
-    let head = blocks.iter().take(1).cloned();
-    let tail: Vec<Value> = blocks
-        .iter()
-        .skip(1)
-        .filter(|b| matches!(b["type"].as_str(), Some("primary_source" | "ask_agent")))
-        .cloned()
-        .collect();
+    let head = doc["blocks"].as_array().unwrap()[0].clone();
     let questions = skills.iter().flat_map(|skill| {
         ["medium", "hard"].map(|difficulty| {
             json!({
@@ -1495,16 +1489,9 @@ fn diagnostic_document(skills: &[&str]) -> String {
             })
         })
     });
-    // The Validator refuses sources and terms no block cites.
-    let cited = tail
-        .iter()
-        .find_map(|b| b["source"].as_str().map(str::to_owned));
     doc["glossary"] = json!([]);
-    doc["sources"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|s| s["key"].as_str() == cited.as_deref());
-    doc["blocks"] = Value::Array(head.chain(questions).chain(tail).collect());
+    doc["sources"] = json!([]);
+    doc["blocks"] = Value::Array(std::iter::once(head).chain(questions).collect());
     doc.to_string()
 }
 
