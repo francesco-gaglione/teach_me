@@ -9,6 +9,15 @@ import org.junit.Test
 
 class ContentLanguageTest {
     @Test
+    fun `the fixed answer is Italian for it and English for any other language`() {
+        assertEquals("it", fixedAnswerLanguage("it"))
+        assertEquals("it", fixedAnswerLanguage("it-CH"))
+        assertEquals("en", fixedAnswerLanguage("en"))
+        assertEquals("en", fixedAnswerLanguage("fr"))
+        assertEquals("en", fixedAnswerLanguage(""))
+    }
+
+    @Test
     fun `an absent lang means the language of the topic`() {
         assertEquals("en", effectiveLang(null, "en"))
         assertEquals("it", effectiveLang("  ", "it"))

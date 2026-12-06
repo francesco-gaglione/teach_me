@@ -34,6 +34,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.InMemoryTopicTabInbox
+import com.teachme.core.model.LessonKind
 import com.teachme.core.model.LessonView
 import com.teachme.core.model.ManualUserScopes
 import com.teachme.core.model.StrokeRecord
@@ -88,8 +89,10 @@ class LessonPaletteUiTest {
         tool: PenTool = PenTool.PEN,
         notes: List<StrokeRecord> = emptyList(),
         doc: String = NOTES_DOC,
+        kind: LessonKind = LessonKind.Lesson,
     ) {
-        backend.view = ApiResult.Success(LessonView(lesson(), doc, emptyList(), null, emptyList(), notes))
+        backend.view =
+            ApiResult.Success(LessonView(lesson().copy(kind = kind), doc, emptyList(), null, emptyList(), notes))
         val queue = MemoryQueue()
         vm =
             LessonViewModel(
@@ -271,6 +274,34 @@ class LessonPaletteUiTest {
             .map { it.label }
 
     // --- the palette ---------------------------------------------------------------------------------------------
+
+    /** The same pen stroke and hover at a fixed place of the root, whatever the lesson draws there. */
+    private fun strokeAndHover() {
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        pen((0..12).map { Offset(root.left + 60f + it * 20f, root.top + 300f + (if (it % 2 == 0) 0f else 12f)) })
+        clock = maxOf(clock, SystemClock.uptimeMillis()) + 1000
+        send(MotionEvent.ACTION_HOVER_MOVE, root.center, clock, clock)
+        rule.mainClock.advanceTimeBy(200)
+    }
+
+    @Test
+    fun `a final assessment takes no pen input and shows no palette`() {
+        open(kind = LessonKind.FinalAssessment)
+        assertFalse(ready.hasStudyTools)
+        strokeAndHover()
+        assertEquals(0, strokes.size)
+        assertTrue(ready.highlights.isEmpty())
+        rule.onNodeWithContentDescription("Strumento").assertDoesNotExist()
+    }
+
+    @Test
+    fun `control, the same stroke on an ordinary lesson writes ink and shows the palette`() {
+        open(kind = LessonKind.Lesson)
+        assertTrue(ready.hasStudyTools)
+        strokeAndHover()
+        assertEquals(1, strokes.size)
+        rule.onNodeWithContentDescription("Strumento").assertExists()
+    }
 
     @Test
     fun `the tool selector changes the tool, shows its controls and remembers the choice`() {

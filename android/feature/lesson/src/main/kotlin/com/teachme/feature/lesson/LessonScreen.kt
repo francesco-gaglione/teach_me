@@ -62,6 +62,7 @@ import com.teachme.core.model.gradeBlocker
 import com.teachme.core.ui.LocalLlmKeyStatus
 import com.teachme.core.ui.LocalOpenLlmKeySettings
 import com.teachme.sdui.highlight.LocalHighlightHost
+import com.teachme.sdui.highlight.NoHighlights
 import com.teachme.sdui.ink.InkEdit
 import com.teachme.sdui.logic.LessonProgress
 import com.teachme.sdui.model.Heading
@@ -363,12 +364,12 @@ internal fun LessonContent(
         }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSdui provides environment,
-        LocalHighlightHost provides highlightHost,
+        LocalHighlightHost provides if (ready.hasStudyTools) highlightHost else NoHighlights,
     ) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .penWatcher(palette::onPenEvent)
+                .then(if (ready.hasStudyTools) Modifier.penWatcher(palette::onPenEvent) else Modifier)
                 .onPreviewKeyEvent { e ->
                     when {
                         e.type == KeyEventType.KeyDown && e.key == Key.F6 -> {
@@ -404,7 +405,7 @@ internal fun LessonContent(
                 // Not in the preview pass: a text field that is focused takes Ctrl+Z for its own text first, and only
                 // what nobody handled reaches the notes (handwriting.md section 6.2).
                 .onKeyEvent { e ->
-                    when (inkShortcut(e)) {
+                    when (inkShortcut(e).takeIf { ready.hasStudyTools }) {
                         InkShortcut.UNDO -> {
                             undoInk()
                             true
@@ -454,7 +455,7 @@ internal fun LessonContent(
                         onClose = onClose,
                         onIndex = { sheet = SheetCode.INDEX },
                         queueIndicator = queueIndicator,
-                        listen = listenAction,
+                        listen = listenAction.takeIf { ready.hasStudyTools },
                     )
                     AnimatedVisibility(
                         visible = audio.continuous,
@@ -485,7 +486,13 @@ internal fun LessonContent(
                                     Float.MAX_VALUE
                                 },
                         )
-                    Box(Modifier.weight(1f).fillMaxWidth().inkInput(ink)) {
+                    Box(
+                        Modifier
+                            .weight(
+                                1f,
+                            ).fillMaxWidth()
+                            .then(if (ready.hasStudyTools) Modifier.inkInput(ink) else Modifier),
+                    ) {
                         LazyColumn(
                             state = listState,
                             modifier =
@@ -557,12 +564,12 @@ internal fun LessonContent(
                             }
                         }
                         // Over everything in the column, panel included (it clips to the writing area); no touches.
-                        InkLayers(ink)
+                        if (ready.hasStudyTools) InkLayers(ink)
                     }
                 }
             }
 
-            if (!ready.showSummary) {
+            if (!ready.showSummary && ready.hasStudyTools) {
                 LessonPaletteBar(
                     ready = ready,
                     palette = palette,

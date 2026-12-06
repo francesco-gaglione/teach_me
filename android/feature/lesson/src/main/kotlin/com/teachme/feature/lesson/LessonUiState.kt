@@ -225,6 +225,9 @@ sealed interface LessonUiState {
         /** `Lesson.kind`; an ordinary lesson for a sample lesson. */
         val kind: LessonKind get() = lesson?.kind ?: LessonKind.Lesson
 
+        /** Highlight/ink palette and "Ascolta" are for lessons and the diagnostic; the branch and final assessments hide them. */
+        val hasStudyTools: Boolean get() = kind != LessonKind.BranchAssessment && kind != LessonKind.FinalAssessment
+
         /** Diagnostic and assessment lessons: one question per step, no context pane, no index (assessment-lessons.md 2). */
         val paged: Boolean get() = PagedSections.applies(kind)
 

@@ -556,7 +556,11 @@ private fun DiagnosticActions(
     }
 }
 
-/** A string of the Topic's language (the fixed "Non lo so." is sent as the learner's answer): falls back to the default texts. */
+/** The language of the fixed "Non lo so." answer: Italian for an Italian Topic, English for any other language. */
+internal fun fixedAnswerLanguage(lang: String): String =
+    if (lang.substringBefore('-').equals("it", ignoreCase = true)) "it" else "en"
+
+/** A string in the language of the Topic (the fixed "Non lo so." is sent as the learner's answer): it or en only, English otherwise. */
 @Composable
 private fun topicString(
     res: Int,
@@ -566,7 +570,7 @@ private fun topicString(
     return remember(res, lang, context) {
         runCatching {
             val config = Configuration(context.resources.configuration)
-            config.setLocale(Locale.forLanguageTag(lang))
+            config.setLocale(Locale.forLanguageTag(fixedAnswerLanguage(lang)))
             context.createConfigurationContext(config).getString(res)
         }.getOrElse { context.getString(res) }
     }

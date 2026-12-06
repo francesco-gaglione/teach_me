@@ -163,7 +163,7 @@ Il documento salvato dal backend è completo. Quando l'app lo richiede (`GET /le
 
 In `docs/contracts/fixtures/`:
 
-- `lesson-*.json`: lezioni **valide** che coprono i 17 tipi fino alla v1.6 (v1.7: `prediction` has no fixture yet, to be added with the build work on the Generator's Socratic blocks); usate dal Validator (devono passare) e dall'app (schermata Lezione che carica una fixture).
+- `lesson-*.json`: lezioni **valide** che coprono i 17 tipi fino alla v1.6 (v1.7: `prediction` has no fixture in this folder yet; the socratic lesson fixture used by the backend tests and the app tests is `backend/crates/domain/tests/fixtures/socratic/lesson-socratic.json` and `android/sdui/src/test/resources/socratic/lesson-socratic.json`); usate dal Validator (devono passare) e dall'app (schermata Lezione che carica una fixture).
 - `invalid/*.json`: un file per codice di errore del §6 (dove testabile senza contesto del Topic), con accanto `*.expected.json` = lista dei `code` attesi.
 - `unknown-type.json`: lezione valida tranne un blocco di tipo inventato (l'app mostra il fallback; il Validator la rifiuta con `unknown_block_type`).
 
@@ -258,7 +258,7 @@ Optional fields, with the enums of `sdui-schema-v1.json`:
 
 - It has no `required` field: it is not an exercise.
 - No attempt, no grading, no evidence: the answer stays only on the device, as for `checklist` (§4).
-- Its visual spec is not yet in `docs/design/components/` (open).
+- Its visual spec is `docs/design/components/prediction.md`.
 
 ### 11.4 Validator rules (prose)
 

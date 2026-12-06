@@ -72,6 +72,13 @@ class PagedUiTest {
         assertTrue(exists("Introduzione"))
     }
 
+    @Test fun `branch and final assessments hide the study tools, the others keep them`() {
+        assertFalse(readyOf(LessonKind.BranchAssessment, 1).hasStudyTools)
+        assertFalse(readyOf(LessonKind.FinalAssessment, 1).hasStudyTools)
+        assertTrue(readyOf(LessonKind.Diagnostic, 1).hasStudyTools)
+        assertTrue(readyOf(LessonKind.Lesson, 1).hasStudyTools)
+    }
+
     @Test fun `question k of N is shown from the first question`() {
         rule.setContent { Subtitle(readyOf(LessonKind.FinalAssessment, 3)) }
         assertTrue(exists("Domanda 2 di 3"))

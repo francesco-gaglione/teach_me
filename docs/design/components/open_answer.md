@@ -397,7 +397,7 @@ These chains exist to show that §S2.7.2a is constructible, not to be copied: th
 
 ### S2.8 Accessibility
 
-- New panel/turn arriving after an action: the **panel** has `liveRegion = Polite` and gets the focus (as `_exercises.md` §4). Read text: «<word>. <feedback>. Rilancio: <question>.» The follow-up group is a `heading` «Rilancio» (TalkBack navigation by headings) followed by the question and the field.
+- New panel/turn arriving after an action: the **panel** has `liveRegion = Polite` and the **focus does not move** (§S2.4, L3; the announcement alone tells the person). Read text: «<word>. <feedback>. Rilancio: <question>.» The follow-up group is a `heading` «Rilancio» (TalkBack navigation by headings) followed by the question and the field.
 - Field label = the follow-up question (not the original), `contentDescription` «Risposta al rilancio, modifica testo, N caratteri su max».
 - `TurnRow`: «Risposta precedente, Quasi. Chiusa, tocca per aprire.» (rows read in order; no ordinal)
 - Font 200 %: `TurnRow` grows (text wraps up to 2 lines, chevron stays); the hairline and the field stay full width.
@@ -405,7 +405,7 @@ These chains exist to show that §S2.7.2a is constructible, not to be copied: th
 
 ### S2.9 Recap
 
-Rows of `lesson.md` §7.1 for this block: «Corretto al primo tentativo» (L2, n = 1), **«Corretto dopo un rilancio»** (L2, n ≥ 2, `check-circle`), **«Spiegato»** (L4, `minus-circle`, also listed in «Da rivedere» with «Rivedi», which opens the lesson read-only at this block). No count of attempts, no «3 tentativi».
+Rows of `lesson.md` §7.1 for this block: «Corretto» (L2, n = 1), **«Corretto dopo un rilancio»** (L2, n ≥ 2, `check-circle`), **«Spiegato»** (L4, `minus-circle`, also listed in «Da rivedere» with «Rivedi», which opens the lesson read-only at this block). No count of attempts, no «3 tentativi».
 
 ### Proposals for backend/evals/grader/follow-up.cases.json (issue #35)
 

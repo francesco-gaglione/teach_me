@@ -124,7 +124,7 @@ internal fun PredictionBlock(block: Prediction) {
             horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
         ) {
             TeachIcon(
-                TeachIcons.HelpCircle,
+                TeachIcons.MessageCircleQuestion,
                 contentDescription = null,
                 tint = colors.inkSoft,
                 size = TeachTheme.layout.iconSizeSmall,
