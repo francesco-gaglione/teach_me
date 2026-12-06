@@ -431,6 +431,7 @@ pub fn grader_checks(
             socratic::FORBIDDEN_TERMS
             | socratic::NO_NGRAM_OVERLAP_WITH_RUBRIC
             | socratic::OVERLAP_WITH_PREVIOUS_MAX
+            | socratic::SINGLE_QUESTION_MARK
                 if unreadable(key).is_some() =>
             {
                 unreadable(key)?.with_severity(v)
@@ -444,6 +445,9 @@ pub fn grader_checks(
             }
             socratic::OVERLAP_WITH_PREVIOUS_MAX => {
                 socratic::overlap_with_previous_max(v, follow_up.as_deref(), ctx).with_severity(v)
+            }
+            socratic::SINGLE_QUESTION_MARK => {
+                socratic::single_question_mark(v, follow_up.as_deref()).with_severity(v)
             }
             structure::VERDICT_NEVER => structure::verdict_never(v, &verdict).with_severity(v),
             structure::POINTS_MET_COHERENT => {
@@ -687,7 +691,7 @@ mod tests {
     #[test]
     fn an_unreadable_follow_up_fails_the_text_checks_and_an_absent_one_passes() {
         let s = spec(
-            &json!({"forbidden_terms": ["x"], "no_ngram_overlap_with_rubric": true, "overlap_with_previous_max": 0.5}),
+            &json!({"forbidden_terms": ["x"], "no_ngram_overlap_with_rubric": true, "overlap_with_previous_max": 0.5, "single_question_mark": true}),
         );
         let ctx = FollowUpContext::default();
         let with = |f: Value| json!({"verdict": "incorrect", "feedback": "f", "misconception": null, "follow_up": f});
@@ -715,6 +719,7 @@ mod tests {
                 "forbidden_terms",
                 "no_ngram_overlap_with_rubric",
                 "overlap_with_previous_max",
+                "single_question_mark",
             ] {
                 assert_eq!(status_of(&c, name), Status::Fail, "{bad} {name}");
             }
