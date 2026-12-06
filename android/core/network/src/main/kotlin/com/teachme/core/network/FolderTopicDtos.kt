@@ -69,7 +69,7 @@ internal data class UpdateTopicRequest(
     @SerialName("target_level") val targetLevel: Int? = null,
 )
 
-internal fun TutoringMode.toWire(): String = if (this == TutoringMode.Standard) "standard" else "socratic"
+internal fun TutoringMode.toWire(): String = wire
 
 /** RFC 3339 with any offset (api-conventions §5). */
 private fun parseInstant(value: String): Instant = OffsetDateTime.parse(value).toInstant()

@@ -104,6 +104,8 @@ class LessonPaletteUiTest {
                 StrokeSyncer(backend, strokeStore, ManualUserScopes()),
                 queue,
                 InMemoryTopicTabInbox(),
+                NoSkillsRepository,
+                NoNextStepRepository,
             )
         rule.setContent {
             TeachTheme { LessonRoute(onClose = {}, onAskAgent = null, viewModel = vm, audioViewModel = audioOff()) }

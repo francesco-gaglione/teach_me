@@ -67,6 +67,8 @@ class LessonViewModelTest {
         ),
         MemoryQueue(),
         InMemoryTopicTabInbox(),
+        NoSkillsRepository,
+        NoNextStepRepository,
     )
 
     private fun ready(vm: LessonViewModel) = vm.state.value as LessonUiState.Ready

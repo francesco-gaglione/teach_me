@@ -77,6 +77,7 @@ internal fun renderabilityProblem(
         is LessonLink -> if (block.lessonId.blank() || block.label.blank()) "empty link" else null
         is AskAgent -> if (block.promptHint.blank()) "empty prompt hint" else null
         // A diagram that cannot be drawn is still shown as text (alt), so only a blank alt makes it unrenderable.
+        is Prediction -> if (block.prompt.blank()) "empty prompt" else null
         is Diagram -> if (block.alt.blank()) "empty alt" else null
         is MissingComponent -> null
         is Unavailable -> null

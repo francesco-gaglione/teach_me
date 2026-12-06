@@ -5,20 +5,27 @@ import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.KeyNotice
 import com.teachme.core.model.LearningRecord
 import com.teachme.core.model.Lesson
+import com.teachme.core.model.LessonKind
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.MAX_HIGHLIGHTS
 import com.teachme.core.model.QualityWarning
 import com.teachme.core.model.TopicJob
+import com.teachme.core.model.TutoringMode
 import com.teachme.sdui.highlight.Highlight
 import com.teachme.sdui.highlight.HighlightColor
 import com.teachme.sdui.ink.InkColor
 import com.teachme.sdui.ink.InkHistory
 import com.teachme.sdui.ink.InkWidth
+import com.teachme.sdui.logic.AssessmentHold
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.logic.LessonProgress
 import com.teachme.sdui.logic.LessonSavedState
 import com.teachme.sdui.logic.LessonSections
+import com.teachme.sdui.logic.PagedSections
+import com.teachme.sdui.logic.PredictionLogic
+import com.teachme.sdui.logic.Section
 import com.teachme.sdui.model.LessonDocument
+import com.teachme.sdui.model.Prediction
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import java.time.Instant
@@ -185,7 +192,46 @@ sealed interface LessonUiState {
         val inkTooLarge: Boolean = false,
         /** ISO 639-1 language of the Topic; "it" while unknown (sample lesson, Topic not reachable yet). */
         val contentLanguage: String = "it",
+        /** The paged lesson was opened with answers already given: its introduction step is not drawn again (assessment-lessons.md 2). */
+        val introSkipped: Boolean = false,
+        /** An unfinished assessment reopened more than a day after its last answer: the quiet line above the first card. */
+        val lateReopenNote: Boolean = false,
+        /** The skills of the Topic, read once for the summary of a diagnostic or an assessment (assessment-lessons.md 6.2). */
+        val skills: SummarySkills = SummarySkills.Idle,
+        /** Whether the lesson was read again for a missing `assessment_result` (assessment-lessons.md 6.3). */
+        val resultCheck: ResultCheck = ResultCheck.Idle,
+        /** When a failed branch assessment can be repeated, from the next step. */
+        val repeat: SummaryRepeat = SummaryRepeat.Idle,
     ) : LessonUiState {
+        /** A branch or final assessment whose job is done but whose result is not there: look once more. */
+        val wantsResultCheck: Boolean
+            get() =
+                (kind == LessonKind.BranchAssessment || kind == LessonKind.FinalAssessment) &&
+                    completion is CompletionUi.Done &&
+                    lesson?.assessmentResult == null &&
+                    resultCheck == ResultCheck.Idle
+
+        /** A failed branch assessment: the next step tells when it can be repeated. */
+        val wantsRepeatTime: Boolean
+            get() =
+                kind == LessonKind.BranchAssessment &&
+                    lesson?.assessmentResult?.status == com.teachme.core.model.AssessmentStatus.Failed &&
+                    repeat == SummaryRepeat.Idle
+
+        /** The closing job is over for a diagnostic or an assessment and the skills of the Topic were not asked yet. */
+        val wantsSkills: Boolean
+            get() = kind != LessonKind.Lesson && completion is CompletionUi.Done && skills == SummarySkills.Idle
+
+        /** `Lesson.kind`; an ordinary lesson for a sample lesson. */
+        val kind: LessonKind get() = lesson?.kind ?: LessonKind.Lesson
+
+        /** Diagnostic and assessment lessons: one question per step, no context pane, no index (assessment-lessons.md 2). */
+        val paged: Boolean get() = PagedSections.applies(kind)
+
+        /** The verdicts of an assessment are held until its last question is sent (derived from the answers, never stored). */
+        val assessmentHeld: Boolean
+            get() = AssessmentHold.holds(kind) && !readOnly && AssessmentHold.held(sections) { saved.exercise(it) }
+
         val canUndoInk: Boolean get() = ink.canUndo
 
         val canRedoInk: Boolean get() = ink.canRedo
@@ -204,6 +250,32 @@ sealed interface LessonUiState {
 
         fun exercise(id: String): ExerciseState = saved.exercise(id)
 
-        fun isUnlocked(): Boolean = LessonProgress.isUnlocked(sections.sections[currentIndex]) { saved.exercise(it) }
+        /** Lesson with `tutoring_mode = socratic`: practice open answers have follow-ups. A sample lesson is standard. */
+        val socratic: Boolean get() = lesson?.tutoringMode == TutoringMode.Socratic
+
+        /** The prediction of the current section that still hides its rest and locks "Continua" (prediction.md, Gating). */
+        val predictionPending: Prediction?
+            get() = PredictionLogic.pending(sections.sections[currentIndex], !readOnly) { saved.exercise(it) }
+
+        /** The sections as drawn: the revealed ones, the current one cut at its pending prediction. */
+        val shownSections: List<Section>
+            get() {
+                val revealed = sections.sections.take(saved.revealedCount.coerceAtLeast(1))
+                val current = sections.sections.getOrNull(currentIndex) ?: return revealed
+                if (predictionPending == null) return revealed
+                val cut = PredictionLogic.shownItems(current, !readOnly) { saved.exercise(it) }
+                return revealed.map { if (it.index == current.index) it.copy(items = cut) else it }
+            }
+
+        fun isUnlocked(): Boolean =
+            predictionPending == null &&
+                LessonProgress.isUnlocked(sections.sections[currentIndex], socratic) { saved.exercise(it) }
+
+        /** "Continua" waits for the answer to a follow-up (or its grade), not for a first answer. */
+        val followUpLocked: Boolean
+            get() =
+                LessonProgress
+                    .missing(sections.sections[currentIndex], socratic) { saved.exercise(it) }
+                    .any { saved.exercise(it.id).inFollowUpLoop }
     }
 }

@@ -19,6 +19,7 @@ import com.teachme.sdui.model.MissingComponent
 import com.teachme.sdui.model.OpenAnswer
 import com.teachme.sdui.model.OrderSteps
 import com.teachme.sdui.model.Paragraph
+import com.teachme.sdui.model.Prediction
 import com.teachme.sdui.model.PrimarySource
 import com.teachme.sdui.model.QuizMulti
 import com.teachme.sdui.model.QuizSingle
@@ -69,6 +70,7 @@ val DefaultBlockRegistry: BlockRegistry =
             "lesson_link" to typed<LessonLink> { LessonLinkBlock(it) },
             "ask_agent" to typed<AskAgent> { AskAgentBlock(it) },
             "diagram" to typed<Diagram> { DiagramBlockView(it) },
+            "prediction" to typed<Prediction> { PredictionBlock(it) },
             "missing_component" to
                 typed<MissingComponent> { missing ->
                     // Only reached outside the lesson column (which flattens it): same result, as a plain column.

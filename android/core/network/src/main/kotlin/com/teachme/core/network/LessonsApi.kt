@@ -1,5 +1,6 @@
 package com.teachme.core.network
 
+import com.teachme.core.model.ATTEMPT_PENDING_CODE
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.Attempt
 import com.teachme.core.model.GlossaryTerm
@@ -125,6 +126,8 @@ class KtorLessonsApi
             attempts: List<QueuedAttempt>,
             timeoutMs: Long?,
         ): ApiResult<List<Attempt>> =
+            // 409 `attempt_pending` (a follow-up sent before the previous turn was graded) is kept apart from the
+            // 409 of a closed lesson: the app reconciles silently (open_answer.md section S2.3, state L10).
             apiCall({
                 client.post {
                     url { path("api", "v1", "lessons", lessonId, "attempts") }
@@ -132,7 +135,9 @@ class KtorLessonsApi
                     setBody(SubmitAttemptsRequest(attempts.map { it.toRequest() }))
                     timeoutMs?.let { ms -> timeout { requestTimeoutMillis = ms } }
                 }
-            }) { response -> response.body<SubmitAttemptsResponse>().attempts.map { it.toModel() } }
+            }, keepCodes = setOf(ATTEMPT_PENDING_CODE)) { response ->
+                response.body<SubmitAttemptsResponse>().attempts.map { it.toModel() }
+            }
 
         override suspend fun completeLesson(lessonId: String): ApiResult<TopicJob> =
             apiCall({ client.post { url { path("api", "v1", "lessons", lessonId, "complete") } } }) {

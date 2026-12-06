@@ -15,10 +15,13 @@ import com.teachme.core.model.LessonStateStore
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
 import com.teachme.core.model.LlmKeyMonitor
+import com.teachme.core.model.NextStepRepository
 import com.teachme.core.model.NoLlmKeyMonitor
+import com.teachme.core.model.SkillsRepository
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicTabInbox
 import com.teachme.core.model.TopicTabNames
+import com.teachme.core.model.TutoringMode
 import com.teachme.sdui.highlight.Highlight
 import com.teachme.sdui.highlight.HighlightColor
 import com.teachme.sdui.ink.InkColor
@@ -28,10 +31,13 @@ import com.teachme.sdui.ink.InkOperation
 import com.teachme.sdui.ink.InkSet
 import com.teachme.sdui.ink.InkWidth
 import com.teachme.sdui.ink.Stroke
+import com.teachme.sdui.logic.AssessmentHold
 import com.teachme.sdui.logic.AttemptRestore
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.logic.LessonProgress
 import com.teachme.sdui.logic.LessonSavedState
+import com.teachme.sdui.logic.LessonSections
+import com.teachme.sdui.logic.PagedSections
 import com.teachme.sdui.logic.SectionBuilder
 import com.teachme.sdui.model.LessonDocument
 import com.teachme.sdui.model.LessonParser
@@ -45,6 +51,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,6 +74,10 @@ class LessonViewModel
         private val strokeSync: StrokeSyncer,
         private val queue: AttemptQueue,
         private val tabInbox: TopicTabInbox,
+        /** The skills of the Topic, read for the summary of a diagnostic or an assessment. */
+        private val skills: SkillsRepository,
+        /** The next step, read for when a failed branch assessment can be repeated. */
+        private val nextSteps: NextStepRepository,
         /** Told when the Grader evaluated an answer: the service works, so a remembered credit or key problem is stale. */
         llmKey: LlmKeyMonitor = NoLlmKeyMonitor,
         clock: AppClock = AppClock { System.currentTimeMillis() },
@@ -82,7 +94,7 @@ class LessonViewModel
         private val highlights = HighlightsController(host, highlightSync)
         private val inkNotes = LessonInkNotes(host, strokeSync)
         private val submitter: AttemptSubmitter =
-            AttemptSubmitter(host, syncer, llmKey) { completion.onClosedElsewhere() }
+            AttemptSubmitter(host, syncer, llmKey, reconcile = ::reconcileAttempts) { completion.onClosedElsewhere() }
         private val completion: LessonCompletion =
             LessonCompletion(
                 host,
@@ -99,9 +111,70 @@ class LessonViewModel
 
         init {
             startPersisting()
+            startSkillsLoading()
+            startResultChecking()
+            startRepeatLoading()
             highlights.startHighlightPersisting()
             inkNotes.startInkPersisting()
             load()
+        }
+
+        /**
+         * The summary of a diagnostic or an assessment reads `GET /topics/{id}/skills` once the closing job is done (assessment-lessons.md 6.2).
+         * It follows the state, not one transition: a closed lesson is "done" when it opens, after a poll, a retry, or a closing from another device.
+         */
+        private fun startSkillsLoading() {
+            viewModelScope.launch {
+                _state
+                    .map { (it as? LessonUiState.Ready)?.takeIf { ready -> ready.wantsSkills }?.lesson?.topicId }
+                    .distinctUntilChanged()
+                    .collect { topicId ->
+                        if (topicId == null) return@collect
+                        host.mutate { it.copy(skills = SummarySkills.Loading) }
+                        val loaded =
+                            when (val result = skills.getSkillMap(topicId)) {
+                                is ApiResult.Success -> SummarySkills.Loaded(result.value)
+                                is ApiResult.Failure -> SummarySkills.Failed
+                            }
+                        host.mutate { it.copy(skills = loaded) }
+                    }
+            }
+        }
+
+        /**
+         * A closed assessment whose job is done but whose `assessment_result` is still null: the lesson is read once more
+         * from the backend. If it is still null the summary says so and offers "Riprova" (see [retryResult]).
+         */
+        private fun startResultChecking() {
+            viewModelScope.launch {
+                _state
+                    .map { (it as? LessonUiState.Ready)?.takeIf { ready -> ready.wantsResultCheck }?.lesson?.id }
+                    .distinctUntilChanged()
+                    .collect { id ->
+                        if (id == null) return@collect
+                        host.mutate { it.copy(resultCheck = ResultCheck.Checking) }
+                        completion.refreshFromBackend()
+                        host.mutate { it.copy(resultCheck = ResultCheck.Checked) }
+                    }
+            }
+        }
+
+        /** "Riprova" of a summary with no result: reads the lesson again. */
+        fun retryResult() = mutate { it.copy(resultCheck = ResultCheck.Idle) }
+
+        /** When a failed branch assessment can be repeated: the next step says `wait` for `assessment_cooldown` (skills.md 9). */
+        private fun startRepeatLoading() {
+            viewModelScope.launch {
+                _state
+                    .map { (it as? LessonUiState.Ready)?.takeIf { ready -> ready.wantsRepeatTime }?.lesson?.topicId }
+                    .distinctUntilChanged()
+                    .collect { topicId ->
+                        if (topicId == null) return@collect
+                        host.mutate { it.copy(repeat = SummaryRepeat.Loading) }
+                        val at = (nextSteps.getNextStep(topicId) as? ApiResult.Success)?.value?.repeatTime()
+                        host.mutate { it.copy(repeat = SummaryRepeat.Known(at)) }
+                    }
+            }
         }
 
         @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -109,6 +182,45 @@ class LessonViewModel
             viewModelScope.launch {
                 persistRequests.receiveAsFlow().debounce(PERSIST_DEBOUNCE_MS).collect { persistNow() }
             }
+        }
+
+        /**
+         * A follow-up turn did not fit the backend's state (`409 attempt_pending`, `422 out_of_order` or `attempt_limit`):
+         * silently reload the attempts and rebuild the blocks from them (open_answer.md section S2.3, state L10).
+         */
+        private suspend fun reconcileAttempts(blockIds: Set<String>): ReconcileResult {
+            val result = lessons.getLesson(key)
+            val view =
+                when (result) {
+                    is ApiResult.Success -> result.value
+                    is ApiResult.Failure ->
+                        return when (result.failure) {
+                            ApiFailure.NotFound -> {
+                                host.fail(LessonUiState.Gone)
+                                ReconcileResult.Stop
+                            }
+                            ApiFailure.Unauthorized -> {
+                                host.setAuthError(true)
+                                ReconcileResult.Stop
+                            }
+                            else -> ReconcileResult.Retry
+                        }
+                }
+            val unsent = queue.pending(key).map { it.blockId to it.attemptNumber }.toSet()
+            host.mutate { ready ->
+                ready.copy(
+                    saved =
+                        AttemptRestore.apply(
+                            ready.saved,
+                            host.exercises.values.toList(),
+                            view.attempts,
+                            unsent,
+                            socratic = view.lesson.tutoringMode == TutoringMode.Socratic,
+                            rebuild = blockIds,
+                        ),
+                )
+            }
+            return ReconcileResult.Done
         }
 
         fun retryLoad() {
@@ -173,7 +285,13 @@ class LessonViewModel
             stamp: FetchStamp?,
             inkStamp: FetchStamp?,
         ) {
-            val sections = SectionBuilder.build(document)
+            // A diagnostic or an assessment is paged: one question per step (assessment-lessons.md section 2).
+            val sections =
+                if (view != null && PagedSections.applies(view.lesson.kind)) {
+                    PagedSections.build(document)
+                } else {
+                    SectionBuilder.build(document)
+                }
             host.exercises = sections.sections.flatMap { it.exercises }.associateBy { it.id }
             val ids =
                 sections.sections
@@ -203,11 +321,29 @@ class LessonViewModel
             saved = saved.copy(exercises = saved.exercises.mapValues { it.value.copy(evaluating = false) })
             if (view != null) {
                 val unsent = queue.pending(key).map { it.blockId to it.attemptNumber }.toSet()
-                saved = AttemptRestore.apply(saved, host.exercises.values.toList(), view.attempts, unsent)
+                saved =
+                    AttemptRestore.apply(
+                        saved,
+                        host.exercises.values.toList(),
+                        view.attempts,
+                        unsent,
+                        socratic = view.lesson.tutoringMode == TutoringMode.Socratic,
+                    )
                 if (view.lesson.status == LessonStatus.Completed) {
                     saved = saved.copy(revealedCount = sections.sections.size, completed = true)
                 }
             }
+            val resumed = view != null && PagedSections.applies(view.lesson.kind) && sections.anyAnswered(saved)
+            if (resumed) {
+                // Back to the first unanswered question: the introduction is not drawn again.
+                saved = saved.copy(revealedCount = maxOf(saved.revealedCount, sections.firstOpenStep(saved) + 1))
+            }
+            val lateNote =
+                resumed &&
+                    view != null &&
+                    AssessmentHold.holds(view.lesson.kind) &&
+                    view.lesson.status != LessonStatus.Completed &&
+                    isLate(view)
             val shown =
                 when {
                     view == null -> emptyList()
@@ -237,6 +373,8 @@ class LessonViewModel
                     penTool = strokeSync.tool(),
                     inkColor = strokeSync.inkColor(),
                     inkWidth = strokeSync.width(),
+                    introSkipped = resumed,
+                    lateReopenNote = lateNote,
                 )
             _state.value = ready
             if (view != null) {
@@ -246,6 +384,12 @@ class LessonViewModel
                 viewModelScope.launch { highlights.attemptHighlights(retryParked = true) }
                 viewModelScope.launch { inkNotes.attemptInk(retryParked = true) }
             }
+        }
+
+        /** The last answer of the lesson is more than a day old (assessment-lessons.md section 4, "Reopening late"). */
+        private fun isLate(view: LessonView): Boolean {
+            val last = view.attempts.mapNotNull { it.answeredAt }.maxOrNull() ?: return false
+            return dispatchers.nowMs() - last.toEpochMilli() > LATE_REOPEN_MS
         }
 
         private fun watchQueue() {
@@ -446,6 +590,17 @@ class LessonViewModel
             persistNow()
         }
     }
+
+private const val LATE_REOPEN_MS = 24L * 60 * 60 * 1000
+
+/** Some question of a paged lesson already has an answer (sent, queued or restored from the backend). */
+internal fun LessonSections.anyAnswered(saved: LessonSavedState): Boolean =
+    sections.any { s -> s.exercises.any { saved.exercise(it.id).submitted } }
+
+/** Index of the first step whose question has no answer yet; the last step when every question is answered. */
+internal fun LessonSections.firstOpenStep(saved: LessonSavedState): Int =
+    sections.firstOrNull { s -> s.number != null && s.exercises.any { !saved.exercise(it.id).submitted } }?.index
+        ?: sections.lastIndex
 
 /** What a block without `lang` is written in: the Topic language, or the device language when this app does not know it. */
 internal fun contentLanguageOf(language: TopicLanguage): String =

@@ -162,6 +162,16 @@
     <string name="sdui_open_show_less">Show less</string>
     <string name="sdui_open_talk">Talk it over with the Tutor</string>
     <string name="sdui_open_talk_prompt">This is how I answered the question “%1$s…”: “%2$s”. Can you help me see what\'s missing?</string>
+    <string name="sdui_open_followup_eyebrow">Follow-up</string>
+    <string name="sdui_open_followup_announce">Follow-up: %1$s.</string>
+    <string name="sdui_open_followup_a11y">%1$s. Answer to the follow-up, edit text, %2$d characters of %3$d</string>
+    <string name="sdui_open_explained_title">Here is how it works</string>
+    <string name="sdui_open_guided_caption">The answer came after a follow-up.</string>
+    <string name="sdui_open_turn_label">Previous answer · %1$s</string>
+    <string name="sdui_open_turn_a11y_closed">Previous answer, %1$s. Collapsed, tap to open.</string>
+    <string name="sdui_open_turn_a11y_open">Previous answer, %1$s. Open, tap to close.</string>
+    <string name="sdui_open_turn_show">Show</string>
+    <string name="sdui_open_turn_hide">Hide</string>
     <string name="sdui_exercise_closed">This lesson is closed: you can no longer send answers.</string>
 
     <!-- Checklist -->
@@ -190,4 +200,28 @@
         <item quantity="other">%d handwritten notes</item>
     </plurals>
     <string name="sdui_ink_clear_action">Delete the handwritten notes on this block</string>
+
+    <!-- Surprise check and strict verdicts (open_answer.md sections S3 and S4) -->
+    <string name="sdui_open_surprise_disclosure">This was a surprise question about something you had already seen.</string>
+    <string name="sdui_open_strict_partial">In this question "almost" counts as to review.</string>
+    <string name="sdui_open_strict_partial_integrated">The problem needs every step: "almost" counts as to retry.</string>
+
+    <!-- Prediction (docs/design/components/prediction.md) -->
+    <string name="sdui_prediction_label">Before I explain</string>
+    <string name="sdui_prediction_hint">Say what you expect, even by gut feeling. We will talk about it afterwards.</string>
+    <string name="sdui_prediction_fix">Lock in the prediction</string>
+    <string name="sdui_prediction_skip">I have no idea</string>
+    <string name="sdui_prediction_reason">Write what you expect, or choose "I have no idea".</string>
+    <string name="sdui_prediction_fixed">Prediction locked in.</string>
+    <string name="sdui_prediction_skipped">That is fine: we start from zero.</string>
+    <string name="sdui_prediction_fixed_announce">Prediction locked in. The rest of the section is now visible.</string>
+    <string name="sdui_prediction_skipped_announce">That is fine: we start from zero. The rest of the section is now visible.</string>
+    <string name="sdui_prediction_a11y">Prediction, edit text, %2$d characters out of %3$d</string>
+    <!-- Diagnostic and assessment cards (assessment-lessons.md sections 3-5) -->
+    <string name="sdui_type_problem">Problem</string>
+    <string name="sdui_open_instruction_integrated">Solve the problem by writing the steps, not only the result.</string>
+    <string name="sdui_diagnostic_dont_know">I don\'t know yet</string>
+    <string name="sdui_diagnostic_dont_know_answer">I don\'t know.</string>
+    <string name="sdui_diagnostic_saved">Answer saved. We will look at it at the end.</string>
+    <string name="sdui_assessment_saved_held">Answer saved. You will see the outcome at the end of the check.</string>
 </resources>

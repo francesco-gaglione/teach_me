@@ -45,10 +45,17 @@ fun ContinueBar(
     onContinue: () -> Unit,
     onLockedTap: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The lock is a socratic follow-up (or the grade of its answer): the line says so (open_answer.md section S2.6). */
+    followUpOpen: Boolean = false,
+    /** The lock is the prediction of the section, not yet fixed or skipped (prediction.md, Gating). */
+    predictionOpen: Boolean = false,
     /** The answers are being sent before the lesson closes (lesson.md section 7.2). */
     busy: Boolean = false,
     /** "Completa lezione" was refused for the daily LLM budget: it waits for this instant (llm-key.md 10.1). */
     budgetResetAt: Instant? = null,
+    /** Labels of a diagnostic or assessment lesson ("Inizia", "Avanti", "Termina la verifica"); the lesson's own by default. */
+    continueRes: Int = R.string.lesson_continue,
+    completeRes: Int = R.string.lesson_complete,
 ) {
     val budgetWait = budgetResetAt != null && !rememberBudgetRenewed(budgetResetAt, announce = false)
     val budgetAvailability = budgetResetAt?.let { llmBudgetAvailability(it) }
@@ -56,20 +63,23 @@ fun ContinueBar(
         stringResource(
             when {
                 busy -> R.string.lesson_sending_answers
-                isLast -> R.string.lesson_complete
-                else -> R.string.lesson_continue
+                isLast -> completeRes
+                else -> continueRes
             },
         )
     var pointed by remember(missing) { mutableStateOf(false) }
     val view = LocalView.current
     val unlockedAnnouncement = stringResource(R.string.lesson_unlocked_announce)
     var wasLocked by remember { mutableStateOf(missing > 0) }
-    LaunchedEffect(missing) {
-        if (missing == 0 && wasLocked) {
+    // Fixing a prediction unlocks the bar with its own combined announcement: no second one (prediction.md).
+    var wasPrediction by remember { mutableStateOf(predictionOpen) }
+    LaunchedEffect(missing, predictionOpen) {
+        if (missing == 0 && wasLocked && !wasPrediction) {
             @Suppress("DEPRECATION")
             view.announceForAccessibility(unlockedAnnouncement)
         }
         wasLocked = missing > 0
+        wasPrediction = predictionOpen
     }
     if (missing == 0) {
         TeachButton(
@@ -85,6 +95,9 @@ fun ContinueBar(
     }
     val reason =
         when {
+            predictionOpen -> stringResource(R.string.lesson_locked_prediction)
+            // The follow-up line stays after a tap: the field is under the question, not "the question above" (S2.6).
+            followUpOpen -> stringResource(R.string.lesson_locked_followup)
             pointed -> stringResource(R.string.lesson_locked_pointed)
             missing == 1 -> stringResource(R.string.lesson_locked_one)
             else -> pluralStringResource(R.plurals.lesson_missing_count, missing, missing)

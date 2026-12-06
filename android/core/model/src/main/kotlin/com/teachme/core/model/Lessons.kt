@@ -19,6 +19,51 @@ enum class LessonStatus(
     }
 }
 
+/** `Lesson.kind` (lessons.md section 2, v1.10). A value this app does not know is read as [Lesson]. */
+enum class LessonKind(
+    val wire: String,
+) {
+    Lesson("lesson"),
+    Diagnostic("diagnostic"),
+    BranchAssessment("branch_assessment"),
+    FinalAssessment("final_assessment"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): LessonKind = entries.firstOrNull { it.wire == value } ?: Lesson
+    }
+}
+
+/** `AssessmentResult.status` of an assessment lesson. */
+enum class AssessmentStatus(
+    val wire: String,
+) {
+    Passed("passed"),
+    Failed("failed"),
+    ;
+
+    companion object {
+        /** Null for a value this app does not know: the result is then treated as not available. */
+        fun fromWire(value: String?): AssessmentStatus? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/**
+ * `Lesson.assessment_result` (lessons.md v1.10, v1.14): null until the `assessing` step succeeds (never "pending"),
+ * then the outcome of a branch or final assessment. [integratedPassed] is null when there was no integrated question.
+ */
+data class AssessmentResult(
+    val status: AssessmentStatus,
+    val failedSkillKeys: List<String> = emptyList(),
+    val integratedPassed: Boolean? = null,
+)
+
+/**
+ * Error `code` of the `409` answering a follow-up attempt sent while the previous turn is still `pending` (lessons.md
+ * section 5, v1.10). It is not the `409` of a closed lesson, so the attempts call asks to keep it.
+ */
+const val ATTEMPT_PENDING_CODE = "attempt_pending"
+
 /** A lesson of a Topic, without its document (lessons.md section 2). */
 data class Lesson(
     val id: String,
@@ -34,6 +79,16 @@ data class Lesson(
     val completedAt: Instant?,
     /** Contract v1.8: documents followed by the plan; empty when none or from an older backend. */
     val documentSources: List<DocumentSource> = emptyList(),
+    /** Contract v1.10; [LessonKind.Lesson] when absent. */
+    val kind: LessonKind = LessonKind.Lesson,
+    /** Contract v1.10; [TutoringMode.Standard] when absent or unknown. */
+    val tutoringMode: TutoringMode = TutoringMode.Standard,
+    /** Key of the branch the lesson belongs to; null when none or absent. */
+    val branchKey: String? = null,
+    /** Keys of the skills taught or checked; empty when absent. */
+    val skillKeys: List<String> = emptyList(),
+    /** Null until the assessing step succeeds, and for every lesson that is not an assessment. */
+    val assessmentResult: AssessmentResult? = null,
 )
 
 /** One uploaded document used by a lesson, with the page range chosen by the plan (1-based, inclusive). */
@@ -68,11 +123,23 @@ enum class AttemptOutcome(
     }
 }
 
-/** The Grader's verdict on an `open_answer` (lessons.md section 2). `misconception` is never shown to the learner. */
+/** The narrower question that follows a wrong or partial socratic answer (lessons.md section 5.1); [number] is 1..3. */
+data class FollowUp(
+    val number: Int,
+    val question: String,
+)
+
+/**
+ * The Grader's verdict on an `open_answer` (lessons.md section 2). `misconception` is never shown to the learner.
+ * [followUp] and [explained] are contract v1.10: absent (null, false) outside socratic practice and from an older backend.
+ */
 data class AttemptGrade(
     val verdict: AttemptOutcome,
     val feedback: String,
     val misconception: String?,
+    val followUp: FollowUp? = null,
+    /** True at the fourth error: [feedback] holds the explanation and the recheck is triggered. */
+    val explained: Boolean = false,
 )
 
 /** An attempt as the backend stored it (lessons.md section 2). */

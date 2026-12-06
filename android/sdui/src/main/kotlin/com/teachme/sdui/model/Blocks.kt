@@ -31,6 +31,9 @@ sealed interface Block {
 /** Blocks the learner answers. [required] gates the "Continue" button of the section. */
 sealed interface Exercise : Block {
     val required: Boolean
+
+    /** Key of the skill the exercise evidences (sdui.md section 11.1); null when absent. Never an internal id. */
+    val skill: String?
 }
 
 @Serializable
@@ -124,6 +127,7 @@ data class QuizSingle(
     val options: List<ChoiceOption>,
     val correct: String,
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
 ) : Exercise {
     override val type get() = "quiz_single"
 }
@@ -138,6 +142,7 @@ data class QuizMulti(
     val options: List<ChoiceOption>,
     val correct: List<String>,
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
 ) : Exercise {
     override val type get() = "quiz_multi"
 }
@@ -164,6 +169,7 @@ data class FillBlank(
     val blanks: List<Blank>,
     val feedback: OutcomeFeedback = OutcomeFeedback(),
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
 ) : Exercise {
     override val type get() = "fill_blank"
 }
@@ -184,6 +190,7 @@ data class OrderSteps(
     val steps: List<OrderStep>,
     val feedback: OutcomeFeedback = OutcomeFeedback(),
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
 ) : Exercise {
     override val type get() = "order_steps"
 }
@@ -197,11 +204,15 @@ data class Flashcard(
     val front: String,
     val back: String,
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
 ) : Exercise {
     override val type get() = "flashcard"
 }
 
-/** The backend-only `rubric` is accepted in the JSON and deliberately not kept: the app never shows it. */
+/**
+ * The backend-only `rubric` and `rubric_points` are accepted in the JSON and deliberately not kept: the app never
+ * receives them (sdui.md section 7) and never shows them. Every field of socratic mode is optional.
+ */
 @Serializable
 @SerialName("open_answer")
 data class OpenAnswer(
@@ -211,12 +222,33 @@ data class OpenAnswer(
     val question: String,
     @SerialName("max_chars") val maxChars: Int = DEFAULT_MAX_CHARS,
     override val required: Boolean = true,
+    @Serializable(with = SkillKeySerializer::class) override val skill: String? = null,
+    /** Socratic mode (sdui.md section 11.2). [OpenAnswerPurpose.Practice] when absent or unknown. */
+    @Serializable(
+        with = OpenAnswerPurposeSerializer::class,
+    ) val purpose: OpenAnswerPurpose = OpenAnswerPurpose.Practice,
+    @Serializable(with = OpenAnswerDifficultySerializer::class) val difficulty: OpenAnswerDifficulty? = null,
+    @Serializable(with = OpenAnswerProbeSerializer::class) val probe: OpenAnswerProbe = OpenAnswerProbe.Standard,
 ) : Exercise {
     override val type get() = "open_answer"
 
     companion object {
         const val DEFAULT_MAX_CHARS = 1000
     }
+}
+
+/**
+ * A question to answer in your head before reading on (sdui.md section 11.3). Not an [Exercise]: no attempt, no
+ * grading, no evidence; the learner's text stays on the device. [prompt] is inline markdown, 1-400 characters.
+ */
+@Serializable
+@SerialName("prediction")
+data class Prediction(
+    override val id: String,
+    override val lang: String? = null,
+    val prompt: String,
+) : Block {
+    override val type get() = "prediction"
 }
 
 @Serializable

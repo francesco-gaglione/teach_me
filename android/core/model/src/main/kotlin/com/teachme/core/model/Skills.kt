@@ -21,7 +21,18 @@ enum class SkillMapStatus(
 /** `flat`: one branch `main` whose header is not shown; `tree`: 2-5 branches. An unknown value is drawn as a tree. */
 enum class SkillStructure { Flat, Tree }
 
-enum class TutoringMode { Socratic, Standard }
+enum class TutoringMode(
+    val wire: String,
+) {
+    Socratic("socratic"),
+    Standard("standard"),
+    ;
+
+    companion object {
+        /** A lesson without the field, or with a value this app does not know, is [Standard]: it behaves as before. */
+        fun lessonFromWire(value: String?): TutoringMode = entries.firstOrNull { it.wire == value } ?: Standard
+    }
+}
 
 /** `SkillMap.completion` (folders-topics.md): an unknown value is drawn as in progress. */
 enum class SkillCompletion { InProgress, Completed, NeedsRecheck }

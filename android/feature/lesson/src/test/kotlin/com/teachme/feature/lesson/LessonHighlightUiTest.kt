@@ -67,6 +67,8 @@ class LessonHighlightUiTest {
                 StrokeSyncer(backend, MemoryStrokeStore(), ManualUserScopes()),
                 queue,
                 InMemoryTopicTabInbox(),
+                NoSkillsRepository,
+                NoNextStepRepository,
             )
         rule.setContent {
             TeachTheme { LessonRoute(onClose = {}, onAskAgent = null, viewModel = vm, audioViewModel = audioOff()) }

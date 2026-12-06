@@ -70,6 +70,8 @@ class HighlightsViewModelTest {
             StrokeSyncer(backend, MemoryStrokeStore(), scopes),
             queue,
             InMemoryTopicTabInbox(),
+            NoSkillsRepository,
+            NoNextStepRepository,
         ).also { created += it }
 
     private suspend fun TestScope.opened(key: String = "L1"): LessonViewModel {

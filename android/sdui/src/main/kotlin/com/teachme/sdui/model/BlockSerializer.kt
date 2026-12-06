@@ -34,6 +34,7 @@ private val LEAF_SERIALIZERS: Map<String, DeserializationStrategy<Block>> =
         "lesson_link" to LessonLink.serializer(),
         "ask_agent" to AskAgent.serializer(),
         "diagram" to Diagram.serializer(),
+        "prediction" to Prediction.serializer(),
     )
 
 /** Wire names of the catalog v1, `missing_component` included. */

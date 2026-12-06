@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.teachme.core.designsystem.TeachTheme
+import com.teachme.core.model.LessonKind
 import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.logic.Outcome
@@ -108,10 +109,22 @@ internal fun PreviewFrame(
     dark: Boolean,
     states: Map<String, ExerciseState> = emptyMap(),
     keyboard: Boolean = false,
+    socratic: Boolean = false,
+    kind: LessonKind = LessonKind.Lesson,
+    assessmentHeld: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     TeachTheme(darkTheme = dark) {
-        val env = SduiEnvironment(SAMPLE_DOCUMENT, NO_HOST, FixedStates(states), keyboard)
+        val env =
+            SduiEnvironment(
+                SAMPLE_DOCUMENT,
+                NO_HOST,
+                FixedStates(states),
+                keyboard,
+                socratic = socratic,
+                kind = kind,
+                assessmentHeld = assessmentHeld,
+            )
         CompositionLocalProvider(LocalSdui provides env) {
             Column(
                 Modifier.background(TeachTheme.colors.bg).padding(TeachTheme.spacing.md),

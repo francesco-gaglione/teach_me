@@ -22,17 +22,25 @@ sealed interface ReadingSlot {
 
 /**
  * The slots of the rows on screen. Exercises are never read: a required one still open is a [ReadingSlot.Gate], one that
- * is optional or already answered is not a slot at all (the reading goes past it).
+ * is optional or already answered is not a slot at all (the reading goes past it). An exercise whose socratic follow-up
+ * loop is open ([inFollowUpLoop]) is a gate too, since "Continua" waits for it: the voice stops before it, as before any
+ * other open exercise.
  */
 fun readingSlots(
     items: List<LessonItem>,
+    inFollowUpLoop: (String) -> Boolean = { false },
     isAnswered: (String) -> Boolean,
 ): List<ReadingSlot> =
     items.mapNotNull { item ->
         val block = (item as? LessonItem.BlockItem)?.block ?: return@mapNotNull null
         when {
             block.id.isEmpty() -> null
-            block is Exercise -> if (block.required && !isAnswered(block.id)) ReadingSlot.Gate(block.id) else null
+            block is Exercise ->
+                if (block.required && (inFollowUpLoop(block.id) || !isAnswered(block.id))) {
+                    ReadingSlot.Gate(block.id)
+                } else {
+                    null
+                }
             else -> ReadingSlot.Read(block.id)
         }
     }

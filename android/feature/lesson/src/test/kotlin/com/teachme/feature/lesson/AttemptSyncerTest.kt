@@ -74,6 +74,35 @@ class AttemptSyncerTest {
         }
 
     @Test
+    fun `a follow-up the backend finds out of order is dropped for reconciling, not reported as refused`() =
+        runTest {
+            queue.enqueue(open("o1").copy(attemptNumber = 2))
+            backend.failures +=
+                ApiFailure.Validation(listOf(ApiErrorDetail("attempts[0].attempt_number", "out_of_order")))
+            val result = syncer.flush("L1")
+            assertEquals(listOf("o1"), result.reconcile.map { it.blockId })
+            assertTrue(result.discarded.isEmpty())
+            assertEquals(0, queue.size)
+            assertEquals(FlushStatus.Done, result.status)
+        }
+
+    @Test
+    fun `a 409 attempt_pending is not the closed lesson`() =
+        runTest {
+            queue.enqueue(open("o1").copy(attemptNumber = 2))
+            backend.failures +=
+                ApiFailure.Unexpected(
+                    409,
+                    com.teachme.core.model
+                        .ApiError("attempt_pending", "x"),
+                )
+            val result = syncer.flush("L1")
+            assertEquals(FlushStatus.Done, result.status)
+            assertEquals(listOf("o1"), result.reconcile.map { it.blockId })
+            assertEquals(0, queue.size)
+        }
+
+    @Test
     fun `a 422 without an index is narrowed down one attempt at a time`() =
         runTest {
             queue.enqueue(closed("q0"))

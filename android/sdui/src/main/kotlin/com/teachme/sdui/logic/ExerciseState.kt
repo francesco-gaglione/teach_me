@@ -10,6 +10,18 @@ enum class Outcome { Correct, Partial, Incorrect }
 enum class Rating { Again, Hard, Good, Easy }
 
 /**
+ * One graded turn of a socratic follow-up loop, kept so the history can be drawn as a row (open_answer.md section S2.2).
+ * [outcome] and [feedback] are never null for a turn that is kept.
+ */
+@Serializable
+data class OpenTurn(
+    val attemptNumber: Int,
+    val answer: String,
+    val outcome: Outcome,
+    val feedback: String,
+)
+
+/**
  * Everything the learner did on one block, keyed by `block.id` and persisted per lesson. One shape for
  * all exercises (and the checklist, whose checked item ids live in [selection]) keeps persistence and
  * restore trivial; each exercise reads only the fields it uses.
@@ -59,6 +71,21 @@ data class ExerciseState(
     val autoRetried: Boolean = false,
     /** `open_answer`: the last "Valuta ora" ended pending again. */
     val reevalFailed: Boolean = false,
+    /**
+     * `open_answer` in the socratic loop: number of the latest attempt (1..4). The fields above ([texts] answer, [outcome],
+     * [feedback], [evaluating], [serverPending]) always describe this attempt; the earlier ones are in [turns].
+     */
+    val openAttempt: Int = 1,
+    /** Graded turns before [openAttempt], oldest first. Empty outside the loop. */
+    val turns: List<OpenTurn> = emptyList(),
+    /** `grade.follow_up.question` of the latest graded attempt: the narrower question to answer next. */
+    val followUp: String? = null,
+    /** The fourth error: [feedback] is the explanation and the loop is over. */
+    val explained: Boolean = false,
+    /** `prediction` block: the learner fixed the text in [texts] (never sent anywhere; prediction.md). */
+    val predictionFixed: Boolean = false,
+    /** `prediction` block: the learner chose "Non ne ho idea". Nothing of the block is kept. */
+    val predictionSkipped: Boolean = false,
 ) {
     /** The learner gave an answer (right or wrong): it counts for unlocking "Continua". */
     val done: Boolean get() = attempts > 0 || rating != null || submitted
@@ -68,4 +95,20 @@ data class ExerciseState(
 
     /** `open_answer` graded by the backend: [outcome] is the verdict and [feedback] is set. */
     val graded: Boolean get() = submitted && outcome != null && feedback != null
+
+    /** The latest graded attempt asks for a follow-up answer (state L3 of open_answer.md section S2.3). */
+    val awaitingFollowUp: Boolean
+        get() =
+            graded &&
+                followUp != null &&
+                !explained &&
+                outcome != Outcome.Correct &&
+                // Never a fifth attempt: a follow-up on the fourth one is ignored (state L8).
+                openAttempt < ExerciseReducers.MAX_OPEN_ATTEMPTS
+
+    /**
+     * "Continua" says "Rispondi al rilancio per continuare." (not the plain "Rispondi alla domanda"): a follow-up is open, or
+     * the answer to one is being graded.
+     */
+    val inFollowUpLoop: Boolean get() = awaitingFollowUp || (evaluating && openAttempt > 1)
 }

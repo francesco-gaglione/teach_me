@@ -201,22 +201,83 @@ object ExerciseReducers {
     fun submit(state: ExerciseState): ExerciseState =
         if (canSubmit(state)) state.copy(submitted = true, evaluating = true) else state
 
-    /** The Grader's verdict arrived (also late, from "Risposta registrata"). */
+    /**
+     * The Grader's verdict arrived (also late, from "Risposta registrata"). [followUp] and [explained] are the socratic
+     * loop's (the caller passes them only for a practice answer of a socratic lesson). Only the first attempt's verdict is
+     * the one that counts for the summary.
+     */
     fun graded(
         state: ExerciseState,
         verdict: Outcome,
         feedback: String,
+        followUp: String? = null,
+        explained: Boolean = false,
     ): ExerciseState =
         state.copy(
             submitted = true,
             evaluating = false,
             outcome = verdict,
             feedback = feedback,
-            firstOutcome = verdict,
+            firstOutcome = if (state.openAttempt > 1) state.firstOutcome ?: verdict else verdict,
             serverPending = false,
             notEvaluable = false,
             reevalFailed = false,
+            followUp = followUp?.takeIf { verdict != Outcome.Correct && !explained },
+            explained = explained,
         )
+
+    // --- socratic follow-up loop (open_answer.md section S2) ---------------------------------------------
+
+    /** Key of the draft of the next attempt in [ExerciseState.texts]; the answer already sent stays under [ANSWER_KEY]. */
+    const val FOLLOW_UP_KEY = "followup"
+
+    /** Highest attempt number of a socratic practice answer (lessons.md section 5, v1.10). */
+    const val MAX_OPEN_ATTEMPTS = 4
+
+    fun setFollowUpDraft(
+        state: ExerciseState,
+        text: String,
+        maxChars: Int,
+    ): ExerciseState =
+        if (state.awaitingFollowUp) {
+            state.copy(texts = state.texts + (FOLLOW_UP_KEY to text.take(maxChars.coerceAtLeast(0))))
+        } else {
+            state
+        }
+
+    fun canSubmitFollowUp(state: ExerciseState): Boolean =
+        state.awaitingFollowUp &&
+            state.openAttempt < MAX_OPEN_ATTEMPTS &&
+            state.texts[FOLLOW_UP_KEY].orEmpty().isNotBlank()
+
+    /**
+     * "Invia" on a follow-up: the graded turn moves into [ExerciseState.turns], the draft becomes the answer of attempt
+     * n + 1 and is waiting for its grade. Never possible while attempt n is not graded (`409 attempt_pending`).
+     */
+    fun submitFollowUp(state: ExerciseState): ExerciseState {
+        if (!canSubmitFollowUp(state)) return state
+        val turn =
+            OpenTurn(
+                attemptNumber = state.openAttempt,
+                answer = state.texts[ANSWER_KEY].orEmpty(),
+                outcome = state.outcome ?: Outcome.Incorrect,
+                feedback = state.feedback.orEmpty(),
+            )
+        return state.copy(
+            turns = state.turns + turn,
+            texts = state.texts - FOLLOW_UP_KEY + (ANSWER_KEY to state.texts[FOLLOW_UP_KEY].orEmpty()),
+            openAttempt = state.openAttempt + 1,
+            outcome = null,
+            feedback = null,
+            followUp = null,
+            explained = false,
+            evaluating = true,
+            serverPending = false,
+            notEvaluable = false,
+            reevalFailed = false,
+            autoRetried = false,
+        )
+    }
 
     /** The answer is kept but not graded: [onServer] says whether the backend has it (`pending`) or only the local queue. */
     fun registered(

@@ -22,6 +22,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
@@ -59,6 +61,8 @@ internal fun LessonItemRow(
     missingCount: Int,
     onContinue: () -> Unit,
     onLockedTap: () -> Unit,
+    /** The modifier of the row root from the lazy list (item animation); empty outside a list. */
+    rowModifier: Modifier = Modifier,
 ) {
     val item = items[index]
     // A control row below the previous block takes 16 dp of the gap (lesson-audio.md section 1).
@@ -71,11 +75,14 @@ internal fun LessonItemRow(
                 modifier = Modifier.padding(bottom = TeachTheme.layout.blockGap),
             )
         is LessonItem.Objective -> ObjectiveLine(item)
+        is LessonItem.AssessmentIntro -> AssessmentIntroPanel(item)
+        LessonItem.LateReopenNote -> LateReopenLine()
         is LessonItem.BlockItem ->
             Box(
-                Modifier
+                rowModifier
                     .padding(top = blockTopPadding(items, index, audio))
                     .sectionReveal(ready.justRevealed == item.sectionIndex)
+                    .then(questionPane(ready, item))
                     .then(
                         if (qualityFocusKey == item.key) {
                             Modifier.focusRequester(qualityFocus).focusable()
@@ -118,10 +125,14 @@ internal fun LessonItemRow(
                 ContinueBar(
                     isLast = ready.isLastSection,
                     missing = missingCount,
+                    followUpOpen = ready.followUpLocked,
+                    predictionOpen = ready.predictionPending != null,
                     busy = ready.completing,
                     budgetResetAt = ready.budgetResetAt,
                     onContinue = onContinue,
                     onLockedTap = onLockedTap,
+                    continueRes = pagedContinueRes(ready),
+                    completeRes = pagedCompleteRes(ready),
                 )
             }
     }
@@ -194,6 +205,21 @@ internal fun PdfLine(
     }
 }
 
+/** Each question of a diagnostic or an assessment is a group titled "Domanda k di N" (assessment-lessons.md section 8). */
+@Composable
+private fun questionPane(
+    ready: LessonUiState.Ready,
+    item: LessonItem.BlockItem,
+): Modifier {
+    if (!ready.paged || item.block !is com.teachme.sdui.model.OpenAnswer) return Modifier
+    val number =
+        ready.sections.sections
+            .getOrNull(item.sectionIndex)
+            ?.number ?: return Modifier
+    val title = stringResource(R.string.lesson_subtitle_question, number, ready.sections.numberedCount)
+    return Modifier.semantics { paneTitle = title }
+}
+
 /** Fade + slide (at most 24 dp) of a freshly revealed section; instant with "reduce animations". */
 @Composable
 internal fun Modifier.sectionReveal(enabled: Boolean): Modifier {
@@ -221,3 +247,29 @@ internal fun blockTopPadding(
     val trim = if (before != null && hasControlRowBelow(before, audio)) TeachTheme.spacing.md else 0.dp
     return (item.gap.dp() - trim).coerceAtLeast(0.dp)
 }
+
+/** "Continua" of a paged lesson: "Inizia" on the introduction, "Avanti" between questions. */
+internal fun pagedContinueRes(ready: LessonUiState.Ready): Int =
+    when {
+        !ready.paged -> R.string.lesson_continue
+        // The introduction is never "Termina...": see [pagedCompleteRes] for the one with nothing after it.
+        ready.currentIndex == 0 -> R.string.lesson_start
+        else -> R.string.lesson_next
+    }
+
+/** "Completa lezione" of a paged lesson: "Termina la diagnosi" or "Termina la verifica". */
+internal fun pagedCompleteRes(ready: LessonUiState.Ready): Int =
+    when {
+        // No question after the introduction: there is nothing to start, only the lesson to close, as in lesson.md.
+        ready.currentIndex == 0 -> R.string.lesson_complete
+        else -> pagedKindCompleteRes(ready.kind)
+    }
+
+private fun pagedKindCompleteRes(kind: com.teachme.core.model.LessonKind): Int =
+    when (kind) {
+        com.teachme.core.model.LessonKind.Diagnostic -> R.string.lesson_complete_diagnostic
+        com.teachme.core.model.LessonKind.BranchAssessment,
+        com.teachme.core.model.LessonKind.FinalAssessment,
+        -> R.string.lesson_complete_assessment
+        else -> R.string.lesson_complete
+    }

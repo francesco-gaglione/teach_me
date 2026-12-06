@@ -6,6 +6,7 @@ import com.teachme.core.model.Attempt
 import com.teachme.core.model.AttemptGrade
 import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.AttemptQueue
+import com.teachme.core.model.FollowUp
 import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.HighlightRecord
 import com.teachme.core.model.HighlightStore
@@ -110,6 +111,8 @@ internal fun saved(
     queued: QueuedAttempt,
     outcome: AttemptOutcome? = null,
     feedback: String? = null,
+    followUp: FollowUp? = null,
+    explained: Boolean = false,
 ): Attempt {
     val result = outcome ?: queued.outcome?.let { AttemptOutcome.fromWire(it) } ?: AttemptOutcome.Pending
     return Attempt(
@@ -119,7 +122,7 @@ internal fun saved(
         attemptNumber = queued.attemptNumber,
         answer = queued.answer,
         outcome = result,
-        grade = feedback?.let { AttemptGrade(result, it, null) },
+        grade = feedback?.let { AttemptGrade(result, it, null, followUp, explained) },
         answeredAt = Instant.ofEpochMilli(queued.answeredAtMs),
     )
 }
@@ -175,6 +178,10 @@ internal class FakeLessons : LessonRepository {
     /** What the Grader says about an open answer; null means "could not grade": `pending`. */
     var grade: (QueuedAttempt) -> Pair<AttemptOutcome, String>? = { null }
 
+    /** The `grade.follow_up` and `grade.explained` that come with the grade (socratic lessons, contract v1.10). */
+    var followUpOf: (QueuedAttempt) -> FollowUp? = { null }
+    var explainedOf: (QueuedAttempt) -> Boolean = { false }
+
     /** A failure for the next requests (taken one by one); an empty list means success. */
     val failures = ArrayDeque<ApiFailure>()
 
@@ -228,7 +235,9 @@ internal class FakeLessons : LessonRepository {
                 val result =
                     when {
                         old != null && old.outcome != AttemptOutcome.Pending -> old
-                        q.isOpenAnswer -> grade(q)?.let { (o, f) -> saved(q, o, f) } ?: saved(q, AttemptOutcome.Pending)
+                        q.isOpenAnswer ->
+                            grade(q)?.let { (o, f) -> saved(q, o, f, followUpOf(q), explainedOf(q)) }
+                                ?: saved(q, AttemptOutcome.Pending)
                         else -> old ?: saved(q)
                     }
                 store[key] = result

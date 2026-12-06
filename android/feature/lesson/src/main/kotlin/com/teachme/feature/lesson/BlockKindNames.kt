@@ -23,5 +23,6 @@ internal fun blockKindNames(): Map<String?, String> =
         "lesson_link" to stringResource(R.string.lesson_block_kind_lesson_link),
         "ask_agent" to stringResource(R.string.lesson_block_kind_ask_agent),
         "diagram" to stringResource(R.string.lesson_block_kind_diagram),
+        "prediction" to stringResource(R.string.lesson_block_kind_prediction),
         null to stringResource(R.string.lesson_block_kind_other),
     )
