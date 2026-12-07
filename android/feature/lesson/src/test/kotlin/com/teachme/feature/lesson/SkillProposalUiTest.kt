@@ -58,7 +58,7 @@ class SkillProposalUiTest {
         h.show(sampleProposal())
         rule.onNodeWithText("Proposta di abilità").assertExists()
         rule.onNodeWithText("Ho scomposto l'argomento in 2 rami e 3 abilità.", substring = true).assertExists()
-        rule.onNodeWithText("Dopo la conferma parte la diagnosi del primo ramo.").assertExists()
+        rule.onNodeWithText("Dopo la conferma ti porto al prossimo passo.").assertExists()
         rule.onNodeWithText("Fondamenti del linguaggio").assertExists()
         rule.onNodeWithText("2 abilità").assertExists()
         rule.onNodeWithText("Tipi e tratti").assertExists()
@@ -151,7 +151,7 @@ class SkillProposalUiTest {
         val flat = sampleProposal().let { it.copy(structure = SkillStructure.Flat, branches = it.branches.take(1)) }
         h.show(flat)
         rule.onNodeWithText("Ho scomposto l'argomento in 2 abilità.", substring = true).assertExists()
-        rule.onNodeWithText("Dopo la conferma parte la diagnosi.").assertExists()
+        rule.onNodeWithText("Dopo la conferma ti porto al prossimo passo.").assertExists()
         rule.onNodeWithText("Fondamenti del linguaggio").assertDoesNotExist()
         rule.onNodeWithText("Ownership e borrowing").assertExists()
     }

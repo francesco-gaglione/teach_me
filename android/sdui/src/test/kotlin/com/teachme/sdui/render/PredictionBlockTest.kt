@@ -91,9 +91,12 @@ class PredictionBlockTest {
 
     @Test fun `the idle card has the label, the prompt, the hint and a disabled fix button with its reason`() {
         show()
-        assertTrue(exists("Prima di spiegarti"))
+        assertTrue(exists("Un'idea tua, prima della lezione"))
+        assertTrue(exists("Non è un test"))
+        assertFalse(exists("Prima di spiegarti"))
         assertTrue(exists("Cosa succede dopo la copia?"))
-        assertTrue(exists("Dì cosa ti aspetti, anche a intuito. Dopo ne parliamo."))
+        assertTrue(exists("Non è valutata e non cambia i tuoi livelli: serve a te, per confrontare dopo."))
+        assertFalse(exists("Dopo ne parliamo"))
         assertTrue(exists("Scrivi cosa ti aspetti, o scegli «Non ne ho idea»."))
         rule.onNodeWithText("Fissa la previsione").assertIsNotEnabled()
         rule.onNodeWithText("Non ne ho idea").assertIsEnabled()
@@ -101,6 +104,29 @@ class PredictionBlockTest {
         // Not an exercise: no exercise header, no chip.
         assertFalse(exists("Risposta aperta"))
         assertFalse(exists("Facoltativo"))
+    }
+
+    @Test fun `the label and the not-a-test pill are one heading read together`() {
+        show()
+        val heading =
+            rule.onNode(
+                androidx.compose.ui.test
+                    .hasText("Un'idea tua, prima della lezione") and
+                    androidx.compose.ui.test
+                        .hasText("Non è un test"),
+                useUnmergedTree = false,
+            )
+        heading.assertExists()
+        assertTrue(
+            heading.fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Heading),
+        )
+    }
+
+    @Test fun `the hint is gone once the prediction is fixed, the label and the pill stay`() {
+        show(ExerciseState(texts = mapOf(PredictionLogic.TEXT_KEY to "x"), predictionFixed = true))
+        assertTrue(exists("Un'idea tua, prima della lezione"))
+        assertTrue(exists("Non è un test"))
+        assertFalse(exists("Non è valutata"))
     }
 
     @Test fun `typing saves the draft and enables the button, fixing shows the quiet line and the text`() {

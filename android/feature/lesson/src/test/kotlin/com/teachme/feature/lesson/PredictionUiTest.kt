@@ -72,12 +72,16 @@ class PredictionUiTest {
                 )
             }
         }
-        assertTrue(exists("Scrivi la tua previsione, o scegli «Non ne ho idea», per continuare."))
+        assertTrue(
+            exists(
+                "Per continuare scrivi cosa ti aspetti, anche a intuito, o scegli «Non ne ho idea». Nessuna risposta è sbagliata.",
+            ),
+        )
         assertFalse(exists("Rispondi alla domanda per continuare."))
         rule.onNodeWithText("Continua").performClick()
         assertEquals(1, taps)
         // The line stays the prediction one after the tap: the "question above" pointer would be wrong here.
-        assertTrue(exists("Scrivi la tua previsione"))
+        assertTrue(exists("Per continuare scrivi cosa ti aspetti"))
     }
 
     private fun summary(prediction: String?) {

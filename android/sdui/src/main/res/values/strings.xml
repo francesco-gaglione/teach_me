@@ -213,8 +213,9 @@
     <string name="sdui_open_strict_partial_integrated">Nel problema servono tutti i passaggi: «quasi» conta come da riprovare.</string>
 
     <!-- Prediction (docs/design/components/prediction.md) -->
-    <string name="sdui_prediction_label">Prima di spiegarti</string>
-    <string name="sdui_prediction_hint">Dì cosa ti aspetti, anche a intuito. Dopo ne parliamo.</string>
+    <string name="sdui_prediction_label">Un\'idea tua, prima della lezione</string>
+    <string name="sdui_prediction_not_a_test">Non è un test</string>
+    <string name="sdui_prediction_hint">Dì cosa ti aspetti, anche a intuito. Non è valutata e non cambia i tuoi livelli: serve a te, per confrontare dopo.</string>
     <string name="sdui_prediction_fix">Fissa la previsione</string>
     <string name="sdui_prediction_skip">Non ne ho idea</string>
     <string name="sdui_prediction_reason">Scrivi cosa ti aspetti, o scegli «Non ne ho idea».</string>

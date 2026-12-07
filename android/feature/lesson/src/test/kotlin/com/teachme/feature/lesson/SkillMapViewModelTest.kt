@@ -257,7 +257,31 @@ class SkillMapViewModelTest {
             assertFalse(s.confirming)
             assertEquals(SkillMapStatus.Confirmed, s.map?.status)
             assertTrue(s.toggled.isEmpty())
-            assertEquals(SkillMapEffect.Confirmed, vm.effects.first())
+            // The map was not on screen (only read, never made visible): no automatic switch (socratic-flow.md 4).
+            assertEquals(SkillMapEffect.Confirmed(stillOnMap = false), vm.effects.first())
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `confirm with the map on screen asks for the switch to Lezioni, after leaving it does not`() =
+        runTest {
+            skills.result = ApiResult.Success(proposed())
+            skills.confirmResult = ApiResult.Success(sampleTreeMap().copy(version = 8))
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            vm.confirm()
+            runCurrent()
+            assertEquals(SkillMapEffect.Confirmed(stillOnMap = true), vm.effects.first())
+
+            // The learner leaves the map tab before the answer arrives: the answer finds it hidden.
+            skills.result = ApiResult.Success(proposed(9))
+            vm.refresh()
+            runCurrent()
+            vm.confirm()
+            vm.setVisible(false)
+            runCurrent()
+            assertEquals(SkillMapEffect.Confirmed(stillOnMap = false), vm.effects.first())
             vm.viewModelScope.cancel()
         }
 

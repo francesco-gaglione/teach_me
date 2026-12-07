@@ -180,7 +180,12 @@ class TopicSettingsUiTest {
             }
         }
         rule.onNodeWithText("Come funziona la modalità socratica").assertExists()
-        rule.onNodeWithText("1  Diagnosi").assertExists()
+        rule.onNodeWithText("1  Un ramo alla volta").assertExists()
+        rule.onNodeWithText("L'argomento è diviso in rami. Ogni ramo ha lo stesso percorso:").assertExists()
+        rule.onNodeWithText("1. Diagnosi", substring = true).assertExists()
+        rule.onNodeWithText("2. Lezioni, finché le abilità del ramo arrivano all'obiettivo.").assertExists()
+        rule.onNodeWithText("3. Verifica del ramo.").assertExists()
+        rule.onNodeWithText("Poi passi al ramo successivo", substring = true).assertExists()
         rule.onNodeWithText("2  Rilanci, non risposte").assertExists()
         rule.onNodeWithText("3  Verifiche a sorpresa").assertExists()
         rule.onNodeWithText("4  Livelli").assertExists()
@@ -192,6 +197,18 @@ class TopicSettingsUiTest {
         assertEquals(1, reverted)
         rule.onNodeWithText("Ho capito, continua").performScrollTo().performClick()
         assertEquals(1, done)
+    }
+
+    @Test
+    fun `on a flat map the first idea is the path, with no branches in it`() {
+        rule.setContent { TeachTheme { MethodIntroOverlay(4, IntroOrigin.Flow, {}, {}, flat = true) } }
+        rule.onNodeWithText("1  Il percorso").assertExists()
+        rule.onNodeWithText("Prima una diagnosi", substring = true).assertExists()
+        rule.onNodeWithText("Alla fine, una verifica finale.", substring = true).assertExists()
+        rule.onNodeWithText("Un ramo alla volta", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("rami", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Torna alla modalità standard").assertDoesNotExist()
+        rule.onNodeWithText("Ho capito, continua").assertExists()
     }
 
     @Test

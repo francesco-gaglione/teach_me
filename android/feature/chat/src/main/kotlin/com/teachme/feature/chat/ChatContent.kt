@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,6 +79,7 @@ private val AT_BOTTOM_THRESHOLD = 80.dp
 private val CONTEXT_PANE_MIN_WINDOW = 1100.dp
 private const val COMPOSER_MAX_HEIGHT_FRACTION = 0.4f
 private val KEY_STEP = 48.dp
+internal const val PATH_STEP_KEY = "path-step"
 private const val PILL_FADE_MS = 100
 
 /** Horizontal geometry of the chat (chat.md 2): reading column, optional context pane, centred as a group. */
@@ -132,12 +136,19 @@ internal fun ChatContent(
     visitLesson: ChatLessonContext? = null,
     onBackToLesson: (() -> Unit)? = null,
     lessonRequestCard: LessonRequestCardSlot? = null,
+    pathStep: PathStepSlot? = null,
+    onPathStepInView: (Boolean) -> Unit = {},
     /** Dialog and announcements of an exam session (chat.md 14); the strip and the slot come from [ChatUiState.exam]. */
     examUi: ExamChatUi = ExamChatUi(),
     examActions: ExamChatActions = ExamChatActions(),
 ) {
     val widthClass = currentWindowWidthClass()
     var jumpToProposal by remember { mutableIntStateOf(0) }
+    var composerFocused by remember { mutableStateOf(false) }
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    // Only the flip recomposes, not every frame of the keyboard animation.
+    val imeOpen by remember { derivedStateOf { imeInsets.getBottom(density) > 0 } }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val geometry =
             chatGeometry(
@@ -205,6 +216,10 @@ internal fun ChatContent(
                             mission = mission,
                             jumpToProposalSignal = jumpToProposal,
                             lessonRequestCard = lessonRequestCard,
+                            pathStep = pathStep,
+                            // A pointer never scrolls the list while the learner is writing (socratic-flow.md 3.3).
+                            composerBusy = composerFocused || draft.text.isNotEmpty() || imeOpen,
+                            onPathStepInView = onPathStepInView,
                             examNotice =
                                 exam?.takeIf { it.hasNotice }?.let { e -> { SessionNotice(e, examActions.onRetry) } },
                         )
@@ -261,7 +276,10 @@ internal fun ChatContent(
                                 else -> null
                             },
                         readOnly = exam?.composerDisabled == true,
-                        onFocusChange = onComposerFocusChange,
+                        onFocusChange = {
+                            composerFocused = it
+                            onComposerFocusChange(it)
+                        },
                         contextChip =
                             lessonContext?.let { context -> { LessonContextChip(context, onRemoveLessonContext) } },
                     )
@@ -319,6 +337,9 @@ private fun MessageList(
     mission: MissionChatContext,
     jumpToProposalSignal: Int,
     lessonRequestCard: LessonRequestCardSlot?,
+    pathStep: PathStepSlot?,
+    composerBusy: Boolean,
+    onPathStepInView: (Boolean) -> Unit,
     /** The slot at the end of the list for an exam session (chat.md 14.3), or null. */
     examNotice: (@Composable () -> Unit)? = null,
 ) {
@@ -380,6 +401,35 @@ private fun MessageList(
     LaunchedEffect(examNotice != null) {
         if (initialDone && wasAtBottom) listState.scrollToBottom()
     }
+
+    // 3c. The pointer to the next step (socratic-flow.md 3.3): absent while a turn runs. When it first appears it is brought
+    // into view only if the learner is at the bottom and not writing; otherwise it just waits at the end of the list.
+    val shownPathStep = pathStep.takeIf { !state.turnInProgress && !state.sending }
+    val pathKey = shownPathStep?.key
+    val pathAppeared = pathKey != null
+    LaunchedEffect(pathAppeared) {
+        if (!pathAppeared || !initialDone || !wasAtBottom || composerBusy) return@LaunchedEffect
+        withFrameNanos { }
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0) listState.scrollToItem(lastIndex, 0)
+    }
+    val currentOnPathStepInView by androidx.compose.runtime.rememberUpdatedState(onPathStepInView)
+    LaunchedEffect(listState, pathAppeared) {
+        if (!pathAppeared) {
+            currentOnPathStepInView(false)
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            // In view means its top is inside the viewport, not a one pixel sliver of its bottom edge.
+            layout.visibleItemsInfo.any {
+                it.key == PATH_STEP_KEY &&
+                    it.offset >= layout.viewportStartOffset &&
+                    it.offset < layout.viewportEndOffset
+            }
+        }.collect { currentOnPathStepInView(it) }
+    }
+    DisposableEffect(Unit) { onDispose { currentOnPathStepInView(false) } }
 
     // 3b. "Vai alla proposta" (context pane): bring the card of the open draft into view.
     var handledJump by remember { mutableIntStateOf(jumpToProposalSignal) }
@@ -505,6 +555,15 @@ private fun MessageList(
                                 top = if (rows.isEmpty()) SESSION_NOTICE_TOP_GAP else SESSION_NOTICE_GAP,
                             ).width(geometry.columnWidth),
                     ) { examNotice() }
+                }
+            }
+            if (shownPathStep != null) {
+                item(key = PATH_STEP_KEY) {
+                    Box(
+                        Modifier
+                            .padding(start = geometry.columnStart, top = TeachTheme.layout.blockGap)
+                            .width(geometry.columnWidth),
+                    ) { shownPathStep.content() }
                 }
             }
         }

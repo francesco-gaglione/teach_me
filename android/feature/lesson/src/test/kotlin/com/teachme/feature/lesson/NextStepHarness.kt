@@ -22,10 +22,15 @@ internal class NextStepHarness(
     var reviews = 0
     var settings = 0
     var tutor = 0
-    var shown = 0
+    var focused = 0
     var retried = 0
 
-    val actions =
+    /** Set before [show]: the landing after "Conferma le abilità" asks the card to take focus. */
+    var newStepFocus = false
+
+    val actions: NextStepActions get() = buildActions()
+
+    private fun buildActions() =
         NextStepActions(
             onStart = { started += it },
             onRetryLoad = { retried++ },
@@ -33,7 +38,8 @@ internal class NextStepHarness(
             onOpenReview = { reviews++ },
             onOpenSettings = { settings++ },
             onTalkToTutor = { tutor++ },
-            onShown = { shown++ },
+            newStepFocus = newStepFocus,
+            onNewStepFocused = { focused++ },
         )
 
     fun ready(

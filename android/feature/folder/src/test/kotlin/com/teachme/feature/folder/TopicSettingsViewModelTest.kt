@@ -12,6 +12,8 @@ import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -85,12 +87,6 @@ class TopicSettingsViewModelTest {
         override suspend fun setLastFolderId(id: String?) = Unit
 
         override suspend fun methodIntroSeen(topicId: String) = seen
-
-        override suspend fun claimMethodIntro(topicId: String): Boolean {
-            val first = !seen
-            seen = true
-            return first
-        }
 
         override suspend fun markMethodIntroSeen(topicId: String) {
             seen = true
@@ -211,21 +207,92 @@ class TopicSettingsViewModelTest {
         }
 
     @Test
-    fun `the introduction opens by itself once, in socratic mode only`() =
+    fun `the fallback opens the introduction by itself once, in socratic mode only`() =
         runTest {
             val vm = vm()
             vm.effects.test {
-                vm.onNextStepCardShown(topic(TutoringMode.Standard))
+                vm.onMethodIntroCardDue(topic(TutoringMode.Standard))
                 advanceUntilIdle()
                 expectNoEvents()
-                vm.onNextStepCardShown(topic(TutoringMode.Socratic))
+                vm.onMethodIntroCardDue(topic(TutoringMode.Socratic))
                 advanceUntilIdle()
                 assertEquals(TopicSettingsEffect.OpenIntro, awaitItem())
-                vm.onNextStepCardShown(topic(TutoringMode.Socratic))
+                vm.onMethodIntroCardDue(topic(TutoringMode.Socratic))
                 advanceUntilIdle()
                 expectNoEvents()
             }
+            assertFalse("the stored flag waits for the sheet to open", library.seen)
+            vm.onIntroOpened()
+            advanceUntilIdle()
             assertTrue(library.seen)
+        }
+
+    @Test
+    fun `after the confirmation the sheet is claimed once and the fallback finds it taken`() =
+        runTest {
+            val vm = vm()
+            assertTrue(vm.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+            assertFalse(library.seen)
+            vm.effects.test {
+                vm.onMethodIntroCardDue(topic(TutoringMode.Socratic))
+                advanceUntilIdle()
+                expectNoEvents()
+            }
+            // A second confirmation (another device, a retry) never opens it again.
+            assertFalse(vm.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+        }
+
+    @Test
+    fun `a Topic left before the sheet opened offers it again, one left after opening does not`() =
+        runTest {
+            // Held and parked, then the route is popped: the view model dies with the flag still unset.
+            val gone = vm()
+            assertTrue(gone.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+            assertFalse(library.seen)
+            val back = vm()
+            assertTrue(back.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+            back.onIntroOpened()
+            advanceUntilIdle()
+            assertTrue(library.seen)
+            // A fresh view model reads the stored flag too.
+            assertFalse(vm().claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+        }
+
+    @Test
+    fun `two triggers racing for the sheet open it once`() =
+        runTest {
+            val vm = vm()
+            vm.effects.test {
+                val results = (1..4).map { async { vm.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)) } }
+                vm.onMethodIntroCardDue(topic(TutoringMode.Socratic))
+                advanceUntilIdle()
+                val confirmed = results.awaitAll().count { it }
+                val fallback = cancelAndConsumeRemainingEvents().count { it is app.cash.turbine.Event.Item }
+                assertEquals(1, confirmed + fallback)
+            }
+        }
+
+    @Test
+    fun `after the confirmation a seen sheet or a standard topic opens nothing`() =
+        runTest {
+            val seen = TopicSettingsViewModel("t1", topics, FakeLibrary(seen = true)).also { it.open(topic()) }
+            assertFalse(seen.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
+            val vm = vm()
+            assertFalse(vm.claimMethodIntroAfterConfirm(topic(TutoringMode.Standard)))
+            assertFalse(vm.claimMethodIntroAfterConfirm(null))
+            assertFalse("a standard topic never burns the flag", library.seen)
+        }
+
+    @Test
+    fun `the fallback right before the confirmation takes the flag and the confirmation opens nothing second`() =
+        runTest {
+            val vm = vm()
+            vm.effects.test {
+                vm.onMethodIntroCardDue(topic(TutoringMode.Socratic))
+                advanceUntilIdle()
+                assertEquals(TopicSettingsEffect.OpenIntro, awaitItem())
+            }
+            assertFalse(vm.claimMethodIntroAfterConfirm(topic(TutoringMode.Socratic)))
         }
 
     @Test

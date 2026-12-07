@@ -123,6 +123,7 @@
 
     <!-- Pointers to the research (resources.md section 7) -->
     <string name="mission_research_card_progress">I\'m looking for sources for your mission.</string>
+    <string name="mission_research_card_next_socratic">Then I break the topic down into skills: you confirm them before you start.</string>
     <string name="mission_research_card_failed">The search for sources didn\'t work.</string>
     <string name="mission_research_card_done">I\'ve finished looking for sources.</string>
     <plurals name="mission_research_card_found">

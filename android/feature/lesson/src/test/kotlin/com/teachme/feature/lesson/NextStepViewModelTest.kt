@@ -40,7 +40,9 @@ class NextStepViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = NextStepViewModel("T1", steps, skills)
+    private val lessons = FakeLessons()
+
+    private fun vm() = NextStepViewModel("T1", steps, skills, lessons)
 
     private fun refused(
         http: Int,
@@ -60,6 +62,64 @@ class NextStepViewModelTest {
             assertEquals(NextStepLoad.Ready, s.load)
             assertEquals(NextStepKind.Diagnostic, s.step?.kind)
             assertEquals("Fondamenti del linguaggio", s.branchName)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `confirming the skills on this device marks the landing and the card handles it once`() =
+        runTest {
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            vm.onMapConfirmed(landing = true)
+            assertTrue(vm.state.value.landingPending)
+            assertNull(vm.state.value.step)
+            runCurrent()
+            assertTrue(vm.state.value.landingPending)
+            vm.onLandingHandled()
+            assertEquals(false, vm.state.value.landingPending)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a failed read after the confirmation drops the pending announcement`() =
+        runTest {
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            steps.next = refused(500, "boom")
+            vm.onMapConfirmed(landing = true)
+            runCurrent()
+            assertTrue(vm.state.value.load is NextStepLoad.Failed)
+            assertEquals(false, vm.state.value.landingPending)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `leaving the screen before a card is drawn drops the pending announcement`() =
+        runTest {
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            vm.onMapConfirmed(landing = true)
+            assertTrue(vm.state.value.landingPending)
+            vm.setVisible(false)
+            runCurrent()
+            assertEquals(false, vm.state.value.landingPending)
+            vm.setVisible(true)
+            runCurrent()
+            assertEquals(false, vm.state.value.landingPending)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a confirmation seen from another device or a refusal does not ask for the announcement`() =
+        runTest {
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            vm.onMapConfirmed()
+            assertEquals(false, vm.state.value.landingPending)
             vm.viewModelScope.cancel()
         }
 

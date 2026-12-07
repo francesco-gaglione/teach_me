@@ -462,6 +462,10 @@ Elenco delle fasi in chat; percentuale o barra di avanzamento; stima di minuti; 
 
 `LessonRequestStackMaxWidth = 840.dp` (sotto: bottone sotto il testo) · `LessonRequestStackFontScale = 1.3f` · `LessonRequestStepCoalesceMs = 1000` · `LessonRequestPadding = 16.dp`.
 
+## 10c. Puntatore al passo successivo (`PathStepCard`)
+
+Elemento nativo **non-messaggio** in fondo alla lista, derivato dallo stato (Topic, mappa, `next-step`), per chi resta in Chat mentre la mappa delle abilità si prepara e quando è pronta da confermare (modalità socratica, issue #57). Non è una parte di messaggio: niente avatar, niente footer «Copia», niente «Il Tutor ha risposto», assente mentre un turno è in corso, mai scroll né focus se il composer ha focus o bozza. Anatomia, stati, regole di inserimento e testi: `socratic-flow.md` §3.
+
 ## 11. Accessibilità
 
 - **Ordine di lettura (TalkBack / focus)**: Indietro → titolo (heading) → «Altre azioni» → chip («Stato: definiamo la mission») → **lista messaggi** in ordine cronologico (alto→basso) → pillola «Nuovi messaggi» (se presente) → riga motivo/errore del composer → campo → Invia → pannello di contesto (ultimo: è secondario; usare `traversalIndex`). Il pannello ha `Modifier.semantics { heading() }` sul titolo.

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +92,8 @@ fun MissionCard(
     keyNotice: KeyNotice? = null,
     /** The confirmation was refused because the daily LLM budget is used up: when it comes back (llm-key.md 10.1). */
     budgetResetAt: Instant? = null,
+    /** Socratic Topic: while the sources are searched the card also says what comes after (socratic-flow.md T1). */
+    socratic: Boolean = false,
 ) {
     val colors = TeachTheme.colors
     val padding = if (currentWindowWidthClass() == WindowWidthClass.Compact) TeachTheme.spacing.md else 20.dp
@@ -134,7 +137,7 @@ fun MissionCard(
             ) {
                 when (state) {
                     MissionCardState.Confirmed ->
-                        ConfirmedBody(mission, confirmedAt, research, today, onOpenMission, onOpenResources)
+                        ConfirmedBody(mission, confirmedAt, research, today, onOpenMission, onOpenResources, socratic)
                     MissionCardState.Superseded ->
                         SupersededBody(mission, showSuperseded) { showSuperseded = !showSuperseded }
                     else ->
@@ -354,6 +357,7 @@ private fun ConfirmedBody(
     today: LocalDate,
     onOpenMission: () -> Unit,
     onOpenResources: () -> Unit,
+    socratic: Boolean,
 ) {
     if (confirmedAt != null) {
         TeachText(
@@ -363,6 +367,14 @@ private fun ConfirmedBody(
         )
     }
     ResearchCardNote(research, mission.version, onOpenResources)
+    if (socratic && research.status == ResearchStatus.InProgress) {
+        TeachText(
+            stringResource(R.string.mission_research_card_next_socratic),
+            Modifier.testTag("mission-research-next"),
+            style = TeachTheme.typography.ui.bodyS,
+            color = TeachTheme.colors.inkSoft,
+        )
+    }
     TeachText(
         mission.why,
         style = TeachTheme.typography.ui.body,
@@ -407,6 +419,8 @@ class MissionChatContext(
     val onEdit: () -> Unit,
     val onOpenMission: () -> Unit,
     val onOpenResources: () -> Unit,
+    /** Socratic Topic: the confirmed card says what comes after the sources (socratic-flow.md T1). */
+    val socratic: Boolean = false,
 )
 
 /** The card of [part] with the state derived from the data in [context]. */
@@ -440,6 +454,7 @@ fun MissionProposalCard(
         onOpenMission = context.onOpenMission,
         onOpenResources = context.onOpenResources,
         modifier = modifier,
+        socratic = context.socratic,
         keyNotice = (context.confirm as? ConfirmState.Failed)?.keyNotice,
         budgetResetAt = (context.confirm as? ConfirmState.Failed)?.budgetResetAt,
     )

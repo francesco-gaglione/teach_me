@@ -30,6 +30,23 @@ internal enum class StepRow(
     Unknown(emptySet()),
 }
 
+/**
+ * Whether drawing this card is the fallback trigger of the method sheet (socratic-flow.md 5, point 3): every real step
+ * except the waiting card of the decomposition and the one asking to confirm the skills, which come before the method
+ * becomes actionable. The old trigger ("the first card of any kind") fired on those two.
+ */
+internal fun StepRow.opensMethodSheet(): Boolean =
+    this != StepRow.Unknown && this != StepRow.SkillsGenerating && this != StepRow.ConfirmSkills
+
+/** [opensMethodSheet] for the host, which holds the step and not its row. */
+fun NextStep.opensMethodSheet(): Boolean = rowOf(this).opensMethodSheet()
+
+/**
+ * The card takes focus and says "Nuovo passo: {titolo}." for these rows: a recheck is never announced (an announcement
+ * would cue the check), and a step this app cannot read has no title worth saying (next-step.md 8).
+ */
+internal fun StepRow.announcesNewStep(): Boolean = this != StepRow.Unknown && this != StepRow.Recheck
+
 /** The row of [step]: by `kind` (and, for `wait` and the final assessment, by `reason`). */
 internal fun rowOf(step: NextStep): StepRow =
     when (step.kind) {

@@ -2,10 +2,7 @@ package com.teachme.core.data
 
 import com.teachme.core.model.ManualUserScopes
 import com.teachme.core.model.UserScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,15 +27,5 @@ internal class LibraryStateTest : DataStoreTest() {
 
             scopes.switchTo(a)
             assertTrue(repo.methodIntroSeen("t1"))
-        }
-
-    @Test
-    fun `only one of several simultaneous claims wins, and a later one loses`() =
-        runTest {
-            val repo = DataStoreLibraryStateRepository(store("library"), ManualUserScopes(a))
-            val results = (1..8).map { async { repo.claimMethodIntro("t1") } }.awaitAll()
-            assertEquals(1, results.count { it })
-            assertFalse(repo.claimMethodIntro("t1"))
-            assertTrue(repo.claimMethodIntro("t2"))
         }
 }

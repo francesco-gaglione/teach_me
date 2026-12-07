@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** No answer or a 5xx: the "cannot reach the backend" message with "Riprova" (topic-settings.md section 6). */
 private fun ApiFailure.isConnectionOrServerError(): Boolean =
@@ -36,8 +37,8 @@ enum class IntroOrigin {
     /** After a successful switch to socratic: also offers the way back to standard. */
     Switch,
 
-    /** The first time the next-step card appears in a Topic. */
-    FirstCard,
+    /** An event of the flow: right after "Conferma le abilità", or the first real next-step card (socratic-flow.md 5). */
+    Flow,
 
     /** From the skill map or from the settings. */
     Reopened,
@@ -68,7 +69,7 @@ sealed interface TopicSettingsEffect {
     /** The Topic is gone (`404`). */
     data object Gone : TopicSettingsEffect
 
-    /** The introduction asks to open itself (first next-step card of the Topic). */
+    /** The introduction asks to open itself (the fallback trigger: first real next-step card of the Topic). */
     data object OpenIntro : TopicSettingsEffect
 
     /** "Torna alla modalità standard" from the introduction succeeded. */
@@ -157,20 +158,40 @@ class TopicSettingsViewModel
             }
         }
 
-        /** The introduction opened: the flag is set now, so that a crash or a kill never opens it again by itself. */
+        /**
+         * In memory only: the sheet is due and some trigger holds it, not yet opened. It dies with this view model, so a
+         * Topic left before the sheet opened (the stored flag still unset) offers it again on the next visit.
+         */
+        private val introHeld = AtomicBoolean(false)
+
+        /** Peek at the stored flag, then take the in-memory hold: of several simultaneous callers only one wins. */
+        private suspend fun holdMethodIntro(): Boolean =
+            !libraryState.methodIntroSeen(topicId) && introHeld.compareAndSet(false, true)
+
+        /** The introduction opened: the stored flag is set now (never before), so that a crash or a kill never reopens it. */
         fun onIntroOpened() {
             viewModelScope.launch { libraryState.markMethodIntroSeen(topicId) }
         }
 
         /**
-         * The next-step card was drawn for [topic] (the screen calls this): opens the introduction by itself the first time,
-         * in socratic mode only (topic-settings.md section 5).
+         * Trigger 1 (socratic-flow.md 5, T4): right after "Conferma le abilità". Takes the hold when [topic] is socratic and
+         * the sheet was never opened, and says whether the caller must open it now (and skip its plain toast). The hold
+         * is atomic, so a second trigger at the same moment (the fallback) finds it taken and opens nothing. The stored
+         * flag is set only by [onIntroOpened].
          */
-        fun onNextStepCardShown(topic: Topic) {
+        suspend fun claimMethodIntroAfterConfirm(topic: Topic?): Boolean =
+            topic?.tutoringMode == TutoringMode.Socratic && holdMethodIntro()
+
+        /**
+         * Trigger 3, the fallback (socratic-flow.md 5): a real next-step card (not the waiting one, not "Conferma le abilità")
+         * is on Lessons for [topic] and the flag is unset. Opens the introduction by itself the first time, in socratic mode
+         * only (topic-settings.md section 5). The screen calls it only when no other sheet is open.
+         */
+        fun onMethodIntroCardDue(topic: Topic) {
             if (topic.tutoringMode != TutoringMode.Socratic) return
             viewModelScope.launch {
-                // Check and mark in one step: two cards drawn at once cannot both open the introduction.
-                if (libraryState.claimMethodIntro(topicId)) effectChannel.send(TopicSettingsEffect.OpenIntro)
+                // Peek and hold in one step: two cards drawn at once cannot both open the introduction.
+                if (holdMethodIntro()) effectChannel.send(TopicSettingsEffect.OpenIntro)
             }
         }
 

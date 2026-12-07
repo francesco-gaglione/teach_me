@@ -105,8 +105,6 @@ class HomeViewModelTest {
         override suspend fun methodIntroSeen(topicId: String) = true
 
         override suspend fun markMethodIntroSeen(topicId: String) = Unit
-
-        override suspend fun claimMethodIntro(topicId: String) = false
     }
 
     /** What the backend says about the review; `rate` answers with a scripted result. */

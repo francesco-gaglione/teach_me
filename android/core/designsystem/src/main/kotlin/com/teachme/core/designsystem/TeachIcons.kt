@@ -65,8 +65,6 @@ object TeachIcons {
 
     @DrawableRes val HelpCircle = R.drawable.ic_lucide_circle_help
 
-    @DrawableRes val MessageCircleQuestion = R.drawable.ic_lucide_message_circle_question
-
     @DrawableRes val Send = R.drawable.ic_lucide_send
 
     @DrawableRes val Copy = R.drawable.ic_lucide_copy
@@ -148,6 +146,10 @@ object TeachIcons {
     @DrawableRes val MapPin = R.drawable.ic_lucide_map_pin
 
     @DrawableRes val Compass = R.drawable.ic_lucide_compass
+
+    @DrawableRes val Route = R.drawable.ic_lucide_route
+
+    @DrawableRes val NotebookPen = R.drawable.ic_lucide_notebook_pen
 
     @DrawableRes val Zap = R.drawable.ic_lucide_zap
 

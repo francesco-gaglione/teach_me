@@ -59,6 +59,7 @@ import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LoadError
 import com.teachme.core.model.NextStepKind
 import com.teachme.core.model.ResearchStatus
+import com.teachme.core.model.SkillStructure
 import com.teachme.core.model.Topic
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicState
@@ -73,6 +74,7 @@ import com.teachme.feature.chat.ChatLessonContext
 import com.teachme.feature.chat.ChatPane
 import com.teachme.feature.chat.ComposerFocusRequest
 import com.teachme.feature.chat.LessonRequestCardSlot
+import com.teachme.feature.chat.PathStepSlot
 import com.teachme.feature.chat.rememberChatViewModel
 import com.teachme.feature.lesson.LessonOrigin
 import com.teachme.feature.lesson.LessonRequestCard
@@ -82,12 +84,15 @@ import com.teachme.feature.lesson.LessonsTabActions
 import com.teachme.feature.lesson.NextStepActions
 import com.teachme.feature.lesson.NextStepEffect
 import com.teachme.feature.lesson.NextStepSlot
+import com.teachme.feature.lesson.PathStepCard
+import com.teachme.feature.lesson.PathStepMemory
 import com.teachme.feature.lesson.ProgressSection
 import com.teachme.feature.lesson.ProgressTab
 import com.teachme.feature.lesson.ProgressTabActions
 import com.teachme.feature.lesson.SkillMapActions
 import com.teachme.feature.lesson.SkillMapEffect
 import com.teachme.feature.lesson.SkillMapSlot
+import com.teachme.feature.lesson.pathStepOf
 import com.teachme.feature.lesson.rememberLessonsViewModel
 import com.teachme.feature.lesson.rememberNextStepViewModel
 import com.teachme.feature.lesson.rememberProgressViewModel
@@ -179,6 +184,9 @@ fun TopicPane(
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var introOrigin by rememberSaveable { mutableStateOf<IntroOrigin?>(null) }
+    // The method sheet is due but the learner is not on Lessons (or a sheet is open): it opens when that holds again.
+    var introParked by rememberSaveable { mutableStateOf(false) }
+    val settingsOpenNow by rememberUpdatedState(settingsOpen)
     LaunchedEffect(initialTab) { tabNamed(initialTab)?.let(viewModel::selectTab) }
     LaunchedEffect(chatState.topic) { chatState.topic?.let(viewModel::onTopicFromChat) }
     val resources = LocalResources.current
@@ -249,6 +257,14 @@ fun TopicPane(
     }
     // The toast about the research depends on the tab being shown when it ends (resources.md section 7).
     val tabNow by rememberUpdatedState(state.tab ?: TopicTab.Chat)
+    val progressSectionNow by rememberUpdatedState(progressState.section)
+    // The pointer of the chat reports whether it is on screen, so the toast of "abilità pronte" knows if it is needed.
+    var pathStepInView by remember { mutableStateOf(false) }
+    val pathStepInViewNow by rememberUpdatedState(pathStepInView)
+    val openMap = {
+        progressViewModel.selectSection(ProgressSection.Map)
+        viewModel.selectTab(TopicTab.Progress)
+    }
     LaunchedEffect(resourcesViewModel) {
         resourcesViewModel.effects.collect { effect ->
             val onSources = tabNow == TopicTab.Resources
@@ -373,7 +389,15 @@ fun TopicPane(
                     launch { toast.show(resources.getString(R.string.settings_toast_gone)) }
                     currentOnLeave(Flash(FlashKind.TopicGone))
                 }
-                TopicSettingsEffect.OpenIntro -> if (introOrigin == null) introOrigin = IntroOrigin.FirstCard
+                TopicSettingsEffect.OpenIntro ->
+                    // The sheet is held already (the stored flag is set only when it opens): a learner who changed tab meanwhile finds it when Lessons is back.
+                    if (introOrigin == null) {
+                        if (methodIntroCanOpen(tabNow, settingsOpenNow, false)) {
+                            introOrigin = IntroOrigin.Flow
+                        } else {
+                            introParked = true
+                        }
+                    }
                 is TopicSettingsEffect.Reverted -> {
                     viewModel.onTopicFromChat(effect.topic)
                     introOrigin = null
@@ -414,6 +438,15 @@ fun TopicPane(
                     launch { toast.show(resources.getString(R.string.next_step_toast_attempt_pending)) }
                 NextStepEffect.AssessmentLocked ->
                     launch { toast.show(resources.getString(R.string.next_step_toast_assessment_locked)) }
+                NextStepEffect.ProposalReady ->
+                    if (!suppressProposalToast(tabNow, progressSectionNow, pathStepInViewNow)) {
+                        launch {
+                            toast.show(
+                                resources.getString(LessonR.string.skillmap_toast_ready),
+                                resources.getString(LessonR.string.pathstep_proposed_action),
+                            ) { openMap() }
+                        }
+                    }
                 NextStepEffect.NotAvailableYet ->
                     launch { toast.show(resources.getString(R.string.next_step_toast_not_available)) }
             }
@@ -422,17 +455,47 @@ fun TopicPane(
     LaunchedEffect(skillMapViewModel) {
         skillMapViewModel.effects.collect { effect ->
             when (effect) {
-                SkillMapEffect.Confirmed ->
-                    launch {
-                        toast.show(
-                            resources.getString(LessonR.string.skillmap_toast_confirmed),
-                            resources.getString(LessonR.string.skillmap_toast_next_step),
-                        ) { viewModel.selectTab(TopicTab.Lessons) }
+                is SkillMapEffect.Confirmed, SkillMapEffect.AlreadyConfirmed -> {
+                    val landed = effect is SkillMapEffect.Confirmed && effect.stillOnMap
+                    // The step shown is the old one: it goes away, the card waits for the new one (socratic-flow.md 4).
+                    nextStepViewModel.onMapConfirmed(landing = landed)
+                    // Trigger 1 of the method sheet: held here (once per Topic), opened after the tab switch, and the plain
+                    // toast is skipped. Not while the settings page or the sheet is open.
+                    val claimed =
+                        landed &&
+                            !settingsOpenNow &&
+                            introOrigin == null &&
+                            settingsViewModel.claimMethodIntroAfterConfirm(state.topic)
+                    // The check suspended: the learner may have left the map meanwhile, and then nothing moves them.
+                    val stillOnMap = landed && isOnMap(tabNow, progressSectionNow)
+                    if (landed && !stillOnMap) nextStepViewModel.onLandingHandled()
+                    val sheetOpens = claimed && stillOnMap
+                    // Held, but the learner left the map during the check: the sheet waits for Lessons.
+                    if (claimed && !stillOnMap) introParked = true
+                    val landing = confirmLanding(effect, sheetOpens, stillOnMap)
+                    if (landing?.switchToLessons == true) viewModel.selectTab(TopicTab.Lessons)
+                    if (sheetOpens) introOrigin = IntroOrigin.Flow
+                    val goNext = resources.getString(LessonR.string.skillmap_toast_next_step)
+                    when (landing?.toast) {
+                        ConfirmToast.Confirmed ->
+                            launch { toast.show(resources.getString(LessonR.string.skillmap_toast_confirmed)) }
+                        ConfirmToast.ConfirmedGoNext ->
+                            launch {
+                                toast.show(resources.getString(LessonR.string.skillmap_toast_confirmed), goNext) {
+                                    viewModel.selectTab(TopicTab.Lessons)
+                                }
+                            }
+                        ConfirmToast.AlreadyConfirmedGoNext ->
+                            launch {
+                                toast.show(resources.getString(LessonR.string.skillmap_toast_already), goNext) {
+                                    viewModel.selectTab(TopicTab.Lessons)
+                                }
+                            }
+                        null -> Unit
                     }
+                }
                 SkillMapEffect.ProposalChanged ->
                     launch { toast.show(resources.getString(LessonR.string.skillmap_toast_changed)) }
-                SkillMapEffect.AlreadyConfirmed ->
-                    launch { toast.show(resources.getString(LessonR.string.skillmap_toast_already)) }
             }
         }
     }
@@ -463,11 +526,43 @@ fun TopicPane(
     val skillMapVisible by rememberUpdatedState(isSkillMapVisible(currentTab, topicState, progressState.section))
     LaunchedEffect(skillMapVisible) { skillMapViewModel.setVisible(skillMapVisible) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (skillMapVisible) skillMapViewModel.refresh() }
-    // The next step is only read on the Lessons tab of a ready Topic in socratic mode (the read has a side effect too).
-    val socraticReady = topicState == TopicState.Ready && state.topic?.tutoringMode == TutoringMode.Socratic
-    val nextStepVisible by rememberUpdatedState(currentTab == TopicTab.Lessons && socraticReady)
+    // The next step is read whatever tab is open once the Topic is ready and socratic: the read has a side effect (it
+    // queues the decomposition) that must happen even if the learner stays in the chat (socratic-flow.md 2).
+    val socraticReady = isNextStepRead(topicState, state.topic?.tutoringMode)
+    val nextStepVisible by rememberUpdatedState(socraticReady)
     LaunchedEffect(nextStepVisible) { nextStepViewModel.setVisible(nextStepVisible) }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { nextStepViewModel.refresh() }
+    // Trigger 3 of the method sheet (socratic-flow.md 5): the first real card on Lessons; asked again when a sheet closes.
+    val fallbackDue =
+        methodSheetFallbackDue(
+            currentTab,
+            socraticReady,
+            nextStepState.step,
+            blocked =
+                settingsOpen || introOrigin != null,
+        )
+    LaunchedEffect(fallbackDue) { if (fallbackDue) state.topic?.let(settingsViewModel::onMethodIntroCardDue) }
+    LaunchedEffect(introParked, currentTab, settingsOpen, introOrigin) {
+        if (introParked && methodIntroCanOpen(currentTab, settingsOpen, introOrigin != null)) {
+            introParked = false
+            introOrigin = IntroOrigin.Flow
+        }
+    }
+    // A pending "Nuovo passo" announcement is for a card the learner is about to see: it never waits for a later visit,
+    // except while the method sheet covers the card: it is announced when the sheet closes.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (introOrigin == null) nextStepViewModel.onLandingHandled()
+    } // The first start is covered by `setVisible` (it reads the step): only a return to the foreground reads it again.
+    var startSeen by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (startSeen) nextStepViewModel.refresh() else startSeen = true }
+    // Coming back to Lessons reads the step again (it used to be what making the card visible did): a change of tab only,
+    // never the first composition.
+    var previousTab by remember { mutableStateOf<TopicTab?>(null) }
+    LaunchedEffect(currentTab) {
+        val before = previousTab
+        previousTab = currentTab
+        if (currentTab != TopicTab.Lessons) nextStepViewModel.onLandingHandled()
+        if (before != null && currentTab == TopicTab.Lessons) nextStepViewModel.refresh()
+    }
     val research = resourcesState.toPointer(topicState)
     val researchFailed = research.status == ResearchStatus.Failed
     val openResources = { viewModel.selectTab(TopicTab.Resources) }
@@ -486,6 +581,7 @@ fun TopicPane(
             confirm = missionState.confirm,
             turnInProgress = chatState.turnInProgress,
             research = research,
+            socratic = state.topic?.tutoringMode == TutoringMode.Socratic,
             onConfirm = missionViewModel::confirm,
             onEdit = goToChat,
             onOpenMission = { viewModel.selectTab(TopicTab.Mission) },
@@ -547,10 +643,7 @@ fun TopicPane(
                 NextStepActions(
                     onStart = nextStepViewModel::start,
                     onRetryLoad = nextStepViewModel::retry,
-                    onOpenMap = {
-                        progressViewModel.selectSection(ProgressSection.Map)
-                        viewModel.selectTab(TopicTab.Progress)
-                    },
+                    onOpenMap = openMap,
                     onOpenReview = { onOpenReview(topicId, state.title) },
                     onOpenSettings = { settingsOpen = true },
                     onTalkToTutor = {
@@ -558,13 +651,21 @@ fun TopicPane(
                         chatViewModel.enter(chatOpenedFrom(askedFromLesson = ask != null, talkToTutor = true))
                         viewModel.selectTab(TopicTab.Chat)
                     },
-                    // The introduction opens by itself the first time the card is drawn (topic-settings.md section 5).
-                    onShown = { state.topic?.let(settingsViewModel::onNextStepCardShown) },
+                    // After the landing, focus and "Nuovo passo: …" wait for the sheet, if any, to close (socratic-flow.md 4.4).
+                    newStepFocus = nextStepState.landingPending && introOrigin == null && !settingsOpen,
+                    onNewStepFocused = nextStepViewModel::onLandingHandled,
                 ),
             )
         } else {
             null
         }
+    // The pointer to the map or its proposal, last item of the chat while no turn is running (socratic-flow.md 3).
+    val pathStepMemory = remember { PathStepMemory() }
+    val pathStepNow = pathStepOf(socraticReady, nextStepState)
+    // Kept here, not in the card: a chat turn takes the card out of the list and a change meanwhile is still announced.
+    LaunchedEffect(pathStepNow == null) { if (pathStepNow == null) pathStepMemory.forget() }
+    val pathStepSlot =
+        pathStepNow?.let { step -> PathStepSlot(step) { PathStepCard(step, openMap, memory = pathStepMemory) } }
     // The card of a lesson asked for in the chat follows its job in the lessons state (no second channel). The slot is
     // remembered and reads the state through a snapshot holder: a `job_updated` recomposes only the card concerned.
     val lessonsStateHolder = rememberUpdatedState(lessonsState)
@@ -684,6 +785,8 @@ fun TopicPane(
                         prefill = pendingPrefill,
                         onPrefillConsumed = { pendingPrefill = null },
                         lessonRequestCard = lessonRequestCard,
+                        pathStep = pathStepSlot,
+                        onPathStepInView = { pathStepInView = it },
                     )
                 TopicTab.Resources ->
                     Column(Modifier.fillMaxSize()) {
@@ -748,6 +851,12 @@ fun TopicPane(
         MethodIntroOverlay(
             targetLevel = state.topic?.targetLevel ?: settingsState.saved?.targetLevel ?: TARGET_LEVEL_MIN,
             origin = origin,
+            flat =
+                methodSheetFlat(
+                    skillMapState.map?.structure == SkillStructure.Flat,
+                    nextStepState.flat,
+                    nextStepState.step,
+                ),
             onDone = {
                 introOrigin = null
                 // "Ho capito, continua" shows the next step; a re-reading just closes.

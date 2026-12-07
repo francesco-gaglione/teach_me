@@ -73,7 +73,13 @@ data class SkillMapUiState(
 
 /** One-off notices of the proposal screen, shown as toasts by the host (skill-map.md section 3.3). */
 sealed interface SkillMapEffect {
-    data object Confirmed : SkillMapEffect
+    /**
+     * `200`. [stillOnMap] is whether the map was on screen when the answer arrived: only then the app takes the learner to
+     * the Lessons tab by itself (socratic-flow.md 4); otherwise a toast offers it.
+     */
+    data class Confirmed(
+        val stillOnMap: Boolean,
+    ) : SkillMapEffect
 
     /** `409` on confirm: the list was read again and is still a proposal. */
     data object ProposalChanged : SkillMapEffect
@@ -168,7 +174,7 @@ class SkillMapViewModel
                                 toggled = emptyMap(),
                             )
                         }
-                        effectChannel.send(SkillMapEffect.Confirmed)
+                        effectChannel.send(SkillMapEffect.Confirmed(stillOnMap = visible))
                     }
                     is ApiResult.Failure ->
                         if (result.failure == ApiFailure.Conflict) {

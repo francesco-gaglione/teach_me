@@ -67,6 +67,10 @@ fun ChatPane(
     onPrefillConsumed: () -> Unit = {},
     /** Draws the card of a `lesson_request` part; null where lessons are not available. */
     lessonRequestCard: LessonRequestCardSlot? = null,
+    /** The pointer to the next step (socratic-flow.md 3), or null; hidden by the chat itself while a turn runs. */
+    pathStep: PathStepSlot? = null,
+    /** Whether the pointer is on screen: the Topic screen decides if a toast about it is needed. */
+    onPathStepInView: (Boolean) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
@@ -222,6 +226,8 @@ fun ChatPane(
         onBackToLesson = onBackToLesson,
         mission = mission,
         lessonRequestCard = lessonRequestCard,
+        pathStep = pathStep,
+        onPathStepInView = onPathStepInView,
         composerHint =
             when (composerHint) {
                 ComposerFocusRequest.EditMission -> stringResource(R.string.chat_composer_hint_mission)
