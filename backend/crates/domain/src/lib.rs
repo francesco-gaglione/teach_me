@@ -25,6 +25,7 @@ pub mod preference;
 pub mod resource;
 pub mod secret;
 pub mod skill;
+pub mod stt;
 pub mod surprise;
 pub mod topic;
 pub mod tutor_session;
@@ -123,8 +124,8 @@ pub use ports::{
     PreferenceRepository, RecordSkill, RepositoryError, ResourceRepository,
     ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
     SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
-    SpeechSynthesizer, StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher,
-    TopicRepository, TutorSessionRepository, UserRepository,
+    SpeechSynthesizer, SpeechTranscriber, StoredFile, StrokeRepository, TokenIssuer,
+    TopicEventPublisher, TopicRepository, TutorSessionRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{
@@ -136,6 +137,7 @@ pub use skill::{
     BranchDraft, BranchStatus, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus,
     SkillStructure, SkillTree, TargetLevel, weakest_per_branch,
 };
+pub use stt::{MAX_DICTATION_SECONDS, TranscribeError, Transcription};
 pub use surprise::{SURPRISE_GAP, chat_surprise_due, surprise_candidate, surprise_probe};
 pub use topic::{
     CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicMode,

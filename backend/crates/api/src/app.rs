@@ -26,6 +26,10 @@ pub struct Limits {
     pub upload_bytes: usize,
     /// Largest request body on `PUT /lessons/{id}/strokes` (and only there).
     pub strokes_bytes: usize,
+    /// Largest request body on `POST /stt/transcriptions` (and only there).
+    pub stt_bytes: usize,
+    /// Timeout of that route: longer than the engine adapter's own.
+    pub stt_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -35,6 +39,8 @@ impl Default for Limits {
             request_timeout: Duration::from_secs(30),
             upload_bytes: usize::try_from(MAX_UPLOAD_BYTES).unwrap_or(usize::MAX),
             strokes_bytes: 4 * 1024 * 1024,
+            stt_bytes: 5 * 1024 * 1024,
+            stt_timeout: Duration::from_secs(200),
         }
     }
 }
@@ -49,6 +55,7 @@ pub fn build_router(state: AppState, limits: Limits) -> Router {
         limits,
         crate::auth::routes()
             .merge(crate::audio::routes())
+            .merge(crate::stt::routes())
             .merge(crate::folders::routes())
             .merge(crate::topics::routes())
             .merge(crate::chat::routes())
@@ -91,8 +98,17 @@ pub fn assemble(state: AppState, limits: Limits, api_routes: Router<AppState>) -
             limits.request_timeout,
         ))
         .layer(RequestBodyLimitLayer::new(limits.strokes_bytes));
+    // A recording is far bigger than a JSON body and its transcription is slow
+    // on a CPU: its own limit and timeout.
+    let transcription = crate::stt::transcription_routes()
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::SERVICE_UNAVAILABLE,
+            limits.stt_timeout,
+        ))
+        .layer(RequestBodyLimitLayer::new(limits.stt_bytes));
     let protected = rest
         .merge(strokes)
+        .merge(transcription)
         .merge(crate::events::routes())
         .merge(upload)
         .fallback(not_found)

@@ -80,6 +80,15 @@ pub enum ApiError {
     /// 501 `not_implemented`: temporary, `skills.md` §10.
     #[error("not implemented")]
     NotImplemented,
+    /// 400 `invalid_audio` (`stt.md` §3.2).
+    #[error("invalid audio")]
+    InvalidAudio,
+    /// 400 `invalid_language` (`stt.md` §3.2).
+    #[error("invalid language")]
+    InvalidLanguage,
+    /// 503 `stt_unavailable`: dictation is off or its engine failed.
+    #[error("speech-to-text unavailable")]
+    SttUnavailable,
 }
 
 /// A fixed user-facing sentence in both supported languages; the one sent is
@@ -312,7 +321,9 @@ impl ApiError {
     #[must_use]
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::BadRequest(_) | Self::InvalidId => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::InvalidId | Self::InvalidAudio | Self::InvalidLanguage => {
+                StatusCode::BAD_REQUEST
+            }
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -330,7 +341,7 @@ impl ApiError {
             Self::UpstreamFailed | Self::LlmKeyRejected | Self::LlmCreditExhausted => {
                 StatusCode::BAD_GATEWAY
             }
-            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable | Self::SttUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotImplemented => StatusCode::NOT_IMPLEMENTED,
             Self::RangeNotSatisfiable(_) => StatusCode::RANGE_NOT_SATISFIABLE,
         }
@@ -359,6 +370,9 @@ impl ApiError {
             Self::UpstreamFailed => "upstream_failed",
             Self::Unavailable => "unavailable",
             Self::NotImplemented => "not_implemented",
+            Self::InvalidAudio => "invalid_audio",
+            Self::InvalidLanguage => "invalid_language",
+            Self::SttUnavailable => "stt_unavailable",
             Self::RangeNotSatisfiable(_) => "range_not_satisfiable",
         }
     }
@@ -441,6 +455,18 @@ impl ApiError {
             Self::RangeNotSatisfiable(_) => (
                 "L'intervallo richiesto è fuori dal file.",
                 "The requested range is outside the file.",
+            ),
+            Self::InvalidAudio => (
+                "La registrazione è vuota o non è un file WAV.",
+                "The recording is empty or not a WAV file.",
+            ),
+            Self::InvalidLanguage => (
+                "La lingua deve essere un codice ISO 639-1 di due lettere minuscole.",
+                "The language must be an ISO 639-1 code of two lowercase letters.",
+            ),
+            Self::SttUnavailable => (
+                "La dettatura non è disponibile in questo momento.",
+                "Dictation is not available right now.",
             ),
         };
         match lang {

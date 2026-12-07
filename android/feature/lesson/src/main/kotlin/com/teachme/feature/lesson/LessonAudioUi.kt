@@ -41,6 +41,7 @@ import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.focusRing
 import com.teachme.core.designsystem.components.rememberInteractionState
 import com.teachme.core.model.PlaybackSpeed
+import com.teachme.core.ui.dictationBusyAnywhere
 import com.teachme.sdui.model.Block
 import com.teachme.sdui.model.Diagram
 import com.teachme.sdui.model.Heading
@@ -150,6 +151,8 @@ internal fun ListenButton(
     onClick: () -> Unit,
 ) {
     val colors = TeachTheme.colors
+    // While a field records or transcribes the controls stay readable but cannot start audio over the microphone.
+    val dictating = dictationBusyAnywhere()
     when (state) {
         is BlockListenState.Playable ->
             if (state.playing) {
@@ -174,6 +177,8 @@ internal fun ListenButton(
                                 ListenKind.Diagram -> R.string.lesson_audio_listen_diagram_a11y
                             },
                         ),
+                    enabled = !dictating,
+                    stateText = if (dictating) stringResource(R.string.lesson_audio_disabled_dictation) else null,
                     onClick = onClick,
                 )
             }

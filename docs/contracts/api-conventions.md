@@ -1,7 +1,7 @@
 # Convenzioni delle API
 
 > Contratto condiviso tra backend (`backend/`) e app (`android/`). Proprietario: tech lead.
-> Versione: **v1.11** (2026-12-06, §7: `409 session_preparing` in chat on send and retry, `chat.md` §2, §6.1); v1.10 (2026-12-05, §7: `501 not_implemented` allineato a `skills.md` §10 v1.15); v1.9 2026-11-29, §7: codici `409 no_active_skills` e `501 not_implemented` (`skills.md` §9–10); v1.8 2026-11-28, §7: codici di errore della modalità socratica (`skills.md` §11) e issue `attempt_limit` e `out_of_order`; v1.7 2026-11-22, §12: conteggio dei token del budget LLM `TEACH_ME_USER_DAILY_LLM_TOKENS` e tolleranza di concorrenza su budget e quota; v1.6 2026-11-22, audit C8: chiarimento di `429 llm_budget_exceeded` in §7 e §12, in rapporto a `jobs.md` §2; `429 rate_limited` con `Retry-After: 5` per l'apertura di uno stream SSE oltre `TEACH_ME_MAX_SSE_PER_USER`; audit M9: compatibilità e supporto, §1; v1.4 2026-11-22, audit C8/M1: `GET /ready`, `409 storage_quota_exceeded`, `429 llm_budget_exceeded`, limiti configurabili; v1.3 2026-11-11: `502 llm_credit_exhausted`; v1.2 2026-11-10: accesso con nome utente e password, isolamento per utente; v1.1: `415`, limite di upload). Ogni endpoint specifico (cartelle, topic, chat...) ha il suo file in `docs/contracts/` e rispetta queste regole.
+> Versione: **v1.12** (2026-12-07, §3: `checks.stt` in `GET /ready`; §7: `400 invalid_audio`, `400 invalid_language`, `503 stt_unavailable` per `stt.md`; §12: limite di 5 MiB per la trascrizione; v1.11 2026-12-06, §7: `409 session_preparing` in chat on send and retry, `chat.md` §2, §6.1); v1.10 (2026-12-05, §7: `501 not_implemented` allineato a `skills.md` §10 v1.15); v1.9 2026-11-29, §7: codici `409 no_active_skills` e `501 not_implemented` (`skills.md` §9–10); v1.8 2026-11-28, §7: codici di errore della modalità socratica (`skills.md` §11) e issue `attempt_limit` e `out_of_order`; v1.7 2026-11-22, §12: conteggio dei token del budget LLM `TEACH_ME_USER_DAILY_LLM_TOKENS` e tolleranza di concorrenza su budget e quota; v1.6 2026-11-22, audit C8: chiarimento di `429 llm_budget_exceeded` in §7 e §12, in rapporto a `jobs.md` §2; `429 rate_limited` con `Retry-After: 5` per l'apertura di uno stream SSE oltre `TEACH_ME_MAX_SSE_PER_USER`; audit M9: compatibilità e supporto, §1; v1.4 2026-11-22, audit C8/M1: `GET /ready`, `409 storage_quota_exceeded`, `429 llm_budget_exceeded`, limiti configurabili; v1.3 2026-11-11: `502 llm_credit_exhausted`; v1.2 2026-11-10: accesso con nome utente e password, isolamento per utente; v1.1: `415`, limite di upload). Ogni endpoint specifico (cartelle, topic, chat...) ha il suo file in `docs/contracts/` e rispetta queste regole.
 
 ## 1. Trasporto e versionamento
 
@@ -51,13 +51,14 @@
 ```json
 {
   "status": "ready",
-  "checks": { "database": "ok", "jobs": "ok", "tts": "ok" }
+  "checks": { "database": "ok", "jobs": "ok", "tts": "ok", "stt": "ok" }
 }
 ```
 
 - `200` con `"status": "ready"` quando `checks.database` e `checks.jobs` sono `"ok"`.
 - `503` con lo stesso corpo e `"status": "not_ready"` quando `checks.database` o `checks.jobs` è `"down"`. Il `503` di questo endpoint usa questa forma e non quella d'errore del §7.
 - `checks.database` e `checks.jobs` valgono `"ok"` o `"down"`. `checks.tts` vale `"ok"`, `"down"` o `"disabled"`; TTS è opzionale, quindi `"down"` non rende il servizio `not_ready`.
+- `checks.stt` vale `"ok"`, `"down"` o `"disabled"`, come `checks.tts`; STT è opzionale, quindi `"down"` non rende il servizio `not_ready`. (`stt.md` §4)
 - Il corpo non contiene messaggi d'errore, versioni né percorsi.
 
 Prima dell'accesso l'app verifica l'indirizzo con `GET /health` (senza autenticazione): timeout, DNS, connessione rifiutata → "backend irraggiungibile"; altro → "errore imprevisto" con il codice.
@@ -114,6 +115,8 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 |---|---|---|
 | 400 | `bad_request` | JSON malformato, parametro di query non valido |
 | 400 | `invalid_id` | id nel path non è un UUID |
+| 400 | `invalid_audio` | trascrizione vocale: corpo vuoto o non WAV (`stt.md` §3.2) |
+| 400 | `invalid_language` | trascrizione vocale: `language` non è un codice ISO 639-1 di due lettere minuscole (`stt.md` §3.2) |
 | 401 | `unauthorized` | token di sessione mancante, errato, scaduto o revocato |
 | 401 | `invalid_credentials` | nome utente o password errati all'accesso (`users.md`) |
 | 404 | `not_found` | risorsa inesistente, di un altro utente, o route sconosciuta |
@@ -133,7 +136,7 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 | 409 | `attempt_pending` | Attempt N+1 while attempt N is still `pending` (`lessons.md` §5) |
 | 409 | `session_active` | Start of an assessment or diagnosis in chat while another examination session is already active on the Topic (`skills.md` §10) |
 | 409 | `session_preparing` | Chat message sent, or failed assistant message retried, while the Topic's open Tutor session is `preparing`: no turn runs, nothing changes (`chat.md` §2, §6.1) |
-| 413 | `payload_too_large` | corpo oltre il limite (default 1 MiB; 4 MiB per le note a mano, `lessons.md` §11; 50 MiB per l'upload dei documenti, `documents.md`) |
+| 413 | `payload_too_large` | corpo oltre il limite (default 1 MiB; 4 MiB per le note a mano, `lessons.md` §11; 50 MiB per l'upload dei documenti, `documents.md`; 5 MiB per la trascrizione vocale, `stt.md` §3.1) |
 | 415 | `unsupported_media_type` | il file caricato non è del tipo atteso (es. non è un PDF, `documents.md`) |
 | 416 | `range_not_satisfiable` | `Range` oltre la fine di una clip audio (`audio.md` §5, header `Content-Range: bytes */<dimensione>`) |
 | 422 | `validation_failed` | JSON valido ma regole di dominio violate |
@@ -145,6 +148,7 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 | 502 | `llm_key_rejected` | il provider LLM rifiuta la chiave dell'utente (`users.md` §3) |
 | 502 | `llm_credit_exhausted` | il provider LLM accetta la chiave ma il credito è esaurito (`users.md` §3, dalla v1.3) |
 | 503 | `unavailable` | backend in avvio o in manutenzione, oppure richiesta oltre il timeout del §12 |
+| 503 | `stt_unavailable` | trascrizione vocale spenta (`TEACH_ME_STT_URL` vuoto) o motore irraggiungibile o in errore (`stt.md` §3.2) |
 
 Nuovi `code` si aggiungono a questa tabella. L'app tratta un `code` sconosciuto in base alla sola classe HTTP.
 

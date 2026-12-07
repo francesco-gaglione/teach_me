@@ -372,6 +372,7 @@
     <string name="lesson_audio_unavailable_a11y">Audio non disponibile per questo blocco</string>
     <string name="lesson_audio_now_playing">In lettura</string>
     <string name="lesson_audio_listen_lesson">Ascolta la lezione</string>
+    <string name="lesson_audio_disabled_dictation">In registrazione</string>
     <string name="lesson_audio_listen_lesson_preparing">Ascolta la lezione, in preparazione</string>
     <string name="lesson_audio_stop_reading">Ferma la lettura</string>
     <string name="lesson_audio_playback_failed">Non riesco a riprodurre l\'audio. Riprova.</string>

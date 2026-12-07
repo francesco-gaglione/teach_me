@@ -32,6 +32,7 @@ import com.teachme.core.model.SignedOutReason
 import com.teachme.core.model.TopicTabNames
 import com.teachme.core.ui.LocalLlmKeyStatus
 import com.teachme.core.ui.LocalOpenLlmKeySettings
+import com.teachme.core.ui.ProvideDictation
 import com.teachme.feature.folder.FolderPane
 import com.teachme.feature.folder.TopicAskArgs
 import com.teachme.feature.folder.TopicPane
@@ -99,7 +100,9 @@ fun TeachMeApp(
         if (updateRequired) {
             UpdateRequiredScreen(updateCheck, onRecheck = mainViewModel::recheckCompatibility)
         } else {
-            AppNavHost(navController, startDestination, inbox)
+            ProvideDictation(mainViewModel.dictation, mainViewModel.dictationPreferences) {
+                AppNavHost(navController, startDestination, inbox)
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ mod parameter_optimizer;
 mod repository;
 mod review_scheduler;
 mod skill_repository;
+mod stt;
 mod tutor_session_repository;
 
 pub use audio::{AudioQueue, ClipRepository, ClipStore, SpeechSynthesizer, StoredFile};
@@ -29,4 +30,5 @@ pub use review_scheduler::{ReviewScheduler, SchedulerError};
 pub use skill_repository::{
     AttemptEvidence, EvidenceRepository, RecordSkill, SkillBasis, SkillRepository,
 };
+pub use stt::SpeechTranscriber;
 pub use tutor_session_repository::TutorSessionRepository;

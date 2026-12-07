@@ -34,6 +34,7 @@ import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.focusRing
 import com.teachme.core.designsystem.components.rememberInteractionState
 import com.teachme.core.designsystem.components.rememberTextFieldValue
+import com.teachme.core.ui.dictationBusy
 import com.teachme.sdui.R
 import com.teachme.sdui.inline.InlineText
 import com.teachme.sdui.logic.ExerciseReducers
@@ -195,6 +196,7 @@ private fun FollowUp(
             )
             AnswerInput(
                 field = draft,
+                dictationId = openAnswerDictationId(block.id),
                 maxChars = block.maxChars,
                 locked = false,
                 subject = plain(followUp),
@@ -207,7 +209,7 @@ private fun FollowUp(
             )
             PrimaryAction(
                 label = stringResource(R.string.sdui_send),
-                enabled = ExerciseReducers.canSubmitFollowUp(state),
+                enabled = ExerciseReducers.canSubmitFollowUp(state) && !dictationBusy(openAnswerDictationId(block.id)),
                 disabledReason = stringResource(R.string.sdui_open_reason),
                 onClick = onSubmit,
             )

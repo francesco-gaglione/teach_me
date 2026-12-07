@@ -43,6 +43,7 @@ import com.teachme.core.designsystem.components.TeachIcon
 import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.rememberTextFieldValue
 import com.teachme.core.designsystem.currentWindowWidthClass
+import com.teachme.core.ui.dictationBusy
 import com.teachme.sdui.R
 import com.teachme.sdui.inline.InlineText
 import com.teachme.sdui.logic.ExerciseState
@@ -93,7 +94,10 @@ internal fun PredictionBlock(block: Prediction) {
         focusStatus = true
     }
 
-    val fix = { if (PredictionLogic.canFix(env.states.get(block.id))) resolve(PredictionLogic::fix, fixedAnnounce) }
+    val dictating = dictationBusy("prediction:${block.id}")
+    val fix = {
+        if (PredictionLogic.canFix(env.states.get(block.id)) && !dictating) resolve(PredictionLogic::fix, fixedAnnounce)
+    }
     val skip = { resolve(PredictionLogic::skip, skippedAnnounce) }
     val padding =
         if (currentWindowWidthClass() == WindowWidthClass.Compact) TeachTheme.spacing.md else EXERCISE_CARD_PADDING
@@ -151,6 +155,7 @@ internal fun PredictionBlock(block: Prediction) {
         if (open || fixed) {
             AnswerInput(
                 field = field,
+                dictationId = "prediction:${block.id}",
                 maxChars = PredictionLogic.MAX_CHARS,
                 locked = !open,
                 subject = plain(block.prompt),
@@ -163,7 +168,7 @@ internal fun PredictionBlock(block: Prediction) {
             )
         }
         if (open) {
-            PredictionActions(canFix = PredictionLogic.canFix(state), onFix = fix, onSkip = skip)
+            PredictionActions(canFix = PredictionLogic.canFix(state) && !dictating, onFix = fix, onSkip = skip)
         } else if (resolved) {
             TeachText(
                 stringResource(if (fixed) R.string.sdui_prediction_fixed else R.string.sdui_prediction_skipped),

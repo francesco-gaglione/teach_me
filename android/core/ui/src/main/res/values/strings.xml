@@ -147,4 +147,29 @@
         <item quantity="other">le note a mano di %1$d lezioni</item>
     </plurals>
     <string name="ui_pending_both">%1$s e %2$s</string>
+    <!-- Microphone permission dialogs (docs/design/components/dictation.md section 8). -->
+    <string name="mic_intro_title">Scrivere con la voce</string>
+    <string name="mic_intro_body">Per trasformare la tua voce in testo, l\'app registra l\'audio dal microfono e lo invia al tuo server di casa. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. L\'audio non viene conservato dopo la trascrizione.</string>
+    <string name="mic_intro_not_now">Non ora</string>
+    <string name="mic_intro_continue">Continua</string>
+    <string name="mic_rationale_title">Serve il microfono</string>
+    <string name="mic_rationale_body">Senza il permesso per il microfono non posso registrare la tua voce. Puoi scrivere con la tastiera, come sempre.</string>
+    <string name="mic_rationale_allow">Consenti</string>
+    <string name="mic_blocked_title">Microfono disattivato</string>
+    <string name="mic_blocked_body">Hai disattivato il permesso per il microfono. Per usare la dettatura, riattivalo nelle impostazioni di sistema.</string>
+    <string name="mic_blocked_cancel">Annulla</string>
+    <string name="mic_blocked_open_settings">Apri impostazioni</string>
+    <!-- Dictation notices (docs/design/components/dictation.md sections 5 and 7). -->
+    <string name="dictation_notice_nothing">Non ho capito niente. Riprova parlando più vicino al microfono.</string>
+    <string name="dictation_notice_network">Non riesco a raggiungere il server. La registrazione è ancora qui.</string>
+    <string name="dictation_notice_timeout">La trascrizione sta impiegando troppo. La registrazione è ancora qui.</string>
+    <string name="dictation_notice_engine" tools:ignore="Typos">La trascrizione non è disponibile in questo momento. La registrazione è ancora qui.</string>
+    <string name="dictation_notice_other">Non sono riuscito a trascrivere. La registrazione è ancora qui.</string>
+    <string name="dictation_notice_gone">La dettatura non è più disponibile sul server.</string>
+    <string name="dictation_notice_mic_busy">Il microfono è occupato da un\'altra app. Chiudila e riprova.</string>
+    <string name="dictation_notice_left">Ho interrotto la registrazione perché hai lasciato la schermata.</string>
+    <string name="dictation_notice_retry">Riprova</string>
+    <string name="dictation_notice_discard">Scarta</string>
+    <string name="dictation_info_limit_chars">Ho inserito solo la parte che entra nel limite.</string>
+    <string name="dictation_info_two_minutes">Ho inserito i primi 2 minuti. Per continuare, tocca di nuovo il microfono.</string>
 </resources>

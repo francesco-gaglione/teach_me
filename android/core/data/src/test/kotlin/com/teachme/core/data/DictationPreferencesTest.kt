@@ -1,0 +1,58 @@
+package com.teachme.core.data
+
+import com.teachme.core.model.DictationLanguage
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+internal class DictationPreferencesTest : DataStoreTest() {
+    @Test
+    fun `dictation is on, automatic and unexplained until the user decides`() =
+        runTest {
+            val prefs = DataStoreDictationPreferences(store("settings"))
+            assertTrue(prefs.enabled.first())
+            assertEquals(DictationLanguage.Automatic, prefs.language.first())
+            assertFalse(prefs.introSeen.first())
+            assertFalse(prefs.permissionRequested.first())
+        }
+
+    @Test
+    fun `the choices come back after a restart`() =
+        runTest {
+            val prefs = DataStoreDictationPreferences(store("settings"))
+            prefs.setEnabled(false)
+            prefs.setLanguage(DictationLanguage.German)
+            prefs.setIntroSeen()
+            prefs.setPermissionRequested()
+            killProcess()
+            val again = DataStoreDictationPreferences(store("settings"))
+            assertFalse(again.enabled.first())
+            assertEquals(DictationLanguage.German, again.language.first())
+            assertTrue(again.introSeen.first())
+            assertTrue(again.permissionRequested.first())
+        }
+
+    @Test
+    fun `choosing automatic again removes the fixed language`() =
+        runTest {
+            val prefs = DataStoreDictationPreferences(store("settings"))
+            prefs.setLanguage(DictationLanguage.Italian)
+            prefs.setLanguage(DictationLanguage.Automatic)
+            assertEquals(DictationLanguage.Automatic, prefs.language.first())
+        }
+
+    @Test
+    fun `the meter reads silence as zero and a full scale tone as one`() {
+        assertEquals(0f, levelOf(ByteArray(3200), 3200), 0f)
+        val loud = ByteArray(3200)
+        for (i in 0 until 1600) {
+            val v = if (i % 2 == 0) 32767 else -32768
+            loud[2 * i] = v.toByte()
+            loud[2 * i + 1] = (v shr 8).toByte()
+        }
+        assertEquals(1f, levelOf(loud, 3200), 0.01f)
+    }
+}

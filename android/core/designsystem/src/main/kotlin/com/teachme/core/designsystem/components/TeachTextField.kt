@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -53,13 +55,43 @@ fun rememberTextFieldValue(
     }
 
 /**
+ * Dictation of a field (dictation.md section 1): the host maps the controller state to [state]. [locked] makes the field
+ * read-only (recording or transcribing); [below] draws the strip or notice under the field.
+ */
+@Immutable
+class DictationConfig(
+    val state: DictationButtonState,
+    val onClick: () -> Unit,
+    val locked: Boolean = false,
+    val below: (@Composable () -> Unit)? = null,
+)
+
+private val NoDictationKeyboards =
+    setOf(
+        KeyboardType.Password,
+        KeyboardType.NumberPassword,
+        KeyboardType.Uri,
+        KeyboardType.Number,
+        KeyboardType.Email,
+        KeyboardType.Phone,
+        KeyboardType.Decimal,
+    )
+
+/** The hard rules of dictation.md section 1: never in masked, URL, number or e-mail fields, whatever the caller passes. */
+internal fun dictationAllowed(
+    keyboardOptions: KeyboardOptions,
+    visualTransformation: VisualTransformation,
+): Boolean = keyboardOptions.keyboardType !in NoDictationKeyboards && visualTransformation === VisualTransformation.None
+
+/**
  * Text field (base-components section 2): label always visible above, 48 dp bordered input, optional
  * trailing slot, then an error (icon + text, never color alone) or a hint. The state is owned by the
  * caller as a [TextFieldValue], see [rememberTextFieldValue]. Masked fields: pass
  * `PasswordVisualTransformation()` and `KeyboardOptions` with keyboardType Password and
  * autoCorrectEnabled = false. [onFocusLost] fires only after the field had focus. [counter] is shown at the end of the hint/error row;
  * [counterIsError] paints it with the danger color. [readOnly] keeps the look but blocks edits.
- * [fieldModifier] applies to the input itself (e.g. a `focusRequester`).
+ * [fieldModifier] applies to the input itself (e.g. a `focusRequester`). [dictation] is opt-in (off by default): the mic goes
+ * inside the border at the bottom end, before [trailing]; it is ignored for masked, URL, number and e-mail fields.
  */
 @Composable
 fun TeachTextField(
@@ -82,7 +114,9 @@ fun TeachTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
     onFocusLost: (() -> Unit)? = null,
+    dictation: DictationConfig? = null,
 ) {
+    val dictationConfig = dictation?.takeIf { dictationAllowed(keyboardOptions, visualTransformation) }
     val colors = TeachTheme.colors
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -109,13 +143,20 @@ fun TeachTextField(
                     .background(fill, TeachTheme.shapes.sm)
                     .border(borderWidth, borderColor, TeachTheme.shapes.sm)
                     .padding(start = TeachTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment =
+                if (dictationConfig != null &&
+                    !singleLine
+                ) {
+                    Alignment.Bottom
+                } else {
+                    Alignment.CenterVertically
+                },
         ) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 enabled = enabled,
-                readOnly = readOnly,
+                readOnly = readOnly || dictationConfig?.locked == true,
                 modifier =
                     fieldModifier
                         .weight(1f)
@@ -150,8 +191,10 @@ fun TeachTextField(
                     }
                 },
             )
+            if (dictationConfig != null) DictationButton(dictationConfig.state, dictationConfig.onClick)
             trailing?.invoke()
         }
+        dictationConfig?.below?.invoke()
         if (errorText != null || supportingText != null || counter != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs)) {
                 Box(Modifier.weight(1f)) {

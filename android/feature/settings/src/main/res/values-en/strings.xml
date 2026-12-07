@@ -202,4 +202,16 @@
     <string name="licenses_copyright">Copyright %1$s</string>
     <string name="licenses_state_open">open</string>
     <string name="licenses_state_closed">closed</string>
+    <string name="settings_section_dictation">Dictation</string>
+    <string name="settings_dictation_switch">Voice dictation</string>
+    <string name="settings_dictation_switch_note">Shows the microphone in free-text fields. The audio is sent to your server to be transcribed.</string>
+    <string name="settings_dictation_language">Language</string>
+    <string name="settings_dictation_lang_auto">Automatic</string>
+    <string name="settings_dictation_lang_it">Italiano</string>
+    <string name="settings_dictation_lang_en">English</string>
+    <string name="settings_dictation_lang_es">Español</string>
+    <string name="settings_dictation_lang_fr">Français</string>
+    <string name="settings_dictation_lang_de">Deutsch</string>
+    <string name="settings_dictation_lang_pt">Português</string>
+    <string name="settings_dictation_language_note">With "Automatic" the server recognises the language by itself. If you speak little or mix languages, pick the one you use. This device only.</string>
 </resources>

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.designsystem.components.ButtonVariant
+import com.teachme.core.designsystem.components.DictationButton
 import com.teachme.core.designsystem.components.StatusVariant
 import com.teachme.core.designsystem.components.TeachButton
 import com.teachme.core.designsystem.components.TeachFilledIconButton
@@ -64,6 +65,7 @@ import com.teachme.core.ui.LlmKeyHint
 import com.teachme.core.ui.LlmKeyNotice
 import com.teachme.core.ui.llmBudgetAvailability
 import com.teachme.core.ui.rememberBudgetRenewed
+import com.teachme.core.ui.rememberDictationField
 import java.text.DecimalFormat
 import java.text.NumberFormat
 import java.util.Locale
@@ -114,7 +116,8 @@ internal fun ChatComposer(
     val budgetResetAt = (state.sendError as? SendError.BudgetExceeded)?.resetAt
     val budgetRenewed = rememberBudgetRenewed(budgetResetAt, announce = false)
     val budgetWait = budgetResetAt != null && !budgetRenewed
-    val canSend = state.canSend && info.isValid && suspendedReason == null && !budgetWait
+    val dictation = rememberDictationField(value, onValueChange, enabled = !readOnly && !state.sending)
+    val canSend = state.canSend && info.isValid && suspendedReason == null && !budgetWait && !dictation.busy
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val currentOnFocusChange by rememberUpdatedState(onFocusChange)
@@ -173,54 +176,57 @@ internal fun ChatComposer(
                     .weight(1f)
                     .heightIn(min = TeachTheme.layout.controlHeight, max = maxFieldHeight)
                     .background(colors.surface, TeachTheme.shapes.sm)
-                    .border(borderWidth, borderColor, TeachTheme.shapes.sm)
-                    .padding(TeachTheme.spacing.sm),
+                    .border(borderWidth, borderColor, TeachTheme.shapes.sm),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    readOnly = state.sending || readOnly,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .semantics { contentDescription = label }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown ||
-                                    (event.key != Key.Enter && event.key != Key.NumPadEnter)
-                                ) {
-                                    return@onPreviewKeyEvent false
+                Row(verticalAlignment = Alignment.Bottom) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        readOnly = state.sending || readOnly || dictation.busy,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(TeachTheme.spacing.sm)
+                                .focusRequester(focusRequester)
+                                .semantics { contentDescription = label }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown ||
+                                        (event.key != Key.Enter && event.key != Key.NumPadEnter)
+                                    ) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    if (!event.fromPhysicalKeyboard()) return@onPreviewKeyEvent false
+                                    if (event.isShiftPressed) {
+                                        onValueChange(value.insertNewLine())
+                                    } else if (canSend) {
+                                        onSend()
+                                    }
+                                    // Enter never types a new line on a keyboard: Shift+Enter does.
+                                    true
+                                },
+                        textStyle =
+                            TeachTheme.typography.ui.bodyL
+                                .copy(color = colors.ink),
+                        cursorBrush = SolidColor(colors.accent),
+                        maxLines = COMPOSER_MAX_LINES,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        interactionSource = source,
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (value.text.isEmpty()) {
+                                    TeachText(
+                                        hint,
+                                        style = TeachTheme.typography.ui.bodyL,
+                                        color = colors.inkMuted,
+                                    )
                                 }
-                                if (!event.fromPhysicalKeyboard()) return@onPreviewKeyEvent false
-                                if (event.isShiftPressed) {
-                                    onValueChange(value.insertNewLine())
-                                } else if (canSend) {
-                                    onSend()
-                                }
-                                // Enter never types a new line on a keyboard: Shift+Enter does.
-                                true
-                            },
-                    textStyle =
-                        TeachTheme.typography.ui.bodyL
-                            .copy(color = colors.ink),
-                    cursorBrush = SolidColor(colors.accent),
-                    maxLines = COMPOSER_MAX_LINES,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    interactionSource = source,
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.text.isEmpty()) {
-                                TeachText(
-                                    hint,
-                                    style = TeachTheme.typography.ui.bodyL,
-                                    color = colors.inkMuted,
-                                )
+                                inner()
                             }
-                            inner()
-                        }
-                    },
-                )
+                        },
+                    )
+                    if (dictation.visible) DictationButton(dictation.buttonState, dictation.onMicClick)
+                }
             }
             TeachFilledIconButton(
                 icon = TeachIcons.Send,
@@ -230,6 +236,7 @@ internal fun ChatComposer(
                 loading = state.sending,
                 disabledDescription =
                     suspendedReason
+                        ?: stringResource(R.string.chat_send_disabled_dictation).takeIf { dictation.busy }
                         ?: budgetResetAt?.takeIf { budgetWait }?.let { llmBudgetAvailability(it) }
                         ?: stringResource(
                             if (state.turnInProgress) {
@@ -240,6 +247,7 @@ internal fun ChatComposer(
                         ),
             )
         }
+        dictation.Panels()
         if (info.isTooLong) {
             Row(horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs)) {
                 TeachIcon(TeachIcons.AlertCircle, null, tint = colors.danger, size = TeachTheme.layout.iconSizeSmall)

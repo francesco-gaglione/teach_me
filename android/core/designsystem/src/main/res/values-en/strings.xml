@@ -1,8 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 <!-- Accessibility strings used by design-system components. -->
     <string name="teach_state_busy">In progress</string>
     <string name="teach_state_error_icon">Error</string>
     <string name="teach_state_open">Open</string>
     <string name="teach_state_closed">Closed</string>
+    <string name="teach_switch_on">On</string>
+    <string name="teach_switch_off">Off</string>
+    <!-- Dictation. -->
+    <string name="teach_dictation_idle">Dictate with your voice</string>
+    <string name="teach_dictation_stop">Stop and insert the text</string>
+    <string name="teach_dictation_state_recording">Recording</string>
+    <string name="teach_dictation_state_transcribing">Transcribing</string>
+    <string name="teach_dictation_state_busy_elsewhere">Another dictation is in progress</string>
+    <string name="teach_dictation_recording">Recording</string>
+    <string name="teach_dictation_time">%1$s / %2$s</string>
+    <string name="teach_dictation_remaining">%1$d s left</string>
+    <string name="teach_dictation_silence">I hear nothing. Check the microphone.</string>
+    <string name="teach_dictation_cancel">Cancel</string>
+    <string name="teach_dictation_transcribing">Transcribing…</string>
+    <string name="teach_dictation_transcribing_slow">Taking longer than usual…</string>
+    <string name="teach_dictation_strip_description" tools:ignore="PluralsCandidate">Recording, %1$s of %2$d minutes</string>
 </resources>

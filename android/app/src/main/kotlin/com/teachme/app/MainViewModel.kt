@@ -3,6 +3,8 @@ package com.teachme.app
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.teachme.core.model.AuthState
+import com.teachme.core.model.DictationController
+import com.teachme.core.model.DictationPreferences
 import com.teachme.core.model.FlashInbox
 import com.teachme.core.model.LlmKeyMonitor
 import com.teachme.core.model.LlmKeyStatus
@@ -35,6 +37,9 @@ class MainViewModel
         private val reminderGate: ReviewReminderGate,
         private val flashInbox: FlashInbox,
         private val compatibility: ApiCompatibility,
+        /** The one dictation of the app; its capability is asked at sign-in and when the app comes back. */
+        val dictation: DictationController,
+        val dictationPreferences: DictationPreferences,
     ) : ViewModel() {
         /** [AuthState.Loading] until the stored session has been read; the first frame waits for it. */
         val authState: StateFlow<AuthState> = sessions.state
@@ -72,6 +77,7 @@ class MainViewModel
                     .collect {
                         launch { compatibility.check() }
                         launch { refresher.refresh() }
+                        launch { dictation.refreshCapability() }
                         drainQueues()
                     }
             }
@@ -84,6 +90,7 @@ class MainViewModel
             viewModelScope.launch {
                 if (sessions.state.value !is AuthState.SignedIn) return@launch
                 launch { refresher.refreshIfStale() }
+                launch { dictation.refreshCapability() }
                 // The permission or the notification settings may have changed while the app was away.
                 launch { reminderGate.sync() }
                 drainQueues()

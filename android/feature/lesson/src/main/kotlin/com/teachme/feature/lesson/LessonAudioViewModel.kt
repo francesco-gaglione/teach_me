@@ -14,6 +14,7 @@ import com.teachme.core.model.ClipPlayer
 import com.teachme.core.model.ClipPlayerFactory
 import com.teachme.core.model.PlaybackEnd
 import com.teachme.core.model.PlaybackSpeed
+import com.teachme.core.model.ReadAloudCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,6 +115,7 @@ class LessonAudioViewModel
         private val playerFactory: ClipPlayerFactory,
         private val timings: AudioTimings,
         private val preferences: AudioPreferences,
+        private val readAloud: ReadAloudCoordinator = ReadAloudCoordinator(),
     ) : ViewModel() {
         private val key: String = handle.get<String>("key").orEmpty()
 
@@ -135,6 +137,8 @@ class LessonAudioViewModel
         private var playedAny = false
 
         init {
+            // A dictation starts: the app must not hear itself, and playback is never resumed (dictation.md section 9).
+            viewModelScope.launch { readAloud.stopRequests.collect { stop() } }
             viewModelScope.launch {
                 preferences.speed.collect { if (speedSavesInFlight == 0) applySpeed(it) }
             }

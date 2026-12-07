@@ -53,6 +53,9 @@ abstract class NetworkBindingsModule {
     abstract fun bindAudioApi(impl: KtorAudioApi): AudioApi
 
     @Binds
+    abstract fun bindSttApi(impl: KtorSttApi): SttApi
+
+    @Binds
     abstract fun bindReviewsApi(impl: KtorReviewsApi): ReviewsApi
 
     @Binds

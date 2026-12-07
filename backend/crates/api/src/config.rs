@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use domain::llm::LlmRole;
 use infrastructure::anthropic::{OPENROUTER_BASE_URL, openrouter_model_id};
 use infrastructure::{
-    AnthropicConfig, ApiAuth, Qwen3TtsConfig, RoleModel, Secret, ServerKey, ServerKeyError,
-    parse_voices,
+    AnthropicConfig, ApiAuth, OpenAiSttConfig, Qwen3TtsConfig, RoleModel, Secret, ServerKey,
+    ServerKeyError, parse_voices,
 };
 use serde::Deserialize;
 
@@ -103,6 +103,8 @@ pub struct Config {
     pub audio_dir: PathBuf,
     /// The speech engine; `None` (no `TEACH_ME_TTS_URL`) turns read-aloud off.
     pub tts: Option<Qwen3TtsConfig>,
+    /// The dictation engine; `None` (no `TEACH_ME_STT_URL`) turns dictation off.
+    pub stt: Option<OpenAiSttConfig>,
 }
 
 /// Models and provider settings (ADR 0004).
@@ -298,6 +300,7 @@ impl Config {
             audio_dir: var("TEACH_ME_AUDIO_DIR")
                 .map_or_else(|| PathBuf::from(DEFAULT_AUDIO_DIR), PathBuf::from),
             tts: merge_tts(&var)?,
+            stt: merge_stt(&var)?,
         })
     }
 }
@@ -337,6 +340,23 @@ fn merge_tts(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Qwen3TtsCon
             e.to_string(),
         )
     })?;
+    Ok(Some(config))
+}
+
+/// `TEACH_ME_STT_URL` (unset = dictation off) and `TEACH_ME_STT_MODEL`.
+fn merge_stt(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<OpenAiSttConfig>, ConfigError> {
+    let Some(url) = var("TEACH_ME_STT_URL") else {
+        return Ok(None);
+    };
+    let mut config = OpenAiSttConfig::new(url);
+    if let Some(model) = var("TEACH_ME_STT_MODEL") {
+        config.model = model;
+    }
+    config
+        .validate()
+        .map_err(|e| invalid("TEACH_ME_STT_URL/TEACH_ME_STT_MODEL", e.to_string()))?;
     Ok(Some(config))
 }
 
@@ -813,6 +833,26 @@ mod tests {
         assert_eq!(tts.model, "other");
         assert_eq!(tts.voices.len(), 2);
         assert_eq!(c.audio_dir, PathBuf::from("/srv/audio"));
+    }
+
+    #[test]
+    fn dictation_is_off_without_an_stt_url_and_the_model_has_a_default() {
+        let base = [("TEACH_ME_SECRET_KEY", KEY)];
+        assert!(Config::load(None, env(&base)).unwrap().stt.is_none());
+
+        let mut set = base.to_vec();
+        set.push(("TEACH_ME_STT_URL", "http://stt:8000"));
+        let stt = Config::load(None, env(&set)).unwrap().stt.unwrap();
+        assert_eq!(stt.model, OpenAiSttConfig::DEFAULT_MODEL);
+        set.push(("TEACH_ME_STT_MODEL", "other"));
+        let stt = Config::load(None, env(&set)).unwrap().stt.unwrap();
+        assert_eq!(stt.model, "other");
+
+        let bad = [
+            ("TEACH_ME_SECRET_KEY", KEY),
+            ("TEACH_ME_STT_URL", "not a url"),
+        ];
+        assert!(Config::load(None, env(&bad)).is_err());
     }
 
     #[test]

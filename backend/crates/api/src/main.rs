@@ -15,8 +15,8 @@ use application::{
 use domain::JobKind;
 use infrastructure::{
     AnthropicProvider, FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles,
-    PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteReviewRepository, SystemClock, UuidV7Generator,
-    sqlite,
+    OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteReviewRepository,
+    SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
 
@@ -111,6 +111,7 @@ async fn main() -> anyhow::Result<()> {
     let extractor = pdf_engine(config.pdfium_dir.as_deref());
 
     let audio = audio_setup(&config).await?;
+    let stt = stt_engine(&config)?;
     let state = AppState::with_audio(
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
@@ -142,7 +143,8 @@ async fn main() -> anyhow::Result<()> {
         },
         DocumentSetup { extractor, files },
         audio,
-    );
+    )
+    .with_stt(stt);
     // The decoy hash of the login is computed now, not at the first unknown name.
     state.auth.warm_up().await.context("preparing the login")?;
     // No generation survives a restart: settle what the last run left open.
@@ -309,6 +311,16 @@ async fn audio_setup(config: &Config) -> anyhow::Result<Option<AudioSetup>> {
         store: Arc::new(store),
         settings: AudioSettings::default(),
     }))
+}
+
+/// The dictation engine, or `None` when dictation is off (no `TEACH_ME_STT_URL`).
+fn stt_engine(config: &Config) -> anyhow::Result<Option<Arc<dyn domain::SpeechTranscriber>>> {
+    let Some(stt) = config.stt.clone() else {
+        tracing::info!("dictation is off (TEACH_ME_STT_URL is not set)");
+        return Ok(None);
+    };
+    let engine = OpenAiSttTranscriber::new(stt).context("speech-to-text engine")?;
+    Ok(Some(Arc::new(engine)))
 }
 
 /// Without the PDF engine the backend still starts: imports fail with

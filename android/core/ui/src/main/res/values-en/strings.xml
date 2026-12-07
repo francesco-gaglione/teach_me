@@ -147,4 +147,29 @@
         <item quantity="other">the handwritten notes from %1$d lessons</item>
     </plurals>
     <string name="ui_pending_both">%1$s and %2$s</string>
+    <!-- Microphone permission dialogs (docs/design/components/dictation.md section 8). -->
+    <string name="mic_intro_title">Write with your voice</string>
+    <string name="mic_intro_body">To turn your voice into text, the app records audio from the microphone and sends it to your home server. It only records while you see the counter, for 2 minutes at most. The audio is not kept after transcription.</string>
+    <string name="mic_intro_not_now">Not now</string>
+    <string name="mic_intro_continue">Continue</string>
+    <string name="mic_rationale_title">The microphone is needed</string>
+    <string name="mic_rationale_body">Without microphone permission I cannot record your voice. You can type with the keyboard, as always.</string>
+    <string name="mic_rationale_allow">Allow</string>
+    <string name="mic_blocked_title">Microphone turned off</string>
+    <string name="mic_blocked_body">You turned off the microphone permission. To use dictation, turn it on again in the system settings.</string>
+    <string name="mic_blocked_cancel">Cancel</string>
+    <string name="mic_blocked_open_settings">Open settings</string>
+    <!-- Dictation notices (docs/design/components/dictation.md sections 5 and 7). -->
+    <string name="dictation_notice_nothing">I did not catch anything. Try again, speaking closer to the microphone.</string>
+    <string name="dictation_notice_network">I cannot reach the server. The recording is still here.</string>
+    <string name="dictation_notice_timeout">The transcription is taking too long. The recording is still here.</string>
+    <string name="dictation_notice_engine">Transcription is not available right now. The recording is still here.</string>
+    <string name="dictation_notice_other">I could not transcribe. The recording is still here.</string>
+    <string name="dictation_notice_gone">Dictation is no longer available on the server.</string>
+    <string name="dictation_notice_mic_busy">The microphone is in use by another app. Close it and try again.</string>
+    <string name="dictation_notice_left">I stopped the recording because you left the screen.</string>
+    <string name="dictation_notice_retry">Try again</string>
+    <string name="dictation_notice_discard">Discard</string>
+    <string name="dictation_info_limit_chars">I only inserted the part that fits the limit.</string>
+    <string name="dictation_info_two_minutes">I inserted the first 2 minutes. To go on, tap the microphone again.</string>
 </resources>

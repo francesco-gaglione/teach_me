@@ -23,6 +23,7 @@ pub mod reviews;
 pub mod skills;
 pub mod state;
 pub mod stream_limit;
+pub mod stt;
 pub mod telemetry;
 pub mod topics;
 pub mod tutor_sessions;

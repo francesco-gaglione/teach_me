@@ -114,9 +114,14 @@ $COMPOSE up -d --build --remove-orphans teach-me
 $COMPOSE up -d --build tts \
   || echo "WARNING: the tts image failed to build or start: read-aloud is unavailable until the next deploy fixes it. The backend is deployed." >&2
 
+# Dictation engine (ADR 0023), same rule: a failure leaves dictation off, nothing else.
+$COMPOSE up -d stt \
+  || echo "WARNING: the stt service failed to start: dictation is unavailable until the next deploy fixes it. The backend is deployed." >&2
+
 echo "== wait for health"
 if wait_healthy; then
   echo "tts: $($DOCKER inspect -f '{{.State.Health.Status}}' teach-me-tts 2>/dev/null || echo not-running) (not waited for: it may still be downloading the model)"
+  echo "stt: $($DOCKER inspect -f '{{.State.Health.Status}}' teach-me-stt 2>/dev/null || echo not-running) (not waited for: it may still be downloading the model)"
   echo "deploy ok"
   log_outcome ok
   exit 0
