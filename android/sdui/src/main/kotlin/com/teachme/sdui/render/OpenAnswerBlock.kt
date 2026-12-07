@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.designsystem.components.ButtonVariant
+import com.teachme.core.designsystem.components.DictationButton
 import com.teachme.core.designsystem.components.StatusVariant
 import com.teachme.core.designsystem.components.TeachButton
 import com.teachme.core.designsystem.components.TeachIcon
@@ -63,6 +64,8 @@ import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.rememberTextFieldValue
 import com.teachme.core.model.LessonKind
 import com.teachme.core.model.LlmKeyVariant
+import com.teachme.core.ui.dictationBusy
+import com.teachme.core.ui.rememberDictationField
 import com.teachme.sdui.R
 import com.teachme.sdui.inline.InlineText
 import com.teachme.sdui.logic.ExerciseReducers
@@ -122,6 +125,9 @@ internal fun ReadOnlyIfClosed(
     }
 }
 
+/** The dictation name of the answer field of an open answer (first attempt and follow-up turns share it). */
+internal fun openAnswerDictationId(blockId: String) = "open_answer:$blockId"
+
 /** `open_answer` (docs/design/components/open_answer.md). The rubric never reaches the app; the Grader answers inside the request. */
 @Composable
 internal fun OpenAnswerBlock(block: OpenAnswer) {
@@ -131,7 +137,9 @@ internal fun OpenAnswerBlock(block: OpenAnswer) {
     val field = rememberTextFieldValue(state.texts[ExerciseReducers.ANSWER_KEY].orEmpty(), block.id)
     // The socratic loop: from the first follow-up on, the block is a thread of turns (open_answer.md section S2).
     val thread = OpenLoop.isThread(block, env.socratic, state)
-    val canSubmit = if (thread) ExerciseReducers.canSubmitFollowUp(state) else ExerciseReducers.canSubmit(state)
+    val dictating = dictationBusy(openAnswerDictationId(block.id))
+    val canSubmit =
+        !dictating && if (thread) ExerciseReducers.canSubmitFollowUp(state) else ExerciseReducers.canSubmit(state)
     val submit = {
         update { if (thread) ExerciseReducers.submitFollowUp(it) else ExerciseReducers.submit(it) }
     }
@@ -179,6 +187,7 @@ internal fun OpenAnswerBlock(block: OpenAnswer) {
         )
         AnswerInput(
             field = field,
+            dictationId = openAnswerDictationId(block.id),
             maxChars = block.maxChars,
             locked = state.submitted,
             subject = question,
@@ -255,8 +264,25 @@ internal fun AnswerInput(
     onFocused: (() -> Unit)? = null,
     /** Reports where the field sits, for that scroll. */
     onPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    /** Names the field for dictation; the host disables its primary action with [dictationBusy] of the same id. */
+    dictationId: String? = null,
 ) {
     val env = LocalSdui.current
+
+    fun change(new: TextFieldValue) {
+        val bounded = if (new.text.length > maxChars) TextFieldValue(new.text.take(maxChars)) else new
+        val changed = bounded.text != field.value.text
+        field.value = bounded
+        if (changed) onText(bounded.text)
+    }
+    val dictation =
+        rememberDictationField(
+            value = field.value,
+            onValueChange = ::change,
+            fieldId = dictationId,
+            maxChars = maxChars,
+            enabled = !locked,
+        )
     val colors = TeachTheme.colors
     val count = field.value.text.length
     val nearLimit = count >= (maxChars * NEAR_LIMIT).toInt()
@@ -269,40 +295,41 @@ internal fun AnswerInput(
             locked = locked,
             modifier = if (onPlaced != null) Modifier.onGloballyPositioned { onPlaced(it) } else Modifier,
         ) {
-            BasicTextField(
-                value = field.value,
-                onValueChange = { new ->
-                    val bounded = if (new.text.length > maxChars) TextFieldValue(new.text.take(maxChars)) else new
-                    val changed = bounded.text != field.value.text
-                    field.value = bounded
-                    if (changed) onText(bounded.text)
-                },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = minHeight)
-                        .onFocusChanged {
-                            val gained = it.isFocused && !focused
-                            focused = it.isFocused
-                            if (gained) onFocused?.invoke()
-                        }.semantics { contentDescription = description },
-                readOnly = locked,
-                minLines = minLines,
-                maxLines = maxLines,
-                textStyle =
-                    TeachTheme.typography.reading.body
-                        .copy(color = colors.ink),
-                cursorBrush = SolidColor(colors.accent),
-                keyboardOptions =
-                    KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        autoCorrectEnabled = true,
-                        // The keyboard spell-checks in the language of the Topic (ADR 0019).
-                        hintLocales = localesFor(env.contentLanguage),
-                    ),
-                interactionSource = null,
-            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                BasicTextField(
+                    value = field.value,
+                    onValueChange = ::change,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = minHeight)
+                            .onFocusChanged {
+                                val gained = it.isFocused && !focused
+                                focused = it.isFocused
+                                if (gained) onFocused?.invoke()
+                            }.then(dictation.keys)
+                            .semantics { contentDescription = description },
+                    readOnly = locked || dictation.busy,
+                    minLines = minLines,
+                    maxLines = maxLines,
+                    textStyle =
+                        TeachTheme.typography.reading.body
+                            .copy(color = colors.ink),
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions =
+                        KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            autoCorrectEnabled = true,
+                            // The keyboard spell-checks in the language of the Topic (ADR 0019).
+                            hintLocales = localesFor(env.contentLanguage),
+                        ),
+                    visualTransformation = dictation.highlight,
+                    interactionSource = null,
+                )
+                if (dictation.visible) DictationButton(dictation.buttonState, dictation.onMicClick)
+            }
         }
+        dictation.Panels()
         if (showCounter) {
             Row(
                 Modifier.fillMaxWidth(),

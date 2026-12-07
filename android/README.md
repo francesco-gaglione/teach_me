@@ -102,6 +102,38 @@ Convention plugins live in `build-logic/` (`teachme.android.application|library|
   disponibile" until the next start. `Media3ClipPlayer` and its Hilt binding now live in `core:data` (shared by lesson and
   settings).
 
+## Dictation (ADR 0023, `docs/contracts/stt.md`) - building blocks
+
+Stage 2a wires the fields; the Settings group is in `feature:settings`.
+
+- **Hosts** (`core:ui`, `DictationUi.kt`): `ProvideDictation(controller, preferences)` (in `TeachMeApp`) provides `LocalDictation` (a
+  `DictationHost`; null means no mic: previews, tests), draws the permission dialogs and calls `onLeftScreen()` on ON_STOP (not on
+  rotation). A field calls `rememberDictationField(value, onValueChange, fieldId, singleLine, maxChars, enabled)`: it gives
+  `visible` (server offers it, user did not turn it off, field not locked), `buttonState`, `busy` (recording or transcribing:
+  field read-only, host primary action disabled, use `dictationBusy(fieldId)` from a parent), `Panels()` (strip, §7 notice, §5 info
+  line) and applies the transcript with `insertDictation` + `acknowledgeInserted()`. A field that leaves the composition drops its
+  recording.
+- **With the mic**: `ChatComposer`, `AnswerInput` (open answer, its follow-up turns, prediction). `TeachTextField(dictation = ...)` is
+  opt-in and ignored for password/URL/number/e-mail keyboards and any visual transformation; no current caller enables it
+  (login, settings, glossary search, `TeachInputDialog`, fill-blank gaps are all excluded).
+- **Read-aloud**: `LessonAudioViewModel` stops playback on `ReadAloudCoordinator.stopRequests`; the "Ascolta" buttons and the top bar
+  volume control are disabled while any field records (`dictationBusyAnywhere()`). `MainViewModel` refreshes the capability at
+  sign-in and on return to the foreground.
+
+- **Model** (`core:model`, `Stt.kt`, `DictationController.kt`): `SttRepository`, `SttCapability`, `SttError` (+ `ApiFailure.sttError`: the
+  stt codes arrive as `ApiFailure.Unexpected` carrying the `ApiError`), `DictationPreferences` (enabled, language,
+  intro seen), `AudioRecorder` (interface), `WavEncoder`, `ReadAloudStopper`/`ReadAloudCoordinator`, and the
+  `DictationController` state machine (`DictationState`: `Idle`, `RequestingPermission`, `Recording`, `Transcribing`,
+  `Inserted`, `Error`). One per app (Hilt singleton, main-thread scope); the audio for a retry stays in memory only.
+- **Network/data**: `SttApi` (`GET /stt`, `POST /stt/transcriptions`, raw `audio/wav` body); `DefaultSttRepository` keeps the last
+  known capability in memory (a failed refresh keeps it); `DataStoreDictationPreferences` (device `settings` store, keys
+  `dictation_enabled` default on, `dictation_language`, `dictation_intro_seen`); `AndroidAudioRecorder` (`AudioRecord`, 16 kHz
+  mono PCM16, one pre-sized array, WAV header at stop, hard stop at 120 s, transient audio focus, level 0..1 for the meter).
+- **Design system**: `DictationButton` (`DictationButtonState`), `DictationRecordingStrip`, `DictationTranscribingStrip`,
+  `insertDictation` (pure insertion rules, returns the new `TextFieldValue`), icons `Mic`/`MicOff`.
+- **core:ui**: `rememberMicrophonePermission(introSeen, onIntroAccepted)` (first-use explanation, rationale, settings dialog).
+- `RECORD_AUDIO` is in the manifest (microphone `uses-feature` not required).
+
 ## Design tokens
 
 `docs/design/tokens.json` is the source of truth. `core/designsystem/.../GeneratedTokens.kt` is generated:

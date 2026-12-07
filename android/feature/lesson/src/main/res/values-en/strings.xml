@@ -372,6 +372,7 @@
     <string name="lesson_audio_unavailable_a11y">Audio unavailable for this block</string>
     <string name="lesson_audio_now_playing">Reading aloud</string>
     <string name="lesson_audio_listen_lesson">Listen to the lesson</string>
+    <string name="lesson_audio_disabled_dictation">Recording</string>
     <string name="lesson_audio_listen_lesson_preparing">Listen to the lesson, preparing</string>
     <string name="lesson_audio_stop_reading">Stop reading aloud</string>
     <string name="lesson_audio_playback_failed">I can\'t play the audio. Try again.</string>

@@ -404,6 +404,21 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
             StatusCode::CONFLICT,
             |b| assert_eq!(b["error"]["code"], "conflict"),
         ),
+        // Dictation holds nothing of anybody: off in the harness, no engine.
+        own(
+            "GET /api/v1/stt",
+            "/api/v1/stt",
+            None,
+            StatusCode::OK,
+            |b| assert_eq!(b["available"], false),
+        ),
+        own(
+            "POST /api/v1/stt/transcriptions",
+            "/api/v1/stt/transcriptions",
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            |b| assert_eq!(b["error"]["code"], "stt_unavailable"),
+        ),
         own(
             "POST /api/v1/auth/logout",
             "/api/v1/auth/logout",

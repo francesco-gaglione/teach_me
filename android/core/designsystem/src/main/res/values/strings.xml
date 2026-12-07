@@ -1,8 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Accessibility strings used by design-system components. -->
     <string name="teach_state_busy">In corso</string>
     <string name="teach_state_error_icon">Errore</string>
     <string name="teach_state_open">Aperto</string>
     <string name="teach_state_closed">Chiuso</string>
+
+    <string name="teach_switch_on">Attiva</string>
+    <string name="teach_switch_off">Disattivata</string>
+    <!-- Dictation (docs/design/components/dictation.md sections 1, 3, 4, 6). -->
+    <string name="teach_dictation_idle">Detta con la voce</string>
+    <string name="teach_dictation_stop">Ferma e inserisci il testo</string>
+    <string name="teach_dictation_state_recording">Registrazione in corso</string>
+    <string name="teach_dictation_state_transcribing">Trascrizione in corso</string>
+    <string name="teach_dictation_state_busy_elsewhere">Un\'altra dettatura è in corso</string>
+    <string name="teach_dictation_recording">Sto registrando</string>
+    <string name="teach_dictation_time">%1$s / %2$s</string>
+    <string name="teach_dictation_remaining">Restano %1$d s</string>
+    <string name="teach_dictation_silence">Non sento niente. Controlla il microfono.</string>
+    <string name="teach_dictation_cancel">Annulla</string>
+    <string name="teach_dictation_transcribing">Sto trascrivendo…</string>
+    <string name="teach_dictation_transcribing_slow">Ci sta mettendo più del solito…</string>
+    <string name="teach_dictation_strip_description" tools:ignore="PluralsCandidate">Registrazione in corso, %1$s di %2$d minuti</string>
 </resources>

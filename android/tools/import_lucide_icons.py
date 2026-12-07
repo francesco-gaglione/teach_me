@@ -33,6 +33,7 @@ ICONS = [
     "volume-2", "square",
     "highlighter", "undo-2", "redo-2",
     "message-circle-question",
+    "mic", "mic-off",
 ]
 NS = "{http://www.w3.org/2000/svg}"
 

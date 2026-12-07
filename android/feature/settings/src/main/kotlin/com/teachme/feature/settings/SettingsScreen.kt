@@ -102,10 +102,12 @@ fun SettingsRoute(
     onOpenLicenses: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     listeningViewModel: ListeningViewModel = hiltViewModel(),
+    dictationViewModel: DictationViewModel = hiltViewModel(),
     extraContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listening by listeningViewModel.state.collectAsStateWithLifecycle()
+    val dictation by dictationViewModel.state.collectAsStateWithLifecycle()
     val voiceFailedText = stringResource(R.string.settings_listen_save_failed)
     val toast = remember { TeachToastState() }
     val keyField = remember { FocusRequester() }
@@ -120,6 +122,7 @@ fun SettingsRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.onStarted()
         listeningViewModel.onStarted()
+        dictationViewModel.onStarted()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onStopped()
@@ -152,6 +155,12 @@ fun SettingsRoute(
         toast = toast,
         extraContent = extraContent,
         listening = listening,
+        dictation = dictation,
+        dictationActions =
+            DictationActions(
+                onEnabled = dictationViewModel::onEnabledChanged,
+                onLanguage = dictationViewModel::onLanguageSelected,
+            ),
         listeningActions =
             ListeningActions(
                 onSpeed = listeningViewModel::onSpeedSelected,
@@ -217,6 +226,8 @@ fun SettingsScreen(
     extraContent: @Composable ColumnScope.() -> Unit = {},
     listening: ListeningUiState = ListeningUiState(),
     listeningActions: ListeningActions = ListeningActions(),
+    dictation: DictationUiState = DictationUiState(),
+    dictationActions: DictationActions = DictationActions(),
 ) {
     TeachScreen(
         topBar = {
@@ -235,7 +246,17 @@ fun SettingsScreen(
         toast = { TeachToastHost(toast) },
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            SettingsForm(state, keyField, keyFocus, actions, extraContent, listening, listeningActions)
+            SettingsForm(
+                state,
+                keyField,
+                keyFocus,
+                actions,
+                extraContent,
+                listening,
+                listeningActions,
+                dictation,
+                dictationActions,
+            )
         }
     }
     LogoutDialog(state, actions)
@@ -251,6 +272,8 @@ private fun SettingsForm(
     extraContent: @Composable ColumnScope.() -> Unit,
     listening: ListeningUiState,
     listeningActions: ListeningActions,
+    dictation: DictationUiState,
+    dictationActions: DictationActions,
 ) {
     val layout = TeachTheme.layout
     val scroll = rememberScrollState()
@@ -300,6 +323,10 @@ private fun SettingsForm(
         // Hidden altogether when read-aloud is off on the server or the voice list could not be read.
         if (listening.visible) {
             Section(stringResource(R.string.settings_section_listening)) { ListeningCard(listening, listeningActions) }
+        }
+        // Hidden altogether when the server reports dictation off (or has not answered yet).
+        if (dictation.visible) {
+            Section(stringResource(R.string.settings_section_dictation)) { DictationCard(dictation, dictationActions) }
         }
         Section(stringResource(R.string.settings_section_connection)) { ConnectionCard(state, actions) }
         LinkRows(actions)

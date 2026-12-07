@@ -17,6 +17,7 @@ android {
 dependencies {
     api(project(":core:model"))
     api(project(":core:designsystem"))
+    implementation(project(":core:ui"))
     implementation(libs.kotlinx.coroutines.android)
 
     androidTestImplementation(libs.compose.ui.test.junit4)

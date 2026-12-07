@@ -89,6 +89,14 @@ ADR 0013 / `docs/contracts/audio.md`.
 - The engine can take minutes per paragraph: the adapter allows 15 minutes per request. The engine itself refuses texts over its own character limit (HTTP 400, reported as a failed synthesis).
 - Orphan clip files: after a database restore (`backup.sh restore`) the volume may hold `<clip id>.ogg` files that no `audio_clips` row mentions. They are harmless (never served, the clips are made again on demand), only disk space. To clear them, stop the service and empty the volume: `docker compose -p teach_me stop teach-me && docker run --rm -v teach_me_audio:/audio alpine sh -c 'rm -f /audio/*.ogg'`, then start it again (clips regenerate as lessons are opened).
 
+### Dictation (speech-to-text)
+
+ADR 0023 / `docs/contracts/stt.md`.
+
+- `domain::SpeechTranscriber` is the engine port (WAV bytes and an optional language in, text and the detected language out; `is_up` for readiness). The adapter `infrastructure::OpenAiSttTranscriber` speaks the OpenAI-compatible `POST {TEACH_ME_STT_URL}/v1/audio/transcriptions` (multipart `file`, `model`, `response_format=verbose_json`, `language` when asked) and probes `GET {TEACH_ME_STT_URL}/health`; any engine with that API fits (speaches/faster-whisper, whisper.cpp server, LocalAI). A language reported as a name (`italian`) instead of an ISO 639-1 code is passed on as `null`.
+- `application::DictationService` checks the input (a WAV header, a two-letter lowercase language) and answers `available`. `GET /api/v1/stt` and `POST /api/v1/stt/transcriptions` are in `api/src/stt.rs`; the second has its own 5 MiB body limit and a 200 s timeout (`Limits::stt_bytes`, `stt_timeout`), the adapter gives up after 180 s. The audio is held in memory for the request and never stored; neither the audio nor the transcript is logged.
+- Settings, all optional: `TEACH_ME_STT_URL` (unset = feature off, `GET /stt` says `available: false`), `TEACH_ME_STT_MODEL` (default `Systran/faster-whisper-small`). A wrong value stops the start. `GET /ready` reports `checks.stt` (`ok`, `down` or `disabled`, probe cached for 5 s); `down` does not make the service `not_ready`. See `deploy/.env.example`.
+
 ## Tracing (OpenTelemetry, Jaeger)
 
 Off by default. Setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `[telemetry] otlp_endpoint` in the toml; the variable wins) turns on span export over OTLP/HTTP protobuf (`<endpoint>/v1/traces`), with `service.name=teach-me`. Spans: HTTP requests (method, matched route, status), jobs (kind, id, outcome), LLM calls (role, model, token counts) and TTS calls (voice, text length). No bodies, headers, keys or lesson/chat text are recorded. Spans are flushed at shutdown.
@@ -188,6 +196,14 @@ The SQLite database lives in the Docker volume `teach_me_data` (`/data/teach_me.
 - **Changing the engine commit:** edit `ENGINE_COMMIT`, check the flags again with `qwen_tts -h` and rebuild with `docker compose build tts`. If the model changes, change `TEACH_ME_TTS_MODEL` too (it is part of the cache key).
 - **Previous model in the volume:** since the switch to 1.7B (2026-11-16) the folder `qwen3-tts-0.6b` (2.4 GB) is no longer used. Remove it, with the service running and `healthy`, with `docker run --rm -v teach_me_tts_models:/m alpine rm -rf /m/qwen3-tts-0.6b`.
 
+### Dictation (`stt` service, ADR 0023)
+
+`docker compose up` also starts `stt` (container `teach-me-stt`): speaches (faster-whisper) on CPU, image `ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cpu` (pinned; the 0.9 line is a release candidate because it is the first with `PRELOAD_MODELS` and a public `/health`), model `Systran/faster-whisper-small` (multilingual, int8), a 2 GB memory limit and no published ports: only the backend reaches it, as `http://stt:8000` (`TEACH_ME_STT_URL`, already set by compose; leave it commented in `.env`, or set `TEACH_ME_STT_URL=` empty to switch the feature off). The model lives in the volume `teach_me_stt_models`.
+
+- **First start:** `stt` downloads the model (about 0.5 GB) and is `healthy` afterwards. `deploy.sh` starts it after the backend and does not wait for it.
+- **Another model:** set `TEACH_ME_STT_MODEL` and `STT_PRELOAD_MODEL` in `.env` to the same id (for example `deepdml/faster-whisper-large-v3-turbo-ct2`: better Italian, about 1.6 GB and slower on CPU; raise `mem_limit`). Quality and speed on the home server have not been measured yet.
+- **Not verified by running:** the image name, tag, port, health path and `PRELOAD_MODELS` come from the speaches repository and the registry tag list, not from a run of the container.
+
 ### Operations
 
 - **Logs:** `docker compose logs -f teach-me` (JSON format).
@@ -225,7 +241,7 @@ Then report the problem: the migration must be fixed with a new file, never by r
 
 ### Updating with `deploy.sh`
 
-`deploy/deploy.sh` updates the service on the host in one command: preflight, DB backup, tag `teach-me:prev` on the current image, `docker compose -p teach_me up -d --build`, wait for `teach-me` to answer `GET /ready` (90 s, `HEALTH_TIMEOUT_SECS`; the `tts` service, which downloads its model at first start, is not waited for). If the new version does not become ready it restores the backup and restarts with `teach-me:prev` (variable `TEACH_ME_IMAGE`), still exiting with an error. Every deploy appends a line (UTC time, commit, outcome `ok` / `rolled-back` / `rollback-failed` / `restore-failed` / `failed-first-deploy`) to `$TEACH_ME_DEPLOY_DIR/deploys.log`. Any other failure (preflight refusal, backup or build failure) is logged as `failed`. If the backup restore itself fails during the rollback, the `teach-me` service is left stopped and `deploy.sh` stops with exit status 2 without waiting for health, prints the backup path and the manual restore command: the database state is uncertain. On the first deploy (no previous image) it only prints the logs. The compose project is always `teach_me` and the volume `teach_me_data` has a fixed name: `deploy.sh` and manual commands use the same container and the same DB.
+`deploy/deploy.sh` updates the service on the host in one command: preflight, DB backup, tag `teach-me:prev` on the current image, `docker compose -p teach_me up -d --build`, wait for `teach-me` to answer `GET /ready` (90 s, `HEALTH_TIMEOUT_SECS`; the `tts` and `stt` services, which download their model at first start, are not waited for). If the new version does not become ready it restores the backup and restarts with `teach-me:prev` (variable `TEACH_ME_IMAGE`), still exiting with an error. Every deploy appends a line (UTC time, commit, outcome `ok` / `rolled-back` / `rollback-failed` / `restore-failed` / `failed-first-deploy`) to `$TEACH_ME_DEPLOY_DIR/deploys.log`. Any other failure (preflight refusal, backup or build failure) is logged as `failed`. If the backup restore itself fails during the rollback, the `teach-me` service is left stopped and `deploy.sh` stops with exit status 2 without waiting for health, prints the backup path and the manual restore command: the database state is uncertain. On the first deploy (no previous image) it only prints the logs. The compose project is always `teach_me` and the volume `teach_me_data` has a fixed name: `deploy.sh` and manual commands use the same container and the same DB.
 
 On the host, after updating the code (`git pull`):
 

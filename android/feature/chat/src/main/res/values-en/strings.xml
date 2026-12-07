@@ -53,6 +53,7 @@
     <string name="chat_composer_hint">Write a message…</string>
     <string name="chat_composer_label">Write a message to the Tutor</string>
     <string name="chat_send">Send</string>
+    <string name="chat_send_disabled_dictation">Send, wait for the dictation to end</string>
     <string name="chat_send_disabled_empty">Send, write a message first</string>
     <string name="chat_send_disabled_busy">Send, the Tutor is replying</string>
     <string name="chat_reason_turn">The Tutor is replying. You can send once it\'s done.</string>

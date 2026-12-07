@@ -31,6 +31,7 @@ import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.designsystem.components.TeachIconButton
 import com.teachme.core.designsystem.components.TeachText
+import com.teachme.core.ui.dictationBusyAnywhere
 
 private const val LARGE_FONT_TITLE_LINES = 2
 private const val LARGE_FONT_SCALE = 1.5f
@@ -91,6 +92,8 @@ fun LessonTopBar(
             }
             queueIndicator?.invoke()
             if (listen != null) {
+                val dictating = dictationBusyAnywhere()
+                val recordingState = stringResource(R.string.lesson_audio_disabled_dictation)
                 TeachIconButton(
                     TeachIcons.Volume2,
                     stringResource(
@@ -101,8 +104,9 @@ fun LessonTopBar(
                         },
                     ),
                     listen.onClick,
-                    enabled = listen.enabled,
-                    tint = if (listen.enabled) colors.ink else colors.inkSoft,
+                    Modifier.semantics { if (dictating) stateDescription = recordingState },
+                    enabled = listen.enabled && !dictating,
+                    tint = if (listen.enabled && !dictating) colors.ink else colors.inkSoft,
                 )
             }
             if (showIndexButton) {

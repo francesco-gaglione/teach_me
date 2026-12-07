@@ -12,6 +12,7 @@ import com.teachme.core.model.BlockAudio
 import com.teachme.core.model.ClipPlayer
 import com.teachme.core.model.PlaybackEnd
 import com.teachme.core.model.PlaybackSpeed
+import com.teachme.core.model.ReadAloudCoordinator
 import com.teachme.core.model.TtsVoices
 import com.teachme.core.model.UnreachableReason
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +142,7 @@ class LessonAudioViewModelTest {
         player: FakePlayer = FakePlayer(),
         key: String = "L1",
         prefs: AudioPreferences = FakePrefs(),
+        readAloud: ReadAloudCoordinator = ReadAloudCoordinator(),
     ): LessonAudioViewModel {
         val model =
             LessonAudioViewModel(
@@ -151,6 +153,7 @@ class LessonAudioViewModelTest {
                     override val manifestPollMs = 15_000L
                 },
                 prefs,
+                readAloud,
             )
         created += model
         runCurrent()
@@ -285,6 +288,19 @@ class LessonAudioViewModelTest {
             val model = vm(FakeAudio(manifests = listOf(manifest(ready))), player)
             model.toggle("p1")
             model.stop()
+            assertNull(model.state.value.playingBlockId)
+            assertEquals(1, player.stops)
+        }
+
+    @Test
+    fun aDictationStartingStopsReadingAndNeverResumesIt() =
+        audioTest {
+            val player = FakePlayer()
+            val readAloud = ReadAloudCoordinator()
+            val model = vm(FakeAudio(manifests = listOf(manifest(ready))), player, readAloud = readAloud)
+            model.toggle("p1")
+            readAloud.stopReadAloud()
+            runCurrent()
             assertNull(model.state.value.playingBlockId)
             assertEquals(1, player.stops)
         }

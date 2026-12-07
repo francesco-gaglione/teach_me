@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +31,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.R
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
@@ -53,13 +58,62 @@ fun rememberTextFieldValue(
     }
 
 /**
+ * Dictation of a field (dictation.md section 1): the host maps the controller state to [state]. [locked] makes the field
+ * read-only (recording or transcribing); [below] draws the strip or notice under the field.
+ */
+@Immutable
+class DictationConfig(
+    val state: DictationButtonState,
+    val onClick: () -> Unit,
+    val locked: Boolean = false,
+    val below: (@Composable () -> Unit)? = null,
+    /** The 2 s background of the text just dictated (dictation.md section 5); none by default. */
+    val highlight: VisualTransformation = VisualTransformation.None,
+    /** For the input: the one undo step of a dictation insertion (Ctrl+Z). */
+    val keys: Modifier = Modifier,
+)
+
+/** Least width the text keeps next to the microphone (dictation.md section 1.1); under it the mic moves below the field. */
+val DictationMinTextWidth = 120.dp
+
+/**
+ * True when a field [rowWidth] wide still leaves [DictationMinTextWidth] for its text with the microphone beside it
+ * (dictation.md section 1.1). The start padding, the 48 dp microphone and, when there is one, the 48 dp trailing slot are
+ * taken off; the trailing slot is assumed to be an icon button of the minimum touch target.
+ */
+fun dictationFitsInline(
+    rowWidth: Dp,
+    hasTrailing: Boolean,
+    startPadding: Dp,
+    target: Dp,
+): Boolean = rowWidth - startPadding - target - (if (hasTrailing) target else 0.dp) >= DictationMinTextWidth
+
+private val NoDictationKeyboards =
+    setOf(
+        KeyboardType.Password,
+        KeyboardType.NumberPassword,
+        KeyboardType.Uri,
+        KeyboardType.Number,
+        KeyboardType.Email,
+        KeyboardType.Phone,
+        KeyboardType.Decimal,
+    )
+
+/** The hard rules of dictation.md section 1: never in masked, URL, number or e-mail fields, whatever the caller passes. */
+internal fun dictationAllowed(
+    keyboardOptions: KeyboardOptions,
+    visualTransformation: VisualTransformation,
+): Boolean = keyboardOptions.keyboardType !in NoDictationKeyboards && visualTransformation === VisualTransformation.None
+
+/**
  * Text field (base-components section 2): label always visible above, 48 dp bordered input, optional
  * trailing slot, then an error (icon + text, never color alone) or a hint. The state is owned by the
  * caller as a [TextFieldValue], see [rememberTextFieldValue]. Masked fields: pass
  * `PasswordVisualTransformation()` and `KeyboardOptions` with keyboardType Password and
  * autoCorrectEnabled = false. [onFocusLost] fires only after the field had focus. [counter] is shown at the end of the hint/error row;
  * [counterIsError] paints it with the danger color. [readOnly] keeps the look but blocks edits.
- * [fieldModifier] applies to the input itself (e.g. a `focusRequester`).
+ * [fieldModifier] applies to the input itself (e.g. a `focusRequester`). [dictation] is opt-in (off by default): the mic goes
+ * inside the border at the bottom end, before [trailing]; it is ignored for masked, URL, number and e-mail fields.
  */
 @Composable
 fun TeachTextField(
@@ -82,7 +136,9 @@ fun TeachTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
     onFocusLost: (() -> Unit)? = null,
+    dictation: DictationConfig? = null,
 ) {
+    val dictationConfig = dictation?.takeIf { dictationAllowed(keyboardOptions, visualTransformation) }
     val colors = TeachTheme.colors
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -101,57 +157,99 @@ fun TeachTextField(
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xxs)) {
         TeachText(label, style = TeachTheme.typography.ui.label, color = colors.inkSoft)
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = TeachTheme.layout.controlHeight)
-                    .background(fill, TeachTheme.shapes.sm)
-                    .border(borderWidth, borderColor, TeachTheme.shapes.sm)
-                    .padding(start = TeachTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                readOnly = readOnly,
-                modifier =
-                    fieldModifier
-                        .weight(1f)
-                        .padding(vertical = TeachTheme.spacing.sm)
-                        .onFocusChanged {
-                            if (it.isFocused) {
-                                hadFocus = true
-                            } else if (hadFocus) {
-                                hadFocus = false
-                                onFocusLost?.invoke()
-                            }
-                        }.semantics {
-                            if (errorText != null) error(errorText)
+        val fieldBody: @Composable (Boolean) -> Unit = { inline ->
+            Column {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TeachTheme.layout.controlHeight)
+                            .background(fill, TeachTheme.shapes.sm)
+                            .border(borderWidth, borderColor, TeachTheme.shapes.sm)
+                            .padding(start = TeachTheme.spacing.sm),
+                    verticalAlignment =
+                        if (dictationConfig != null &&
+                            !singleLine
+                        ) {
+                            Alignment.Bottom
+                        } else {
+                            Alignment.CenterVertically
                         },
-                textStyle =
-                    TeachTheme.typography.ui.bodyL.copy(
-                        color = if (enabled) colors.ink else colors.disabledInk,
-                    ),
-                cursorBrush = SolidColor(colors.accent),
-                singleLine = singleLine,
-                maxLines = maxLines,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                visualTransformation = visualTransformation,
-                interactionSource = source,
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.text.isEmpty() && placeholder != null) {
-                            TeachText(placeholder, style = TeachTheme.typography.ui.bodyL, color = colors.inkMuted)
-                        }
-                        inner()
+                ) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        enabled = enabled,
+                        readOnly = readOnly || dictationConfig?.locked == true,
+                        modifier =
+                            fieldModifier
+                                .weight(1f)
+                                .padding(vertical = TeachTheme.spacing.sm)
+                                .onFocusChanged {
+                                    if (it.isFocused) {
+                                        hadFocus = true
+                                    } else if (hadFocus) {
+                                        hadFocus = false
+                                        onFocusLost?.invoke()
+                                    }
+                                }.then(dictationConfig?.keys ?: Modifier)
+                                .semantics {
+                                    if (errorText != null) error(errorText)
+                                },
+                        textStyle =
+                            TeachTheme.typography.ui.bodyL.copy(
+                                color = if (enabled) colors.ink else colors.disabledInk,
+                            ),
+                        cursorBrush = SolidColor(colors.accent),
+                        singleLine = singleLine,
+                        maxLines = maxLines,
+                        keyboardOptions = keyboardOptions,
+                        keyboardActions = keyboardActions,
+                        visualTransformation = dictationConfig?.highlight ?: visualTransformation,
+                        interactionSource = source,
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (value.text.isEmpty() && placeholder != null) {
+                                    TeachText(
+                                        placeholder,
+                                        style = TeachTheme.typography.ui.bodyL,
+                                        color = colors.inkMuted,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    if (dictationConfig != null &&
+                        inline
+                    ) {
+                        DictationButton(dictationConfig.state, dictationConfig.onClick)
                     }
-                },
-            )
-            trailing?.invoke()
+                    trailing?.invoke()
+                }
+                if (dictationConfig != null && !inline) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        DictationButton(dictationConfig.state, dictationConfig.onClick)
+                    }
+                }
+            }
         }
+        if (dictationConfig == null) {
+            fieldBody(true)
+        } else {
+            // Only a dictation field measures its width: the others keep the plain layout.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                fieldBody(
+                    dictationFitsInline(
+                        maxWidth,
+                        trailing != null,
+                        TeachTheme.spacing.sm,
+                        TeachTheme.layout.minTouchTarget,
+                    ),
+                )
+            }
+        }
+        dictationConfig?.below?.invoke()
         if (errorText != null || supportingText != null || counter != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs)) {
                 Box(Modifier.weight(1f)) {

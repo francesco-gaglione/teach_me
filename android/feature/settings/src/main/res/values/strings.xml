@@ -202,4 +202,16 @@
     <string name="licenses_copyright">Copyright %1$s</string>
     <string name="licenses_state_open">aperto</string>
     <string name="licenses_state_closed">chiuso</string>
+    <string name="settings_section_dictation">Dettatura</string>
+    <string name="settings_dictation_switch">Dettatura vocale</string>
+    <string name="settings_dictation_switch_note">Mostra il microfono nei campi di testo libero. L\'audio viene inviato al tuo server per essere trascritto.</string>
+    <string name="settings_dictation_language">Lingua</string>
+    <string name="settings_dictation_lang_auto">Automatica</string>
+    <string name="settings_dictation_lang_it">Italiano</string>
+    <string name="settings_dictation_lang_en">English</string>
+    <string name="settings_dictation_lang_es">Español</string>
+    <string name="settings_dictation_lang_fr">Français</string>
+    <string name="settings_dictation_lang_de">Deutsch</string>
+    <string name="settings_dictation_lang_pt">Português</string>
+    <string name="settings_dictation_language_note">Con «Automatica» il server riconosce la lingua da solo. Se parli poco o mischi le lingue, scegli quella che usi. Solo su questo dispositivo.</string>
 </resources>

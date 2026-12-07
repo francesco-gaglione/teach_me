@@ -112,7 +112,8 @@ fun TeachStatusPanel(
                 verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
             ) {
                 val titleColor = if (variant == StatusVariant.Progress) TeachTheme.colors.ink else colors.accent
-                TeachText(title, style = TeachTheme.typography.ui.labelL, color = titleColor)
+                // An empty title is the compact form (icon + one body), e.g. the dictation notices.
+                if (title.isNotEmpty()) TeachText(title, style = TeachTheme.typography.ui.labelL, color = titleColor)
                 if (body != null) {
                     TeachText(body, style = TeachTheme.typography.ui.bodyL, color = TeachTheme.colors.ink)
                 }

@@ -30,6 +30,8 @@ services:
       # Overrides TEACH_ME_TTS_URL from .env (env_file): without this, an unset value would
       # leave the feature off. Set TEACH_ME_TTS_URL= (empty) in .env to switch it off.
       TEACH_ME_TTS_URL: ${TEACH_ME_TTS_URL-http://tts:8080}
+      # Same rule for dictation (ADR 0023): set TEACH_ME_STT_URL= (empty) in .env to switch it off.
+      TEACH_ME_STT_URL: ${TEACH_ME_STT_URL-http://stt:8000}
       # Traces to Jaeger over OTLP/HTTP. Same rule: set OTEL_EXPORTER_OTLP_ENDPOINT= (empty)
       # in .env to switch the export off.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
@@ -59,6 +61,41 @@ services:
       # First start downloads ~4.5 GB: do not count failures until it is done.
       start_period: 30m
 
+  # Speech-to-text engine for dictation (ADR 0023): speaches (faster-whisper, OpenAI-compatible
+  # API). No published ports: only the compose network reaches it.
+  # Verified against the speaches repository and ghcr.io tag list on 2026-12-07; not run here:
+  #  - Image: only the 0.9.0 release candidates have PRELOAD_MODELS and a public /health, so the
+  #    pin is a release candidate (0.8.3 is the last stable one, it has no preload: the model
+  #    would need `POST /v1/models/<id>` by hand). Move to the stable 0.9 tag when it exists.
+  #  - Port 8000 (UVICORN_PORT), health path GET /health, model cache in /home/ubuntu/.cache/huggingface/hub.
+  #  - PRELOAD_MODELS (JSON list) downloads the model at start-up and the service exits if that
+  #    fails; `restart: unless-stopped` then retries. Without a preloaded model the engine answers 404.
+  # Model: Systran/faster-whisper-small, multilingual (Italian and English among ~99 languages),
+  # about 0.5 GB, runs int8 on CPU in a few seconds per 10 s of audio. Better Italian accuracy:
+  # deepdml/faster-whisper-large-v3-turbo-ct2 (about 1.6 GB, several times slower on CPU); set
+  # TEACH_ME_STT_MODEL (backend) and STT_PRELOAD_MODEL (here) to the same id. Not measured on the
+  # home server yet: ADR 0023 leaves that to the owner.
+  stt:
+    image: ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cpu
+    container_name: teach-me-stt
+    restart: unless-stopped
+    environment:
+      PRELOAD_MODELS: '["${STT_PRELOAD_MODEL:-Systran/faster-whisper-small}"]'
+      # Keep the model in memory for 10 minutes after the last use (default 5).
+      STT_MODEL_TTL: 600
+      WHISPER__COMPUTE_TYPE: int8
+    volumes:
+      - teach_me_stt_models:/home/ubuntu/.cache/huggingface/hub
+    # ~0.5 GB is enough for faster-whisper-small; large-v3 (int8) needs about 4g (set STT_MEM_LIMIT).
+    mem_limit: ${STT_MEM_LIMIT:-2g}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # First start downloads the model: do not count failures until it is done.
+      start_period: 10m
+
   # Trace viewer. OTLP ingest (4318) is reachable only on the compose network; the UI is
   # published on loopback by default (set JAEGER_UI_BIND_IP to open it elsewhere).
   # In-memory storage capped at 5000 traces: nothing is persisted, a restart clears it.
@@ -78,3 +115,5 @@ volumes:
     name: teach_me_audio
   teach_me_tts_models:
     name: teach_me_tts_models
+  teach_me_stt_models:
+    name: teach_me_stt_models

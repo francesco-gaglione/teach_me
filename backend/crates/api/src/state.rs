@@ -17,7 +17,7 @@ use application::{
 use domain::llm::LlmProvider;
 use domain::{
     ClipStore, Clock, DocumentFiles, IdGenerator, JobKind, PasswordHasher, PdfError,
-    PdfTextExtractor, SecretCipher, SpeechSynthesizer, TokenIssuer,
+    PdfTextExtractor, SecretCipher, SpeechSynthesizer, SpeechTranscriber, TokenIssuer,
 };
 use infrastructure::sqlite::Pool;
 use infrastructure::{
@@ -173,6 +173,8 @@ pub struct AppState {
     /// The read-aloud endpoints' use cases (answers "off" without an engine).
     pub read_aloud: Arc<AudioService>,
     audio_worker: Option<Arc<AudioWorker>>,
+    /// Dictation (`stt.md`); answers "off" without an engine.
+    pub dictation: Arc<application::DictationService>,
     /// What `GET /ready` asks; also owns the job runner's heartbeat.
     pub ready: Arc<crate::ready::Readiness>,
     import: Arc<ImportDocument>,
@@ -239,6 +241,17 @@ impl AppState {
             documents_setup,
             None,
         )
+    }
+
+    /// Turns dictation on with `stt` (off without one, the default) and
+    /// reports it in `GET /ready`. The binary calls it when `TEACH_ME_STT_URL`
+    /// is set; it is a step of its own so the many constructors need no new
+    /// parameter for an optional feature.
+    #[must_use]
+    pub fn with_stt(mut self, stt: Option<Arc<dyn SpeechTranscriber>>) -> Self {
+        self.ready = Arc::new(self.ready.with_stt(stt.clone()));
+        self.dictation = Arc::new(application::DictationService::new(stt));
+        self
     }
 
     /// Like [`Self::with_documents`], with the read-aloud feature when `audio`
@@ -687,6 +700,7 @@ impl AppState {
             component_requests,
             documents,
             read_aloud,
+            dictation: Arc::new(application::DictationService::new(None)),
             audio,
             audio_worker,
             ready,

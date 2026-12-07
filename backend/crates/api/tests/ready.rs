@@ -13,6 +13,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use domain::{Clock, IdGenerator};
 use domain::{ContentLanguage, EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
+use domain::{SpeechTranscriber, TranscribeError, Transcription};
 use http_body_util::BodyExt;
 use infrastructure::FsClipStore;
 use infrastructure::sqlite;
@@ -157,7 +158,7 @@ async fn not_ready_until_the_job_runner_has_beaten() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        json!({"status": "not_ready", "checks": {"database": "ok", "jobs": "down", "tts": "disabled"}})
+        json!({"status": "not_ready", "checks": {"database": "ok", "jobs": "down", "tts": "disabled", "stt": "disabled"}})
     );
 
     app.beat();
@@ -165,7 +166,7 @@ async fn not_ready_until_the_job_runner_has_beaten() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"status": "ready", "checks": {"database": "ok", "jobs": "ok", "tts": "disabled"}})
+        json!({"status": "ready", "checks": {"database": "ok", "jobs": "ok", "tts": "disabled", "stt": "disabled"}})
     );
 }
 
@@ -209,6 +210,66 @@ async fn the_speech_probe_is_cached_for_a_few_seconds() {
     let probes = || app.engine.as_ref().unwrap().probes.load(Ordering::SeqCst);
     let (_, body) = app.ready().await;
     assert_eq!(body["checks"]["tts"], "ok");
+    app.ready().await;
+    assert_eq!(probes(), 1, "the second call reuses the answer");
+    app.advance(6);
+    app.beat();
+    app.ready().await;
+    assert_eq!(probes(), 2);
+}
+
+struct Dictation {
+    up: bool,
+    probes: AtomicUsize,
+}
+
+#[async_trait]
+impl SpeechTranscriber for Dictation {
+    async fn is_up(&self) -> bool {
+        self.probes.fetch_add(1, Ordering::SeqCst);
+        self.up
+    }
+    async fn transcribe(
+        &self,
+        _: &[u8],
+        _: Option<&str>,
+    ) -> Result<Transcription, TranscribeError> {
+        Err(TranscribeError::Unavailable("test".into()))
+    }
+}
+
+async fn with_dictation(up: bool) -> (App, Arc<Dictation>) {
+    let mut app = App::new(None).await;
+    let engine = Arc::new(Dictation {
+        up,
+        probes: AtomicUsize::new(0),
+    });
+    app.state = app.state.clone().with_stt(Some(engine.clone()));
+    app.router = build_router(app.state.clone(), Limits::default());
+    app.beat();
+    (app, engine)
+}
+
+#[tokio::test]
+async fn the_dictation_engine_is_reported_and_never_blocks_readiness() {
+    let (app, _) = with_dictation(true).await;
+    let (status, body) = app.ready().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["checks"]["stt"], "ok");
+    assert_eq!(body["checks"]["tts"], "disabled");
+
+    let (app, _) = with_dictation(false).await;
+    let (status, body) = app.ready().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ready");
+    assert_eq!(body["checks"]["stt"], "down");
+}
+
+#[tokio::test]
+async fn the_dictation_probe_is_cached_for_a_few_seconds() {
+    let (app, engine) = with_dictation(true).await;
+    let probes = || engine.probes.load(Ordering::SeqCst);
+    app.ready().await;
     app.ready().await;
     assert_eq!(probes(), 1, "the second call reuses the answer");
     app.advance(6);
