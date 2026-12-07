@@ -863,6 +863,8 @@ impl GenerateLesson {
             // The model's `estimated_minutes` is replaced, so it must not be
             // able to fail validation (nor cost a repair).
             domain::set_computed_minutes(&mut document);
+            // The surprise check and the assessment questions are never optional.
+            domain::force_required_questions(&mut document, resolved.kind);
             let issues = validator.validate(&document);
             if issues.is_empty() {
                 return Ok(document);

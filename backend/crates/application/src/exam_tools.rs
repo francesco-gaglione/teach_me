@@ -468,9 +468,9 @@ impl SessionExamTools {
                 .get_session(user, session)
                 .await
                 .map_err(|e| storage_abort(&e))?;
-            let passed = stored
-                .and_then(|s| s.result)
-                .and_then(|r| (r.pending_count == 0).then_some(r.passed).flatten());
+            // As stored: false as soon as a slot failed, even with others
+            // still pending; null only while nothing failed and some are pending.
+            let passed = stored.and_then(|s| s.result).and_then(|r| r.passed);
             let to_review: Vec<String> = if passed == Some(true) {
                 Vec::new()
             } else {
