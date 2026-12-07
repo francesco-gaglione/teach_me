@@ -98,7 +98,7 @@ pub use lesson::{
     QualityWarning, ReadableBlock, SocraticBranch, SocraticContext, SocraticLessonKind, Stroke,
     StrokeColor, StrokeDraft, StrokeIssue, StrokeTargets, StrokeWidth, ValidationContext,
     ValidatorConfig, client_view, diagnostic_single_question_from, document_minutes,
-    lesson_minutes, readable_blocks, set_computed_minutes, warning_score,
+    force_required_questions, lesson_minutes, readable_blocks, set_computed_minutes, warning_score,
 };
 pub use mission::{
     Mission, MissionContent, MissionCursor, MissionRuleError, MissionStatus, TopicMission,

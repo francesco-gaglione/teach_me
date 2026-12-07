@@ -541,6 +541,22 @@ async fn a_pending_slot_leaves_the_result_open_until_the_job_grades_it() {
 }
 
 #[tokio::test]
+async fn a_failed_slot_fails_the_summary_even_with_another_still_pending() {
+    let e = env(vec![grade("incorrect"), late(), late()], SLOW).await;
+    let session = branch_session(&e, 2).await;
+    answer_and_grade(&e, &session).await;
+    answer_and_grade(&e, &session).await;
+
+    let end = present(&e, &session).await;
+    assert_eq!(
+        end["summary"],
+        json!({"graded": 1, "pending": 1, "passed": false, "skills_to_review": ["s0"]})
+    );
+    let result = result_of(&e, &session);
+    assert_eq!((result.passed, result.pending_count), (Some(false), 1));
+}
+
+#[tokio::test]
 async fn a_pending_slot_graded_wrong_later_fails_the_assessment_from_its_finish() {
     let e = env(vec![late(), late(), grade("incorrect")], SLOW).await;
     let session = branch_session(&e, 1).await;

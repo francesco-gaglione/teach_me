@@ -997,6 +997,43 @@ async fn a_diagnostic_reaches_the_generator_with_its_kind_and_is_stored_with_it(
 }
 
 #[tokio::test]
+async fn a_diagnostic_question_written_as_optional_is_stored_as_required() {
+    let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
+    let mut doc = diagnostic_doc(&["stop", "tempo", "diaframma", "iso"]);
+    for b in doc["blocks"].as_array_mut().unwrap() {
+        if b["type"] == "open_answer" {
+            b["required"] = serde_json::json!(false);
+        }
+    }
+    let s = start_with(vec![say(&plan.to_string()), say(&doc.to_string())]).await;
+    s.levels(0).await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let StartOutcome::Lesson(job) = s
+        .go(action(NextStepKind::Diagnostic, Some("main"), None))
+        .await
+        .unwrap()
+    else {
+        panic!("a lesson start must answer with a job");
+    };
+    assert!(s.env.runner().run_next().await.unwrap());
+    let job = s.env.job(job.id);
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert!(matches!(
+        job.result,
+        Some(JobResult::LessonGeneration { .. })
+    ));
+    let stored = s.env.f.repo.0.lock().unwrap().lessons[0].document.clone();
+    let questions: Vec<_> = stored["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["type"] == "open_answer")
+        .collect();
+    assert!(!questions.is_empty());
+    assert!(questions.iter().all(|b| b["required"] == true));
+}
+
+#[tokio::test]
 async fn the_final_assessment_gets_the_weakest_skill_of_each_branch() {
     let plan = super::generation::with_skill_keys(plan_json(), &["stop", "stop", "tempo", "iso"]);
     // The document is not a valid assessment: only the Generator's context

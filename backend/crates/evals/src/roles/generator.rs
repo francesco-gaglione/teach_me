@@ -267,10 +267,17 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let excerpt = calls
         .first()
         .map_or_default(|c| Excerpt::from_request(&c.request));
+    let lesson_kind = socratic.kind.as_ref().map_or(
+        domain::LessonKind::Lesson,
+        application::LessonKindInput::lesson_kind,
+    );
     let mut docs: Vec<DocAttempt> = calls
         .iter()
         .map(|c| match parse_object(&c.text) {
-            Ok(document) => {
+            Ok(mut document) => {
+                // The backend forces `required` on surprise checks and
+                // assessment questions before validating (`sdui.md` §11.4).
+                domain::force_required_questions(&mut document, lesson_kind);
                 let issues = validator.validate(&document);
                 let warnings = if issues.is_empty() {
                     validator.quality_warnings(&document, case.content_language())

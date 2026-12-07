@@ -27,6 +27,50 @@ fn ctx(kind: SocraticLessonKind, socratic: bool) -> SocraticContext {
     )
 }
 
+fn force_doc(extra: &Value) -> Value {
+    json!({"blocks": [
+        {"id": "p", "type": "paragraph", "text": "x"},
+        {"id": "a", "type": "open_answer", "purpose": "surprise_check", "required": false},
+        {"id": "b", "type": "open_answer", "purpose": "practice", "required": false},
+        {"id": "c", "type": "open_answer"},
+        extra.clone(),
+    ]})
+}
+
+#[test]
+fn a_surprise_check_written_as_optional_becomes_required_in_a_lesson() {
+    let mut doc = force_doc(&json!({"id": "q", "type": "flashcard", "required": false}));
+    force_required_questions(&mut doc, crate::LessonKind::Lesson);
+    let req = |i: usize| doc["blocks"][i].get("required").cloned();
+    assert_eq!(req(1), Some(json!(true)));
+    // Anything else is the model's choice, untouched.
+    assert_eq!(req(2), Some(json!(false)));
+    assert_eq!(req(3), None);
+    assert_eq!(req(4), Some(json!(false)));
+}
+
+#[test]
+fn every_question_of_an_assessment_kind_becomes_required() {
+    let mut doc = force_doc(&json!({"id": "q", "type": "flashcard", "required": false}));
+    force_required_questions(&mut doc, crate::LessonKind::BranchAssessment);
+    assert_eq!(doc["blocks"][1]["required"], true);
+    assert_eq!(doc["blocks"][2]["required"], true);
+    assert!(doc["blocks"][3].get("required").is_none());
+    assert_eq!(doc["blocks"][4]["required"], false);
+}
+
+#[test]
+fn a_document_with_no_optional_question_is_left_byte_for_byte() {
+    let mut doc = lesson_like();
+    let before = serde_json::to_string(&doc).unwrap();
+    force_required_questions(&mut doc, crate::LessonKind::Lesson);
+    assert_eq!(serde_json::to_string(&doc).unwrap(), before);
+}
+
+fn lesson_like() -> Value {
+    json!({"blocks": [{"id": "a", "type": "open_answer", "purpose": "surprise_check"}]})
+}
+
 fn run(doc: &Value, ctx: SocraticContext) -> Vec<(String, &'static str)> {
     let v = LessonValidator::new(
         ValidatorConfig::default(),

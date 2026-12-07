@@ -13,6 +13,33 @@ use super::model::{
 };
 use crate::skill::SkillKey;
 
+/// Normalises a model-written document so no question can announce itself as
+/// optional: the surprise check must stay a surprise (the app shows a
+/// "optional" chip when `required` is false), and the questions of a
+/// diagnostic or an assessment are the whole lesson. `required` defaults to
+/// true (`sdui.md` §4), so a lesson that never writes it is left untouched
+/// byte for byte; only an explicit `false` is rewritten. Silent on purpose: a
+/// repair round would cost a model call for a field the backend can settle.
+pub fn force_required_questions(document: &mut serde_json::Value, kind: crate::LessonKind) {
+    let all = kind != crate::LessonKind::Lesson;
+    let Some(blocks) = document
+        .get_mut("blocks")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for block in blocks {
+        let is_target = block.get("type").and_then(serde_json::Value::as_str)
+            == Some("open_answer")
+            && (all
+                || block.get("purpose").and_then(serde_json::Value::as_str)
+                    == Some("surprise_check"));
+        if is_target && block.get("required") == Some(&serde_json::Value::Bool(false)) {
+            block["required"] = serde_json::Value::Bool(true);
+        }
+    }
+}
+
 /// Placement lessons ask at most this many questions per branch
 /// (`skills.md` §7.4).
 const MAX_DIAGNOSTIC_QUESTIONS: usize = 12;

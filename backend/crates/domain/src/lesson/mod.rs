@@ -40,6 +40,7 @@ pub use parse::{BLOCK_TYPES, parse_document};
 pub use quality::{QualityWarning, QualityWarningCode, warning_score};
 pub use socratic::{
     SocraticBranch, SocraticContext, SocraticLessonKind, diagnostic_single_question_from,
+    force_required_questions,
 };
 pub use spoken::{ReadableBlock, readable_blocks};
 pub use stroke::{
