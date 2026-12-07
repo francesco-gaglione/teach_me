@@ -189,6 +189,7 @@ internal fun ChatComposer(
                                 .weight(1f)
                                 .padding(TeachTheme.spacing.sm)
                                 .focusRequester(focusRequester)
+                                .then(dictation.keys)
                                 .semantics { contentDescription = label }
                                 .onPreviewKeyEvent { event ->
                                     if (event.type != KeyEventType.KeyDown ||
@@ -211,6 +212,7 @@ internal fun ChatComposer(
                         cursorBrush = SolidColor(colors.accent),
                         maxLines = COMPOSER_MAX_LINES,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        visualTransformation = dictation.highlight,
                         interactionSource = source,
                         decorationBox = { inner ->
                             Box(contentAlignment = Alignment.CenterStart) {

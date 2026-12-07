@@ -71,6 +71,8 @@ sealed interface DictationState {
     data class Transcribing(
         val fieldId: String,
         val slow: Boolean,
+        /** The recording ended by itself at the 2-minute limit (a double haptic tick, dictation.md section 3). */
+        val reachedLimit: Boolean = false,
     ) : DictationState
 
     /**
@@ -329,13 +331,14 @@ class DictationController(
 
     private fun transcribe(kept: Retained) {
         retained = kept
-        mutableState.value = DictationState.Transcribing(kept.fieldId, slow = false)
+        mutableState.value = DictationState.Transcribing(kept.fieldId, slow = false, reachedLimit = kept.reachedLimit)
         transcribeJob =
             scope.launch {
                 val slow =
                     launch {
                         delay(DictationSlowAfter)
-                        mutableState.value = DictationState.Transcribing(kept.fieldId, slow = true)
+                        mutableState.value =
+                            DictationState.Transcribing(kept.fieldId, slow = true, reachedLimit = kept.reachedLimit)
                     }
                 val outcome = upload(kept)
                 slow.cancel()

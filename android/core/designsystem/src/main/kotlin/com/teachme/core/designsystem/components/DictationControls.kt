@@ -22,9 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,8 +60,9 @@ private val DOT = 8.dp
 
 /**
  * Microphone of a free-text field (dictation.md section 1): 48 dp target, 40 dp circle, the change to recording is of
- * shape (`square`), not only of colour. Stateless: the host maps the controller state to [state]. A haptic tick
- * accompanies start and stop; nothing is spoken while recording (the microphone would hear it).
+ * shape (`square`), not only of colour. Stateless: the host maps the controller state to [state]. The haptic cues
+ * follow the dictation state, not the tap (see `rememberDictationField`); nothing is spoken while recording (the
+ * microphone would hear it).
  */
 @Composable
 fun DictationButton(
@@ -73,7 +72,6 @@ fun DictationButton(
 ) {
     val colors = TeachTheme.colors
     val interaction = rememberInteractionState()
-    val haptics = LocalHapticFeedback.current
     val enabled = state == DictationButtonState.Idle || state == DictationButtonState.Recording
     val recording = state == DictationButtonState.Recording
     val name = stringResource(if (recording) R.string.teach_dictation_stop else R.string.teach_dictation_idle)
@@ -98,10 +96,8 @@ fun DictationButton(
                     indication = null,
                     enabled = enabled,
                     role = Role.Button,
-                ) {
-                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    onClick()
-                },
+                    onClick = onClick,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         val circle =

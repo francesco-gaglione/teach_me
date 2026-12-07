@@ -1,7 +1,13 @@
 package com.teachme.core.designsystem.components
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 
 /**
  * Result of [insertDictation]. [value] is the whole field (caret right after the inserted text); [insertedRange] is the
@@ -81,4 +87,44 @@ fun insertDictation(
             append(text, end, text.length)
         }
     return DictationInsertion(TextFieldValue(result, TextRange(caret)), TextRange(from, to), truncated)
+}
+
+/**
+ * The one undo step of a dictation (dictation.md section 5): [before] is the field as it was, [after] what the insertion
+ * made of it. Compose's text field keeps no undo for values set from outside, so the field remembers this one step.
+ */
+data class DictationUndo(
+    val before: TextFieldValue,
+    val after: TextFieldValue,
+) {
+    /**
+     * The whole insertion undone at once: [before] again, when [current] still has the text the insertion produced (only
+     * the caret may have moved). Null once the learner edited: the step is over and the keyboard's own undo is not ours.
+     */
+    fun undo(current: TextFieldValue): TextFieldValue? = before.takeIf { current.text == after.text }
+}
+
+/**
+ * Paints [range] (the dictated text) with [color] as a background, without changing the text or its offsets. A null,
+ * empty or out-of-range [range] is no transformation. A static change: nothing animates, so reduced motion is the same.
+ */
+fun dictationHighlight(
+    range: TextRange?,
+    color: Color,
+): VisualTransformation {
+    if (range == null || range.collapsed) return VisualTransformation.None
+    return VisualTransformation { text ->
+        val start = range.min.coerceIn(0, text.length)
+        val end = range.max.coerceIn(start, text.length)
+        if (start == end) {
+            TransformedText(text, OffsetMapping.Identity)
+        } else {
+            val painted =
+                buildAnnotatedString {
+                    append(text)
+                    addStyle(SpanStyle(background = color), start, end)
+                }
+            TransformedText(painted, OffsetMapping.Identity)
+        }
+    }
 }

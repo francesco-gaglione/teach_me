@@ -86,7 +86,8 @@ services:
       WHISPER__COMPUTE_TYPE: int8
     volumes:
       - teach_me_stt_models:/home/ubuntu/.cache/huggingface/hub
-    mem_limit: 2g
+    # ~0.5 GB is enough for faster-whisper-small; large-v3 (int8) needs about 4g (set STT_MEM_LIMIT).
+    mem_limit: ${STT_MEM_LIMIT:-2g}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s

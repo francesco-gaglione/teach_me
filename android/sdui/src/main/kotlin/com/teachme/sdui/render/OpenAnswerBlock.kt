@@ -307,7 +307,8 @@ internal fun AnswerInput(
                                 val gained = it.isFocused && !focused
                                 focused = it.isFocused
                                 if (gained) onFocused?.invoke()
-                            }.semantics { contentDescription = description },
+                            }.then(dictation.keys)
+                            .semantics { contentDescription = description },
                     readOnly = locked || dictation.busy,
                     minLines = minLines,
                     maxLines = maxLines,
@@ -322,6 +323,7 @@ internal fun AnswerInput(
                             // The keyboard spell-checks in the language of the Topic (ADR 0019).
                             hintLocales = localesFor(env.contentLanguage),
                         ),
+                    visualTransformation = dictation.highlight,
                     interactionSource = null,
                 )
                 if (dictation.visible) DictationButton(dictation.buttonState, dictation.onMicClick)

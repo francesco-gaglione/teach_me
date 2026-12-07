@@ -19,13 +19,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,16 +47,22 @@ import com.teachme.core.designsystem.components.DictationButtonState
 import com.teachme.core.designsystem.components.DictationConfig
 import com.teachme.core.designsystem.components.DictationRecordingStrip
 import com.teachme.core.designsystem.components.DictationTranscribingStrip
+import com.teachme.core.designsystem.components.DictationUndo
 import com.teachme.core.designsystem.components.StatusVariant
 import com.teachme.core.designsystem.components.TeachButton
 import com.teachme.core.designsystem.components.TeachStatusPanel
+import com.teachme.core.designsystem.components.dictationHighlight
 import com.teachme.core.designsystem.components.insertDictation
 import com.teachme.core.model.DictationController
 import com.teachme.core.model.DictationErrorKind
+import com.teachme.core.model.DictationHaptic
 import com.teachme.core.model.DictationPreferences
 import com.teachme.core.model.DictationSelection
 import com.teachme.core.model.DictationState
+import com.teachme.core.model.InsertedHighlight
+import com.teachme.core.model.dictationHapticFor
 import com.teachme.core.model.isBusy
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -85,6 +102,8 @@ interface DictationHost {
     /** The field left the composition for good: a recording of [fieldId] is dropped, an upload keeps going. */
     fun fieldLeft(fieldId: String)
 }
+
+private const val DOUBLE_TICK_GAP_MS = 90L
 
 val LocalDictation = staticCompositionLocalOf<DictationHost?> { null }
 
@@ -211,6 +230,10 @@ class DictationField internal constructor(
     val busy: Boolean,
     val onMicClick: () -> Unit,
     private val panels: @Composable () -> Unit,
+    /** The text just dictated painted for 2 s (a static background): give it to the input's `visualTransformation`. */
+    val highlight: VisualTransformation = VisualTransformation.None,
+    /** Ctrl+Z right after an insertion undoes all of it: add it to the input's modifier. */
+    val keys: Modifier = Modifier,
 ) {
     /** The strip, the notice or the info line, under the field. */
     @Composable
@@ -218,7 +241,18 @@ class DictationField internal constructor(
 
     /** For [com.teachme.core.designsystem.components.TeachTextField]; null when the microphone is hidden. */
     fun config(): DictationConfig? =
-        if (visible) DictationConfig(buttonState, onMicClick, locked = busy, below = panels) else null
+        if (visible) {
+            DictationConfig(
+                buttonState,
+                onMicClick,
+                locked = busy,
+                below = panels,
+                highlight = highlight,
+                keys = keys,
+            )
+        } else {
+            null
+        }
 }
 
 /**
@@ -240,6 +274,10 @@ fun rememberDictationField(
     val latestValue by rememberUpdatedState(value)
     val latestChange by rememberUpdatedState(onValueChange)
     var infoRes by remember { mutableStateOf<Int?>(null) }
+    var highlighted by remember { mutableStateOf<TextRange?>(null) }
+    var undo by remember { mutableStateOf<DictationUndo?>(null) }
+    val haptics = LocalHapticFeedback.current
+    val accentSoft = TeachTheme.colors.accentSoft
     val keyboard = LocalSoftwareKeyboardController.current
     val activity = LocalContext.current.findActivity()
     val selection = remember { { latestValue.selection.let { DictationSelection(it.start, it.end) } } }
@@ -263,6 +301,11 @@ fun rememberDictationField(
                     maxChars = maxChars,
                 )
             insertedText = result.value.text
+            if (!result.insertedRange.collapsed) {
+                undo = DictationUndo(latestValue, result.value)
+                highlighted = result.insertedRange
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            }
             infoRes =
                 when {
                     result.truncated -> R.string.dictation_info_limit_chars
@@ -280,10 +323,35 @@ fun rememberDictationField(
             seenText = value.text
             if (value.text == insertedText) return@LaunchedEffect
             infoRes = null
+            highlighted = null
+            undo = null
             val s = host.state
             if (s is DictationState.Error && s.fieldId == id) host.dismissError()
         }
         LaunchedEffect(recording) { if (recording) keyboard?.hide() }
+        // The 2 s background of the dictated text, then gone (dictation.md section 5).
+        LaunchedEffect(highlighted) {
+            if (highlighted == null) return@LaunchedEffect
+            delay(InsertedHighlight)
+            highlighted = null
+        }
+        // Start, 1:45, stop and limit ticks follow the state, so they come once and only when it really changed.
+        LaunchedEffect(host, id) {
+            var previous = host.state
+            snapshotFlow { host.state }.collect { next ->
+                val cue = dictationHapticFor(previous, next, id)
+                previous = next
+                when (cue) {
+                    DictationHaptic.Tick -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    DictationHaptic.DoubleTick -> {
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        delay(DOUBLE_TICK_GAP_MS)
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    }
+                    else -> Unit
+                }
+            }
+        }
         LaunchedEffect(host, id) { host.rebind(id, selection) }
         LaunchedEffect(enabled) { if (!enabled && host.state.recordsOrTranscribes(id)) host.cancel() }
         DisposableEffect(host, id) {
@@ -292,6 +360,29 @@ fun rememberDictationField(
     }
 
     if (host == null) return remember { DictationField(false, DictationButtonState.Idle, false, {}, {}) }
+    val highlight = remember(highlighted, accentSoft) { dictationHighlight(highlighted, accentSoft) }
+    val keys =
+        Modifier.onPreviewKeyEvent { event ->
+            val restored =
+                if (event.type == KeyEventType.KeyDown &&
+                    event.key == Key.Z &&
+                    event.isCtrlPressed &&
+                    !event.isShiftPressed
+                ) {
+                    undo?.undo(latestValue)
+                } else {
+                    null
+                }
+            if (restored == null) {
+                false
+            } else {
+                undo = null
+                highlighted = null
+                infoRes = null
+                latestChange(restored)
+                true
+            }
+        }
     val micAvailable = host.micAvailable
     val buttonState by remember(host, id) {
         derivedStateOf {
@@ -328,6 +419,8 @@ fun rememberDictationField(
         busy = busy,
         onMicClick = onClick,
         panels = { DictationPanels(host, id, currentInfo) },
+        highlight = highlight,
+        keys = keys,
     )
 }
 
