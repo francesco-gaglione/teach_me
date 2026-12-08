@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-08
-- Context: GitHub issue #64. Amends ADR 0013. Contracts: `docs/contracts/audio.md` (v1.2.2), `docs/contracts/api-conventions.md` (v1.14).
+- Context: GitHub issue #64. Amends ADR 0013. Contracts: `docs/contracts/audio.md` (v1.3), `docs/contracts/api-conventions.md` (v1.14).
+- Amended: 2026-12-08, GitHub issue #75 (audio on demand for external voices): see the update at the end.
 - Amended: 2026-12-08, GitHub issue #72. The ElevenLabs voices come from the ElevenLabs API, not from `TEACH_ME_ELEVENLABS_TTS_VOICES` (removed): Decision §3, §5, §8 and Consequences.
 
 ## Problem
@@ -50,3 +51,27 @@ ADR 0013 requires read-aloud audio to be generated at home, by one local engine 
 
 - The default value of `TEACH_ME_ELEVENLABS_TTS_MODEL` is not fixed by this ADR.
 - Whether the adapter uses PCM with the existing encoder or a native Opus format: to be verified by the developer (Decision §9).
+
+## Update 2026-12-08 — audio on demand (issue #75)
+
+**Problem.** The ElevenLabs Starter plan gives about 30,000 characters per month. Eager preparation (queueing every readable block at lesson generation and at every lesson opening, for the ElevenLabs voice too) spends that quota on blocks the user may never listen to.
+
+**Decision.**
+1. **External voices are not prepared eagerly.** For an ElevenLabs voice nothing is queued at lesson generation nor at lesson opening; opening still grants the clips it finds but queues or re-queues nothing for that voice. Local voices are unchanged (eager at generation and at opening), with no configuration flag.
+2. **Request endpoint.** `POST /lessons/{id}/audio/requests` with body `{"block_ids": [string]}`, 1 to 3 distinct readable blocks of the lesson; duplicates are collapsed before the count. Every listed block with no clip in the user's voice is queued ahead of all other entries; a `failed` block starts over without using attempts. The response is the lesson manifest (200). Errors, in order: 400 `invalid_id`, 404, 409 `conflict` (feature off), 422 `validation_failed` (`audio.md` §3.1). It works for local voices too.
+3. **Status `on_request`.** The user's voice is external, the block has no clip in that voice and no queue entry. It may carry the clip of another voice. It does not keep the app polling.
+4. **App rules** (`audio.md` §6). A single «Ascolta» on an `on_request` block requests only that block. «Ascolta la lezione» requests the current block and the next 2 readable blocks (within revealed sections, never past an unanswered required exercise) whose status is `on_request` or `pending`, and keeps requesting the following ones as reading advances (at most 3 per call). It waits for every block it requested; a requested block that ends `failed` plays another voice's clip if any, else is skipped. It does not request `failed` blocks. A requested block is waited for until `ready` or `failed`; another voice's clip is played only when the requested block ends `failed`. The app gives up after 60 s. Polling is every 2 s while a requested block is `pending`. A requested block that goes back to `on_request` is requested again.
+5. **Fallback unchanged** (Decision §4): an external engine failure fails the entry at once and queues the block in the local default voice.
+6. **One-off migration** at deploy: the SQL deletes the queue entries of external voices (voice ids starting with `elevenlabs.`), so the worker does not spend characters nobody asked for.
+
+Voice samples, the clip cache and the 90-day expiry are unchanged.
+
+**Alternatives rejected.**
+- A configuration flag to keep eager preparation for external voices.
+- Prefetching decided by the server: only the app knows the revealed sections and the required-exercise gates.
+
+**Consequences.**
+- Characters are spent only on blocks the user asks to hear, directly or through continuous reading.
+- A lesson made with the local voice, opened with an ElevenLabs voice, gets the ElevenLabs clip when the app requests the block; until then the local clip is played.
+- The first play of a block can wait for the engine (up to 60 s before the app gives up).
+- Contracts: `audio.md` v1.3 (§1, §3, §3.1, §6); `lessons.md` v1.18 (§3 endpoint table).

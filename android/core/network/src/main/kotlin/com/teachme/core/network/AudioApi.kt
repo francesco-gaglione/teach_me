@@ -12,6 +12,10 @@ import com.teachme.core.model.TtsVoices
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.http.path
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -36,6 +40,11 @@ internal data class BlockAudioDto(
 internal data class AudioManifestDto(
     val voice: String? = null,
     val blocks: List<BlockAudioDto> = emptyList(),
+)
+
+@Serializable
+internal data class AudioRequestBody(
+    @SerialName("block_ids") val blockIds: List<String>,
 )
 
 @Serializable
@@ -86,6 +95,11 @@ internal fun TtsVoicesDto.toModel() =
 interface AudioApi {
     suspend fun getManifest(lessonId: String): ApiResult<AudioManifest>
 
+    suspend fun requestAudio(
+        lessonId: String,
+        blockIds: List<String>,
+    ): ApiResult<AudioManifest>
+
     suspend fun getVoices(): ApiResult<TtsVoices>
 }
 
@@ -99,6 +113,18 @@ class KtorAudioApi
             apiCall({ client.get { url { path("api", "v1", "lessons", lessonId, "audio") } } }) {
                 it.body<AudioManifestDto>().toModel()
             }
+
+        override suspend fun requestAudio(
+            lessonId: String,
+            blockIds: List<String>,
+        ): ApiResult<AudioManifest> =
+            apiCall({
+                client.post {
+                    url { path("api", "v1", "lessons", lessonId, "audio", "requests") }
+                    contentType(ContentType.Application.Json)
+                    setBody(AudioRequestBody(blockIds))
+                }
+            }) { it.body<AudioManifestDto>().toModel() }
 
         override suspend fun getVoices(): ApiResult<TtsVoices> =
             apiCall({ client.get { url { path("api", "v1", "tts", "voices") } } }) {

@@ -10,18 +10,19 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use domain::{ClipId, LessonId};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::folders::path_id;
 use crate::state::AppState;
 
 pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/lessons/{id}/audio", get(manifest))
+        .route("/lessons/{id}/audio/requests", post(request_audio))
         .route("/audio/clips/{clip_id}", get(clip))
         .route("/tts/voices", get(voices))
 }
@@ -63,6 +64,7 @@ impl From<Manifest> for ManifestDto {
                         ManifestStatus::Ready => "ready",
                         ManifestStatus::Pending => "pending",
                         ManifestStatus::Failed => "failed",
+                        ManifestStatus::OnRequest => "on_request",
                     },
                     clip: b.clip.map(|c| ClipRefDto {
                         url: clip_url(c.id),
@@ -82,6 +84,25 @@ async fn manifest(
 ) -> Result<Json<ManifestDto>, ApiError> {
     let lesson_id = LessonId::new(path_id(&lesson_id)?);
     let manifest = state.read_aloud.manifest(user, lesson_id).await?;
+    Ok(Json(manifest.into()))
+}
+
+#[derive(Deserialize)]
+struct AudioRequestBody {
+    block_ids: Vec<String>,
+}
+
+async fn request_audio(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(lesson_id): Path<String>,
+    ApiJson(body): ApiJson<AudioRequestBody>,
+) -> Result<Json<ManifestDto>, ApiError> {
+    let lesson_id = LessonId::new(path_id(&lesson_id)?);
+    let manifest = state
+        .read_aloud
+        .request_audio(user, lesson_id, &body.block_ids)
+        .await?;
     Ok(Json(manifest.into()))
 }
 

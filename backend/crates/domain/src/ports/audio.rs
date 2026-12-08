@@ -146,7 +146,8 @@ pub trait AudioQueue: Send + Sync {
         requests: &[AudioRequest],
         front: bool,
     ) -> Result<(), RepositoryError>;
-    /// The fallback of an external voice (ADR 0025 §4): queues `requests`
+    /// The fallback of an external voice (ADR 0025 §4), also used for the
+    /// blocks the user asks for (`audio.md` §3.1): queues `requests`
     /// (all for `lesson` and `voice`) ahead of the line like `enqueue` with
     /// `front`, but leaves the queued entries of the lesson's other voices
     /// alone: they are not obsolete, the user did not change voice.

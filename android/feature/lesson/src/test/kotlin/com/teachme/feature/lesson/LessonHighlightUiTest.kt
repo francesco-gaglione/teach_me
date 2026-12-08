@@ -343,6 +343,11 @@ class LessonHighlightUiTest {
                                 .AudioManifest(null, emptyList()),
                         )
 
+                override suspend fun requestAudio(
+                    lessonId: String,
+                    blockIds: List<String>,
+                ) = error("not used")
+
                 override suspend fun getVoices() =
                     com.teachme.core.model.ApiResult
                         .Success(

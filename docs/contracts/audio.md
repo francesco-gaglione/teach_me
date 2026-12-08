@@ -1,21 +1,23 @@
 # Contratto: lettura ad alta voce
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.2.2** (2026-12-08: voci ElevenLabs lette dall'API di ElevenLabs e motore elencato solo mentre ha voci, §1, §4.1, §4.2; voce ElevenLabs che risponde 402 tolta dall'elenco fino al prossimo aggiornamento, §4.1); v1.2.1 (2026-12-08: ripiego ElevenLabs su 401 e 402 subito, stato `pending` durante il ripiego locale, §1, §3); v1.2 (2026-12-08: motore ElevenLabs opzionale, ADR 0025, §1, §3, §4.1, §4.2); v1 (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.3** (2026-12-08, issue #75: audio on demand for external voices, §1, §3, new §3.1, §6); v1.2.2 (2026-12-08: voci ElevenLabs lette dall'API di ElevenLabs e motore elencato solo mentre ha voci, §1, §4.1, §4.2; voce ElevenLabs che risponde 402 tolta dall'elenco fino al prossimo aggiornamento, §4.1); v1.2.1 (2026-12-08: ripiego ElevenLabs su 401 e 402 subito, stato `pending` durante il ripiego locale, §1, §3); v1.2 (2026-12-08: motore ElevenLabs opzionale, ADR 0025, §1, §3, §4.1, §4.2); v1 (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
 > Valgono `api-conventions.md`, `sdui.md`, `lessons.md`, `users.md`. I path omettono il prefisso `/api/v1`.
 
-## 1. Concetti
+## 1. Concepts
 
-- Il backend genera l'audio dei **blocchi leggibili** di una lezione con un motore di sintesi vocale sul server (oggi Qwen3-TTS, sostituibile). L'audio di un blocco è una **clip**: un file Ogg Opus mono.
-- Una clip dipende da testo parlato (§2), motore, modello, voce e parametri. Se uno di questi cambia, serve una clip nuova; quelle vecchie restano in cache finché non passano 90 giorni senza uso, poi il backend le cancella.
-- **Motore ElevenLabs** (opzionale, ADR 0025): un secondo motore esterno, accanto a quello locale. Il testo parlato dei blocchi viene inviato a ElevenLabs. È attivo solo con il motore locale configurato e con la chiave ElevenLabs (ADR 0025 §3); altrimenti è spento. Le sue voci vengono dall'API di ElevenLabs (§4.1) e compaiono solo mentre l'elenco non è vuoto. Una clip ElevenLabs dipende anche da modello, formato di uscita e impostazioni della voce.
-- **Ripiego**: se un blocco di una voce ElevenLabs non si può generare (motore irraggiungibile, tetto mensile raggiunto o tentativi esauriti), il blocco diventa `failed` subito e lo stesso blocco viene messo in coda nella voce predefinita del motore locale, davanti alla riga. Una risposta 401 (chiave) o 402 (quota) di ElevenLabs conta come motore non disponibile e fa scattare il ripiego subito. Il ripiego va solo da ElevenLabs al locale. La clip locale è registrata con motore e voce locali, mai con la voce ElevenLabs (ADR 0025 §4).
-- **Tetto mensile** di ElevenLabs (ADR 0025 §5): il backend conta in SQLite, per mese di calendario UTC, i caratteri del testo parlato delle chiamate riuscite (campioni di voce compresi) e controlla il tetto prima di ogni chiamata: una chiamata che lo supererebbe non viene fatta. A tetto raggiunto il motore è considerato non disponibile per il TTS fino al mese successivo (`checks.tts_engines` vale `"cap_reached"`, `api-conventions.md` §3).
-- Ogni utente ha **una voce** (§4), valida su tutti i suoi dispositivi. Le voci sono **id opachi** dichiarati dal backend: l'app non ne conosce nessuna in anticipo.
-- La generazione avviene in una **coda interna** del backend, non con un `Job` (`jobs.md`): non compare nella lista dei job e non usa la chiave LLM. Un solo blocco alla volta, a circa 4 secondi di lavoro per secondo d'audio (ADR 0013, aggiornamento 2026-11-16).
-- **Quando si prepara l'audio di una lezione** (cioè si mettono in coda i blocchi senza clip per la voce attuale dell'utente):
-  - subito dopo il salvataggio di una lezione nuova (job `lesson_generation` `succeeded`);
-  - a ogni `GET /lessons/{id}` (`lessons.md` §3): l'apertura della lezione. Questo copre le lezioni nate prima della funzione e quelle da rigenerare dopo un cambio di voce, e rimette in coda i blocchi `failed`. La lezione aperta per ultima passa in testa alla coda.
-- Se il server non ha un motore configurato, la funzione è **spenta**: `GET /tts/voices` risponde `available: false` e l'app nasconde ogni comando di ascolto.
+- The backend generates the audio of a lesson's **readable blocks** with a speech synthesis engine on the server (today Qwen3-TTS, replaceable). A block's audio is a **clip**: an Ogg Opus mono file.
+- A clip depends on spoken text (§2), engine, model, voice and parameters. If one of these changes, a new clip is needed; old clips stay in the cache until they have not been used for 90 days, then the backend deletes them.
+- **ElevenLabs engine** (optional, ADR 0025): a second, external engine next to the local one. The spoken text of the blocks is sent to ElevenLabs. It is on only with the local engine configured and the ElevenLabs key (ADR 0025 §3); otherwise it is off. Its voices come from the ElevenLabs API (§4.1) and appear only while that list is not empty. An ElevenLabs clip also depends on model, output format and voice settings.
+- **Fallback**: if a block of an ElevenLabs voice cannot be generated (engine unreachable, monthly cap reached, or attempts used up), the block becomes `failed` at once and the same block is queued in the default voice of the local engine, ahead of the line. An HTTP 401 (key) or 402 (quota) answer from ElevenLabs counts as engine unavailable and triggers the fallback at once. The fallback goes only from ElevenLabs to local. The local clip is recorded with the local engine and voice, never with the ElevenLabs voice (ADR 0025 §4).
+- **Monthly cap** of ElevenLabs (ADR 0025 §5): the backend counts in SQLite, per UTC calendar month, the characters of the spoken text of the successful calls (voice samples included) and checks the cap before every call: a call that would exceed it is not made. At the cap the engine is treated as unavailable for TTS until the next month (`checks.tts_engines` is `"cap_reached"`, `api-conventions.md` §3).
+- Each user has **one voice** (§4), valid on all their devices. Voices are **opaque ids** declared by the backend: the app does not know any of them in advance.
+- Generation happens in an **internal queue** of the backend, not as a `Job` (`jobs.md`): it does not appear in the job list and does not use the LLM key. One block at a time, at about 4 seconds of work per second of audio (ADR 0013, update 2026-11-16).
+- **When the audio of a lesson is prepared** (that is, the blocks with no clip for the user's current voice are queued) depends on the kind of that voice:
+  - **Local voice** (the local engine):
+    - right after a new lesson is saved (`lesson_generation` job `succeeded`);
+    - at every `GET /lessons/{id}` (`lessons.md` §3): opening the lesson. This covers lessons created before the feature and lessons to regenerate after a voice change, and it re-queues the `failed` blocks. The lesson opened last moves to the front of the queue.
+  - **ElevenLabs voice**: nothing is queued, neither when a lesson is saved nor when it is opened, and opening does not re-queue `failed` blocks. Opening still grants the clips that the manifest names (§3). ElevenLabs blocks are queued only by `POST /lessons/{id}/audio/requests` (§3.1), which the app sends when the user asks for audio.
+- If the server has no engine configured, the feature is **off**: `GET /tts/voices` answers `available: false` and the app hides every listen command.
 
 ## 2. Blocchi leggibili e testo parlato
 
@@ -38,7 +40,7 @@ Gli altri tipi non sono leggibili e non compaiono nel manifest (§3). Anche `mis
 
 Un testo parlato vuoto dopo la pulizia rende il blocco non leggibile.
 
-## 3. Manifest dell'audio di una lezione
+## 3. Manifest of a lesson's audio
 
 `GET /lessons/{id}/audio` → `200`
 
@@ -54,18 +56,39 @@ Un testo parlato vuoto dopo la pulizia rende il blocco non leggibile.
 }
 ```
 
-| Campo | Regole |
+| Field | Rules |
 |---|---|
-| `voice` | la voce attuale dell'utente (§4); `null` con la funzione spenta |
-| `blocks` | un elemento per **ogni** blocco leggibile (§2), nell'ordine del documento, anche se non è ancora stato messo in coda (in quel caso `pending`). Il manifest dipende solo dal documento, dalle clip esistenti e dalla coda: la risposta non cambia se arriva prima o dopo `GET /lessons/{id}` |
-| `status` | `ready`: c'è la clip con la voce attuale. `pending`: in coda o in generazione. `failed`: 3 tentativi falliti; torna `pending` alla prossima apertura della lezione (`GET /lessons/{id}`). Un motore spento o irraggiungibile non consuma tentativi: il blocco resta `pending`. Eccezione per una voce ElevenLabs (ADR 0025 §4): motore irraggiungibile, tetto mensile raggiunto o tentativi esauriti rendono il blocco `failed` subito, senza attendere la fine del mese. Mentre la clip locale di ripiego del blocco è in generazione (la voce ElevenLabs è già fallita), il blocco è `pending`, non `failed`; quando la clip locale esiste, il blocco la porta L'app tratta valori sconosciuti come `pending` |
-| `clip` | la clip da riprodurre, o `null`. Con `status` `ready` è sempre presente e ha `voice` uguale a quella attuale. Con `pending` o `failed` può essere una clip **di un'altra voce** dello stesso testo, da usare finché quella nuova non è pronta. Un blocco `pending` o `failed` di una voce ElevenLabs può avere una clip di una voce locale: `clip.voice` dice quale (ADR 0025 §4) |
-| `clip.url` | path relativo a `/api/v1`, da chiedere con lo stesso `Authorization` |
-| `clip.duration_ms` | durata, intero > 0 |
+| `voice` | the user's current voice (§4); `null` with the feature off |
+| `blocks` | one element for **every** readable block (§2), in document order, even if it is not queued yet (then `pending`, or `on_request` for an ElevenLabs voice). The manifest depends only on the document, the existing clips and the queue: the answer does not change whether it arrives before or after `GET /lessons/{id}` |
+| `status` | `ready`: the clip with the current voice exists. `pending`: queued or being generated. `failed`: 3 attempts failed; for a local voice it goes back to `pending` at the next opening of the lesson (`GET /lessons/{id}`); for an ElevenLabs voice only `POST /lessons/{id}/audio/requests` starts it over (§3.1). An engine that is off or unreachable uses no attempt: the block stays `pending`. Exception for an ElevenLabs voice (ADR 0025 §4): engine unreachable, monthly cap reached or attempts used up make the block `failed` at once, without waiting for the end of the month. While the local fallback clip of the block is being generated (the ElevenLabs voice has already failed), the block is `pending`, not `failed`; once the local clip exists, the block carries it. `on_request`: the current voice is an ElevenLabs voice, the block has no clip in that voice and no queue entry; nothing is generated until the app requests it (§3.1). It may carry the clip of another voice (`clip` not `null`). It does **not** keep the app polling. The app treats unknown values as `pending` |
+| `clip` | the clip to play, or `null`. With `ready` it is always present and its `voice` equals the current one. With `pending`, `failed` or `on_request` it can be a clip **of another voice** of the same text, to use until the new one is ready. A block of an ElevenLabs voice that is `pending`, `failed` or `on_request` may have a clip of a local voice: `clip.voice` says which (ADR 0025 §4) |
+| `clip.url` | path relative to `/api/v1`, to be requested with the same `Authorization` |
+| `clip.duration_ms` | duration, integer > 0 |
 
-Errori: `400 invalid_id`, `404` (lezione inesistente o di un altro utente, anche con la funzione spenta). Con la funzione spenta: `200` con `voice: null` e `blocks: []`.
+Errors: `400 invalid_id`, `404` (lesson missing or of another user, also with the feature off). With the feature off: `200` with `voice: null` and `blocks: []`.
 
-Il manifest **non mette in coda niente**: lo fa l'apertura della lezione (§1). Finché qualche blocco è `pending`, l'app lo richiede ogni 15 secondi mentre la lezione è aperta.
+The manifest **queues nothing**: opening the lesson does it, for local voices (§1). The app polls the manifest while the lesson is open and some block is `pending`, at the intervals in §6 (every 2 seconds while a block the app requested is `pending`, otherwise every 15 seconds).
+
+### 3.1 Audio requests
+
+`POST /lessons/{id}/audio/requests`, body:
+
+```json
+{ "block_ids": ["p2", "c1"] }
+```
+
+`block_ids`: 1 to 3 distinct ids, each a readable block of the lesson (§2). Duplicate ids are collapsed before the count.
+
+Effect: every listed block with no clip in the user's voice is queued **ahead of all other entries** of the queue. A block in `failed` starts over, with no attempts used. A block already `ready` is left as it is. It works for local voices too, where it only moves the listed blocks to the front.
+
+Response `200`: the manifest of the lesson, in the shape of §3. The clips it names are granted as in `GET /lessons/{id}/audio`.
+
+Errors (`api-conventions.md` §7), checked in this order:
+- `400 invalid_id`: the lesson id is not valid;
+- `404`: lesson missing or of another user;
+- `409 conflict`: the feature is off (as in §4.2);
+- `422 validation_failed`, with `details`: `[{ "field": "block_ids", "issue": "too_short" }]` for an empty list, `[{ "field": "block_ids", "issue": "too_long" }]` for more than 3 distinct ids, `[{ "field": "block_ids", "issue": "invalid" }]` for an id that is not a readable block of the lesson.
+A body that is not valid JSON, or whose `block_ids` is missing or not a list of strings, is rejected with `422 validation_failed` before the `400`/`404`/`409` checks; the order above applies to well-formed bodies.
 
 ## 4. Voci
 
@@ -112,14 +135,21 @@ Il manifest **non mette in coda niente**: lo fa l'apertura della lezione (§1). 
 - Una clip non cambia mai: `Cache-Control: private, max-age=31536000, immutable`. Supporta le richieste `Range` (`206`).
 - Errori: `400 invalid_id`, `404` (anche se il file non è più sul disco), `416 range_not_satisfiable` con `Content-Range: bytes */<dimensione>` per un `Range` oltre la fine. Un `Range` multiplo o malformato si ignora e si risponde `200`.
 
-## 6. Regole per l'app
+## 6. Rules for the app
 
-- **Pulsante «Ascolta»** su ogni blocco presente nel manifest:
-  - `ready`: riproduce o ferma la clip;
-  - `pending` o `failed` con `clip` di un'altra voce: riproduce quella clip;
-  - `pending` senza `clip`: disattivato, con l'etichetta «In preparazione»;
-  - `failed` senza `clip`: disattivato, con l'etichetta «Audio non disponibile».
-- **«Ascolta la lezione»** parte dal primo blocco leggibile visibile in cima allo schermo e prosegue nell'ordine del documento. Salta i blocchi senza clip, scorre la pagina sul blocco letto e si ferma prima del primo esercizio obbligatorio non svolto (`sdui.md` §3, `required`).
-- Il blocco in lettura è evidenziato.
-- **La lettura si ferma** quando si esce dalla lezione, quando si avvia un altro blocco o la lettura continua, e quando l'app va in secondo piano.
-- **Velocità** 0,75× / 1× / 1,25× / 1,5×, tono invariato, salvata sul dispositivo.
+- **«Ascolta» button** on every block in the manifest:
+  - `ready`: plays or stops the clip;
+  - `on_request`: labelled «Ascolta», like `ready`; a tap requests that block only (`POST /lessons/{id}/audio/requests` with that single id) and waits for it, as below;
+  - `pending` or `failed` with a `clip` of another voice: plays that clip, unless the app has requested the block and it is still `pending`: then it waits, as below;
+  - `pending` without `clip`: disabled, with the label «In preparazione»;
+  - `failed` without `clip`: disabled, with the label «Audio non disponibile».
+- **Waiting for a requested block.** A block the app requested is waited for until it is `ready` or `failed`. The clip of another voice is played only when the requested block ends `failed`. The app polls every 2 seconds while a requested block is `pending`. After 60 seconds without an answer the app gives up on that block, which is treated as unavailable for that play. If a requested block goes back to `on_request` (for example, after a server restart lost its queue entry), the app requests it again.
+- **«Ascolta la lezione»** starts from the first readable block visible at the top of the screen and proceeds in document order. It scrolls the page on the block being read and stops before the first unanswered required exercise (`sdui.md` §3, `required`). Requests:
+  - it requests the current block and the next 2 readable blocks, within the revealed sections and never past an unanswered required exercise, whose status is `on_request` or `pending`;
+  - as reading advances, it keeps requesting the following ones the same way, at most 3 per call (for a local voice this only moves already-queued blocks ahead);
+  - it waits for every block it requested until it is `ready` or `failed` (or the 60 s give-up). A requested block that ends `failed` plays the other voice's clip if there is one, otherwise it is skipped.
+  - it does not request `failed` blocks: a `failed` block plays another voice's clip if present, otherwise it is skipped.
+- **Polling** of the manifest while the lesson is open: every 2 seconds while a block the app requested is `pending`; otherwise every 15 seconds while some block is `pending`, as before. `on_request` does not keep the polling going.
+- The highlighted block is marked as being read.
+- **Reading stops** when the user leaves the lesson, when another block is started or the reading continues, and when the app goes to the background.
+- **Speed** 0.75× / 1× / 1.25× / 1.5×, pitch unchanged, saved on the device.

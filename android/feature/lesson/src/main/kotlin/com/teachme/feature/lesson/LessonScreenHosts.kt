@@ -226,6 +226,9 @@ internal fun rememberLessonListening(
 ): LessonListenAction? {
     val stoppedAtExercise = stringResource(R.string.lesson_audio_stopped_at_exercise)
     val playbackFailed = stringResource(R.string.lesson_audio_playback_failed)
+    val blockUnavailable = stringResource(R.string.lesson_audio_unavailable_toast)
+    val notReady = stringResource(R.string.lesson_audio_not_ready)
+    val preparationFailed = stringResource(R.string.lesson_audio_preparation_failed)
     val slots = {
         readingSlots(
             latestItems.value,
@@ -269,6 +272,9 @@ internal fun rememberLessonListening(
                     scope.launch { toast.show(stoppedAtExercise) }
                 }
                 LessonAudioEvent.PlaybackFailed -> scope.launch { toast.show(playbackFailed) }
+                LessonAudioEvent.BlockUnavailable -> scope.launch { toast.show(blockUnavailable) }
+                LessonAudioEvent.NotReady -> scope.launch { toast.show(notReady) }
+                LessonAudioEvent.PreparationFailed -> scope.launch { toast.show(preparationFailed) }
                 LessonAudioEvent.Finished ->
                     latestItems.value.lastOrNull { it is LessonItem.Continue }?.let { reveal(it.key) }
             }

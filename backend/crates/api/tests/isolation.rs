@@ -188,6 +188,7 @@ fn body_of(method: &Method, template: &str) -> Option<Value> {
             json!({"version": 1})
         }
         "POST /api/v1/lessons/{id}/attempts" => json!({"attempts": []}),
+        "POST /api/v1/lessons/{id}/audio/requests" => json!({"block_ids": ["p1"]}),
         "PUT /api/v1/lessons/{id}/highlights" => json!({"highlights": [
             {"block_id": "p1", "start": 0, "end": 1, "color": "yellow"}
         ]}),
@@ -249,6 +250,7 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
         "POST /api/v1/topics/{id}/lessons",
         "GET /api/v1/lessons/{id}",
         "GET /api/v1/lessons/{id}/audio",
+        "POST /api/v1/lessons/{id}/audio/requests",
         "GET /api/v1/audio/clips/{clip_id}",
         "POST /api/v1/lessons/{id}/attempts",
         "PUT /api/v1/lessons/{id}/highlights",
