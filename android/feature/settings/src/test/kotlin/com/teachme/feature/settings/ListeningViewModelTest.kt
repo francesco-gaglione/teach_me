@@ -11,6 +11,7 @@ import com.teachme.core.model.ClipPlayer
 import com.teachme.core.model.ClipPlayerFactory
 import com.teachme.core.model.PlaybackEnd
 import com.teachme.core.model.PlaybackSpeed
+import com.teachme.core.model.TtsEngine
 import com.teachme.core.model.TtsVoice
 import com.teachme.core.model.TtsVoices
 import com.teachme.core.model.UnreachableReason
@@ -430,6 +431,111 @@ class ListeningViewModelTest {
                 .apply { isAccessible = true }
                 .invoke(vm)
             assertTrue(player.released)
+        }
+
+    // endregion
+
+    // region Engines
+
+    private val cloudVoices =
+        listOf(
+            TtsVoice("vivian", "Vivian", null, "local"),
+            TtsVoice("serena", "Serena", null, "local"),
+            TtsVoice("elevenlabs.rachel", "Rachel", "/audio/clips/r", "elevenlabs"),
+            TtsVoice("elevenlabs.adam", "Adam", null, "elevenlabs"),
+        )
+    private val twoEngines =
+        listOf(
+            TtsEngine("local", false, "vivian"),
+            TtsEngine("elevenlabs", true, "elevenlabs.rachel"),
+        )
+
+    private fun withEngines(engines: List<TtsEngine> = twoEngines) {
+        audio.voices = { ApiResult.Success(TtsVoices(true, "vivian", cloudVoices, engines)) }
+    }
+
+    @Test
+    fun `one engine or none shows no engine rows and no notice`() =
+        test { vm ->
+            start(vm)
+            assertFalse(vm.state.value.showEngineChoice)
+            assertFalse(vm.state.value.effectiveIsExternal)
+            withEngines(twoEngines.take(1))
+            start(vm)
+            assertFalse(vm.state.value.showEngineChoice)
+            assertEquals("local", vm.state.value.effectiveEngine)
+        }
+
+    @Test
+    fun `two engines show rows, default tag, and only the voices of the effective engine`() =
+        test { vm ->
+            withEngines()
+            start(vm)
+            val s = vm.state.value
+            assertTrue(s.showEngineChoice)
+            assertEquals(listOf("local", "elevenlabs"), s.engines.map { it.id })
+            assertEquals(listOf(true, false), s.engines.map { it.isDefault })
+            assertEquals("local", s.effectiveEngine)
+            assertFalse(s.effectiveIsExternal)
+            assertTrue(s.hasLocalFallback)
+            assertEquals(listOf("vivian", "serena"), s.voices.map { it.id })
+        }
+
+    @Test
+    fun `choosing the other engine saves its default voice and filters the list`() =
+        test { vm ->
+            withEngines()
+            start(vm)
+            vm.onEngineSelected("elevenlabs")
+            runCurrent()
+            assertEquals(listOf("elevenlabs.rachel"), auth.sentVoices)
+            val s = vm.state.value
+            assertEquals("elevenlabs", s.effectiveEngine)
+            assertTrue(s.effectiveIsExternal)
+            assertEquals(listOf("elevenlabs.rachel", "elevenlabs.adam"), s.voices.map { it.id })
+            // The default tag stays on the server's engine.
+            assertEquals(listOf(true, false), s.engines.map { it.isDefault })
+        }
+
+    @Test
+    fun `tapping the engine of the current voice sends nothing`() =
+        test { vm ->
+            withEngines()
+            start(vm)
+            vm.onEngineSelected("local")
+            runCurrent()
+            assertTrue(auth.sentVoices.isEmpty())
+        }
+
+    @Test
+    fun `a failed engine save goes back to the previous engine`() =
+        test { vm ->
+            withEngines()
+            start(vm)
+            auth.setVoice = { ApiResult.Failure(ApiFailure.Network(UnreachableReason.Timeout)) }
+            vm.onEngineSelected("elevenlabs")
+            runCurrent()
+            assertEquals("local", vm.state.value.effectiveEngine)
+            assertEquals("vivian", vm.state.value.selectedVoice)
+        }
+
+    @Test
+    fun `a saved voice that left the list falls back to the engine of the server default`() =
+        test { vm ->
+            sessions.updateUser(USER.copy(ttsVoice = "gone"))
+            withEngines()
+            start(vm)
+            assertEquals("local", vm.state.value.effectiveEngine)
+        }
+
+    @Test
+    fun `a saved cloud voice makes the cloud engine effective without any tap`() =
+        test { vm ->
+            sessions.updateUser(USER.copy(ttsVoice = "elevenlabs.adam"))
+            withEngines()
+            start(vm)
+            assertEquals("elevenlabs", vm.state.value.effectiveEngine)
+            assertTrue(vm.state.value.effectiveIsExternal)
         }
 
     // endregion

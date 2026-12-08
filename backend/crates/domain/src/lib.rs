@@ -39,7 +39,7 @@ pub use assessing::{
 };
 pub use audio::{
     AudioRequest, BlockAudioState, CLIP_MAX_IDLE, Clip, EngineInfo, GRANT_REFRESH, QueuedAudio,
-    SpeechError, SynthesizedClip, Voice, clip_key, text_hash,
+    SpeechError, SynthesizedClip, Voice, clip_key, text_hash, usage_month,
 };
 pub use backfill::{AGAIN_WINDOW, RecordHistory, RecordReviewHistory, backfill_estimate};
 pub use chat::{
@@ -125,7 +125,7 @@ pub use ports::{
     ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
     SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
     SpeechSynthesizer, SpeechTranscriber, StoredFile, StrokeRepository, TokenIssuer,
-    TopicEventPublisher, TopicRepository, TutorSessionRepository, UserRepository,
+    TopicEventPublisher, TopicRepository, TtsUsage, TutorSessionRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{

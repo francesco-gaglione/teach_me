@@ -165,6 +165,7 @@ fun SettingsRoute(
         listeningActions =
             ListeningActions(
                 onSpeed = listeningViewModel::onSpeedSelected,
+                onEngine = listeningViewModel::onEngineSelected,
                 onVoice = listeningViewModel::onVoiceSelected,
                 onSample = listeningViewModel::onSampleClicked,
             ),

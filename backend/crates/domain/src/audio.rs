@@ -49,6 +49,14 @@ pub enum SpeechError {
     Failed(String),
 }
 
+/// The UTC calendar month of `at` as `YYYY-MM`: the key of the monthly
+/// character count of an external speech engine (ADR 0025 §5).
+#[must_use]
+pub fn usage_month(at: OffsetDateTime) -> String {
+    let at = at.to_offset(time::UtcOffset::UTC);
+    format!("{:04}-{:02}", at.year(), u8::from(at.month()))
+}
+
 /// A clip is unused once nobody was shown it for this long (the last use is
 /// the newest manifest that named it): the cleanup then deletes it.
 pub const CLIP_MAX_IDLE: time::Duration = time::Duration::days(90);
@@ -151,6 +159,16 @@ pub fn text_hash(text: &str, language: ContentLanguage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usage_month_is_the_utc_calendar_month() {
+        use time::macros::datetime;
+        assert_eq!(usage_month(datetime!(2026-12-08 15:00 UTC)), "2026-12");
+        assert_eq!(usage_month(datetime!(2026-12-31 23:59:59 UTC)), "2026-12");
+        assert_eq!(usage_month(datetime!(2027-01-01 00:00 UTC)), "2027-01");
+        // 00:30 on 1 January in +02:00 is still December in UTC.
+        assert_eq!(usage_month(datetime!(2027-01-01 00:30 +2)), "2026-12");
+    }
 
     fn engine() -> EngineInfo {
         EngineInfo {

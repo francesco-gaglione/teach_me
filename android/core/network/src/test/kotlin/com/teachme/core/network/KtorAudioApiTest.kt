@@ -106,6 +106,34 @@ class KtorAudioApiTest {
         }
 
     @Test
+    fun voicesWithEnginesAndVoiceEngine() =
+        runBlocking {
+            val body =
+                """{"available":true,"default_voice":"vivian",
+                |"engines":[{"id":"local","external":false,"default_voice":"vivian"},
+                |{"id":"elevenlabs","external":true,"default_voice":"elevenlabs.abc"}],
+                |"voices":[{"id":"vivian","label":"Vivian","engine":"local","sample_url":null},
+                |{"id":"elevenlabs.abc","label":"Rachel","engine":"elevenlabs","sample_url":null},
+                |{"id":"old","label":"Old"}]}
+                """.trimMargin()
+            val voices = (api(body).getVoices() as ApiResult.Success).value
+            assertEquals(listOf("local", "elevenlabs"), voices.engines.map { it.id })
+            assertEquals(listOf(false, true), voices.engines.map { it.external })
+            assertEquals(listOf("vivian", "elevenlabs.abc"), voices.engines.map { it.defaultVoice })
+            // A voice without `engine` belongs to the local one.
+            assertEquals(listOf("local", "elevenlabs", "local"), voices.voices.map { it.engine })
+        }
+
+    @Test
+    fun voicesWithoutEnginesHaveNoEngineList() =
+        runBlocking {
+            val body = """{"available":true,"default_voice":"vivian","voices":[{"id":"vivian","label":"Vivian"}]}"""
+            val voices = (api(body).getVoices() as ApiResult.Success).value
+            assertTrue(voices.engines.isEmpty())
+            assertEquals("local", voices.voices.single().engine)
+        }
+
+    @Test
     fun notFoundIsAFailure() =
         runBlocking {
             val result =

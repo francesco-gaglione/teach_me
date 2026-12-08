@@ -5,14 +5,14 @@ use crate::stream_limit::StreamLimiter;
 use application::{
     AccountService, AssessmentPreparer, AttemptService, AudioPreparer, AudioService, AudioSettings,
     AudioWorker, AuthService, ChatService, ChatSettings, ClipCache, ComponentRequestService,
-    DecompositionCatchUp, DiagnosticPlacement, DocumentService, FolderService, GenerateLesson,
-    Grader, HighlightService, ImportDocument, JobHandler, JobRunner, JobService, JobSettings,
-    KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget, LlmKeys, MissionService,
-    NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService,
-    ReviewService, RunAssessmentPreparation, RunLessonCompletion, RunResearch, RunSkillBackfill,
-    RunSkillDecomposition, RunTutorGrading, SessionExamTools, SkillDecomposer, SkillEvidence,
-    SkillService, SlotGrading, StepStarter, StrokeService, SttEngines, SurpriseChecks,
-    TopicService, TutorGradingSettings, TutorPrompts, TutorSessionService,
+    DecompositionCatchUp, DiagnosticPlacement, DocumentService, ExternalEngine, FolderService,
+    GenerateLesson, Grader, HighlightService, ImportDocument, JobHandler, JobRunner, JobService,
+    JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget, LlmKeys,
+    MissionService, NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts,
+    ResourceService, ReviewService, RunAssessmentPreparation, RunLessonCompletion, RunResearch,
+    RunSkillBackfill, RunSkillDecomposition, RunTutorGrading, SessionExamTools, SkillDecomposer,
+    SkillEvidence, SkillService, SlotGrading, StepStarter, StrokeService, SttEngines,
+    SurpriseChecks, TopicService, TutorGradingSettings, TutorPrompts, TutorSessionService,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -116,6 +116,10 @@ pub struct AudioSetup {
     pub synthesizer: Arc<dyn SpeechSynthesizer>,
     pub store: Arc<dyn ClipStore>,
     pub settings: AudioSettings,
+    /// The second engine (`ElevenLabs`), when configured.
+    pub external: Option<ExternalEngine>,
+    /// `TEACH_ME_TTS_PROVIDER=elevenlabs`: its default voice is the server's.
+    pub default_external: bool,
 }
 
 /// The credential adapters and what the API says about the LLM service.
@@ -323,21 +327,27 @@ impl AppState {
         let document_repo = Arc::new(SqliteDocumentRepository::new(pool.clone()));
         let events = Arc::new(EventHub::new(clock.clone(), options.event_hub));
         let heartbeat = Arc::new(application::Heartbeat::default());
-        let ready = Arc::new(crate::ready::Readiness::new(
+        let mut ready = crate::ready::Readiness::new(
             pool.clone(),
             heartbeat.clone(),
             audio_setup.as_ref().map(|s| s.synthesizer.clone()),
             clock.clone(),
-        ));
+        );
         let (audio, audio_worker) = match audio_setup {
             Some(setup) => {
-                let cache = Arc::new(ClipCache::new(
+                let mut cache = ClipCache::new(
                     setup.synthesizer,
                     Arc::new(SqliteClipRepository::new(pool.clone())),
                     setup.store,
                     clock.clone(),
                     ids.clone(),
-                ));
+                );
+                if let Some(external) = setup.external {
+                    ready = ready.with_external_tts(external.synthesizer.clone());
+                    cache = cache.with_external(external, setup.default_external);
+                }
+                let cache = Arc::new(cache);
+                ready = ready.with_clip_cache(cache.clone());
                 let (preparer, worker) = AudioPreparer::new(
                     cache,
                     Arc::new(SqliteAudioQueue::new(pool.clone())),
@@ -348,6 +358,7 @@ impl AppState {
             }
             None => (None, None),
         };
+        let ready = Arc::new(ready);
         let read_aloud = Arc::new(AudioService::new(
             audio.clone(),
             lesson_repo.clone(),

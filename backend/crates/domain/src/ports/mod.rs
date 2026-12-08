@@ -13,7 +13,7 @@ mod skill_repository;
 mod stt;
 mod tutor_session_repository;
 
-pub use audio::{AudioQueue, ClipRepository, ClipStore, SpeechSynthesizer, StoredFile};
+pub use audio::{AudioQueue, ClipRepository, ClipStore, SpeechSynthesizer, StoredFile, TtsUsage};
 pub use clock::Clock;
 pub use crypto::{CryptoError, PasswordHasher, SecretCipher, TokenIssuer};
 pub use events::TopicEventPublisher;

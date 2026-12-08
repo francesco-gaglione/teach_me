@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use api::app::{Limits, build_router};
 use api::state::{AppOptions, AppState, AudioSetup};
-use application::{AudioSettings, AudioStep};
+use application::{AudioSettings, AudioStep, ExternalEngine};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
@@ -19,8 +19,8 @@ use common::{ScriptedLlm, Step};
 use domain::{Clock, IdGenerator, JobKind};
 use domain::{EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
 use http_body_util::BodyExt;
-use infrastructure::FsClipStore;
 use infrastructure::sqlite::{self, Pool};
+use infrastructure::{FsClipStore, SqliteTtsUsage};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -97,6 +97,32 @@ impl SpeechSynthesizer for FakeEngine {
     }
 }
 
+struct FakeExternal {
+    info: EngineInfo,
+    voices: Vec<Voice>,
+}
+
+#[async_trait]
+impl SpeechSynthesizer for FakeExternal {
+    fn engine(&self) -> &EngineInfo {
+        &self.info
+    }
+    fn voices(&self) -> &[Voice] {
+        &self.voices
+    }
+    fn default_voice(&self) -> &'static str {
+        "elevenlabs.abc"
+    }
+    async fn synthesize(
+        &self,
+        _: &str,
+        _: &str,
+        _: domain::ContentLanguage,
+    ) -> Result<SynthesizedClip, SpeechError> {
+        Err(SpeechError::Unavailable("not used".into()))
+    }
+}
+
 fn fake_engine() -> Arc<FakeEngine> {
     Arc::new(FakeEngine {
         info: EngineInfo {
@@ -119,6 +145,11 @@ fn say(text: &str) -> Vec<Step> {
 
 impl App {
     async fn new(scripts: Vec<Vec<Step>>, audio: bool) -> Self {
+        Self::build(scripts, audio, false).await
+    }
+
+    /// With the second engine (`ElevenLabs`, a fake) next to the local one.
+    async fn build(scripts: Vec<Vec<Step>>, audio: bool, external: bool) -> Self {
         let pool = sqlite::connect("sqlite::memory:").await.unwrap();
         sqlite::migrate(&pool).await.unwrap();
         let llm = ScriptedLlm::with(scripts);
@@ -132,6 +163,22 @@ impl App {
                 synthesizer: fake_engine(),
                 store: Arc::new(store),
                 settings: AudioSettings::default(),
+                external: external.then(|| ExternalEngine {
+                    synthesizer: Arc::new(FakeExternal {
+                        info: EngineInfo {
+                            engine: "fake-external".into(),
+                            model: "m".into(),
+                            params: "p".into(),
+                        },
+                        voices: vec![Voice {
+                            id: "elevenlabs.abc".into(),
+                            label: "Rachel".into(),
+                        }],
+                    }),
+                    usage: Arc::new(SqliteTtsUsage::new(pool.clone())),
+                    monthly_chars: 1000,
+                }),
+                default_external: false,
             })
         } else {
             None
@@ -665,7 +712,7 @@ async fn with_read_aloud_off_the_voice_cannot_be_set_and_the_answers_are_empty()
     assert_eq!(v.status, StatusCode::OK);
     assert_eq!(
         v.body,
-        json!({"available": false, "default_voice": null, "voices": []})
+        json!({"available": false, "default_voice": null, "engines": [], "voices": []})
     );
 
     let lesson = generated(&app).await;
@@ -684,6 +731,29 @@ async fn with_read_aloud_off_the_voice_cannot_be_set_and_the_answers_are_empty()
 }
 
 #[tokio::test]
+async fn the_voices_list_names_both_engines_and_the_engine_of_each_voice() {
+    let app = App::build(vec![], true, true).await;
+    let v = app.get("/api/v1/tts/voices").await;
+    assert_eq!(v.status, StatusCode::OK);
+    assert_eq!(v.body["default_voice"], "vivian");
+    assert_eq!(
+        v.body["engines"],
+        json!([
+            {"id": "local", "external": false, "default_voice": "vivian"},
+            {"id": "elevenlabs", "external": true, "default_voice": "elevenlabs.abc"}
+        ])
+    );
+    assert_eq!(
+        v.body["voices"],
+        json!([
+            {"id": "vivian", "label": "Vivian", "engine": "local", "sample_url": null},
+            {"id": "serena", "label": "Serena", "engine": "local", "sample_url": null},
+            {"id": "elevenlabs.abc", "label": "Rachel", "engine": "elevenlabs", "sample_url": null}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn the_voices_list_has_a_sample_once_it_is_made_and_anyone_can_play_it() {
     let app = App::new(vec![say(&plan()), say(&document())], true).await;
     let v = app.get("/api/v1/tts/voices").await;
@@ -693,9 +763,13 @@ async fn the_voices_list_has_a_sample_once_it_is_made_and_anyone_can_play_it() {
     assert_eq!(
         v.body["voices"],
         json!([
-            {"id": "vivian", "label": "Vivian", "sample_url": null},
-            {"id": "serena", "label": "Serena", "sample_url": null}
+            {"id": "vivian", "label": "Vivian", "engine": "local", "sample_url": null},
+            {"id": "serena", "label": "Serena", "engine": "local", "sample_url": null}
         ])
+    );
+    assert_eq!(
+        v.body["engines"],
+        json!([{"id": "local", "external": false, "default_voice": "vivian"}])
     );
 
     // The samples wait for the lessons: with one queued, it goes first.

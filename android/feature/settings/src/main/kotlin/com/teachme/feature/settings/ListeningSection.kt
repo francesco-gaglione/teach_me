@@ -15,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
@@ -29,11 +32,14 @@ import com.teachme.core.designsystem.components.TeachSegmentedSwitch
 import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.focusRing
 import com.teachme.core.designsystem.components.rememberInteractionState
+import com.teachme.core.model.ElevenLabsEngineId
+import com.teachme.core.model.LocalEngineId
 import com.teachme.core.model.PlaybackSpeed
 
 /** Taps of the "Ascolto" section. */
 data class ListeningActions(
     val onSpeed: (PlaybackSpeed) -> Unit = {},
+    val onEngine: (String) -> Unit = {},
     val onVoice: (String) -> Unit = {},
     val onSample: (String) -> Unit = {},
 )
@@ -52,6 +58,8 @@ internal fun ListeningCard(
     TeachCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm)) {
             SpeedChoice(state, actions)
+            if (state.showEngineChoice) EngineChoice(state, actions.onEngine)
+            if (state.effectiveEngine != null && state.effectiveIsExternal) EngineNotice(listenNotice(state))
             VoiceChoice(state, actions)
         }
     }
@@ -96,6 +104,74 @@ private fun SpeedChoice(
 }
 
 @Composable
+private fun EngineRowUi.label(): String =
+    when {
+        id == LocalEngineId -> stringResource(R.string.settings_listen_engine_local)
+        id == ElevenLabsEngineId -> stringResource(R.string.settings_listen_engine_elevenlabs)
+        external -> stringResource(R.string.settings_listen_engine_unknown_cloud, id)
+        else -> id
+    }
+
+/** What TalkBack reads for the row: the cloud rows say "external service" so the privacy meaning is not lost. */
+@Composable
+private fun EngineRowUi.spokenLabel(): String {
+    val name =
+        when {
+            id == LocalEngineId -> stringResource(R.string.settings_listen_engine_local)
+            id == ElevenLabsEngineId -> stringResource(R.string.settings_listen_engine_elevenlabs_name)
+            else -> id
+        }
+    val base = if (external) stringResource(R.string.settings_listen_engine_external_cd, name) else name
+    return if (isDefault) stringResource(R.string.settings_listen_engine_default_cd, base) else base
+}
+
+@Composable
+private fun listenNotice(state: ListeningUiState): String {
+    val named = state.effectiveEngine == ElevenLabsEngineId
+    return stringResource(
+        when {
+            named && state.hasLocalFallback -> R.string.settings_listen_notice_elevenlabs_fallback
+            named -> R.string.settings_listen_notice_elevenlabs
+            state.hasLocalFallback -> R.string.settings_listen_notice_external_fallback
+            else -> R.string.settings_listen_notice_external
+        },
+    )
+}
+
+@Composable
+private fun EngineChoice(
+    state: ListeningUiState,
+    onSelect: (String) -> Unit,
+) {
+    Column(
+        Modifier.padding(top = TeachTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm),
+    ) {
+        TeachText(
+            stringResource(R.string.settings_listen_engine),
+            modifier = Modifier.semantics { heading() },
+            style = TeachTheme.typography.ui.label,
+            color = TeachTheme.colors.ink,
+        )
+        Column(
+            Modifier
+                .selectableGroup()
+                .semantics { collectionInfo = CollectionInfo(rowCount = state.engines.size, columnCount = 1) },
+        ) {
+            state.engines.forEachIndexed { index, engine ->
+                ChoiceRow(
+                    label = engine.label(),
+                    selected = engine.id == state.effectiveEngine,
+                    spoken = engine.spokenLabel(),
+                    index = index,
+                    tag = if (engine.isDefault) stringResource(R.string.settings_listen_engine_default) else null,
+                ) { onSelect(engine.id) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun VoiceChoice(
     state: ListeningUiState,
     actions: ListeningActions,
@@ -106,6 +182,7 @@ private fun VoiceChoice(
     ) {
         TeachText(
             stringResource(R.string.settings_listen_voice),
+            modifier = Modifier.semantics { heading() },
             style = TeachTheme.typography.ui.label,
             color = TeachTheme.colors.ink,
         )
@@ -264,6 +341,63 @@ private fun PreviewListeningPlaying() =
 @Preview(name = "Listening saving", showBackground = true)
 @Composable
 private fun PreviewListeningSaving() = PreviewHost(previewListening.copy(selectedVoice = "ono", savingVoice = "ono"))
+
+private val previewEngines =
+    listOf(EngineRowUi(LocalEngineId, false, true), EngineRowUi(ElevenLabsEngineId, true, false))
+private val cloudVoices =
+    listOf(
+        VoiceRowUi("elevenlabs.rachel", "Rachel", SampleState.Ready),
+        VoiceRowUi("elevenlabs.adam", "Adam", SampleState.Preparing),
+    )
+
+@Preview(name = "Listening engines, local", showBackground = true)
+@Composable
+private fun PreviewListeningEngineLocal() =
+    PreviewHost(
+        previewListening.copy(engines = previewEngines, effectiveEngine = LocalEngineId, hasLocalFallback = true),
+    )
+
+@Preview(name = "Listening engines, cloud", showBackground = true)
+@Composable
+private fun PreviewListeningEngineCloud() =
+    PreviewHost(
+        previewListening.copy(
+            engines = previewEngines,
+            effectiveEngine = ElevenLabsEngineId,
+            effectiveIsExternal = true,
+            hasLocalFallback = true,
+            voices = cloudVoices,
+            selectedVoice = "elevenlabs.rachel",
+        ),
+    )
+
+@Preview(name = "Listening engines, cloud dark", showBackground = true)
+@Composable
+private fun PreviewListeningEngineCloudDark() =
+    PreviewHost(
+        previewListening.copy(
+            engines = previewEngines,
+            effectiveEngine = ElevenLabsEngineId,
+            effectiveIsExternal = true,
+            hasLocalFallback = true,
+            voices = cloudVoices,
+            selectedVoice = "elevenlabs.rachel",
+        ),
+        dark = true,
+    )
+
+@Preview(name = "Listening cloud only", showBackground = true)
+@Composable
+private fun PreviewListeningCloudOnly() =
+    PreviewHost(
+        previewListening.copy(
+            engines = previewEngines.drop(1),
+            effectiveEngine = ElevenLabsEngineId,
+            effectiveIsExternal = true,
+            voices = cloudVoices,
+            selectedVoice = "elevenlabs.rachel",
+        ),
+    )
 
 @Preview(name = "Listening font 1.5 (stacked)", showBackground = true, fontScale = 1.5f)
 @Composable

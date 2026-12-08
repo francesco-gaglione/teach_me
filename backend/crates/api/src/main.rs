@@ -4,20 +4,21 @@ use std::time::Duration;
 
 use anyhow::Context;
 use api::app::{Limits, build_router};
-use api::config::Config;
+use api::config::{Config, TtsProvider};
 use api::state::{AppOptions, AppState, AudioSetup, AuthSetup, DocumentSetup, NoPdfEngine};
 use api::telemetry;
 use api::users_cli::{self, AdminTools, StdConsole};
 use application::{
-    AudioCleaner, AudioSettings, ChatSettings, JobSettings, LessonSettings, MigrateReviewModel,
-    OptimizeReviewParameters, ResearchSettings, RetryPolicy, RetryingLlm, SttEngines,
-    SystemRetryEnv,
+    AudioCleaner, AudioSettings, ChatSettings, ExternalEngine, JobSettings, LessonSettings,
+    MigrateReviewModel, OptimizeReviewParameters, ResearchSettings, RetryPolicy, RetryingLlm,
+    SttEngines, SystemRetryEnv,
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, ElevenLabsTranscriber, FsClipStore, FsrsOptimizer, FsrsScheduler,
-    LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer,
-    SqliteReviewRepository, SystemClock, UuidV7Generator, sqlite,
+    AnthropicProvider, ElevenLabsSynthesizer, ElevenLabsTranscriber, FsClipStore, FsrsOptimizer,
+    FsrsScheduler, LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor,
+    Qwen3TtsSynthesizer, SqliteReviewRepository, SqliteTtsUsage, SystemClock, UuidV7Generator,
+    sqlite,
 };
 use tokio::net::TcpListener;
 
@@ -111,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
     migrate_review_model(&pool).await;
     let extractor = pdf_engine(config.pdfium_dir.as_deref());
 
-    let audio = audio_setup(&config).await?;
+    let audio = audio_setup(&config, &pool).await?;
     let stt = stt_engines(&config)?;
     let state = AppState::with_audio(
         Arc::new(SystemClock),
@@ -296,9 +297,16 @@ fn review_weights_optimizer(
 
 /// The speech engine and the clip directory, or `None` when read-aloud is off
 /// (no `TEACH_ME_TTS_URL`): then no directory is created either.
-async fn audio_setup(config: &Config) -> anyhow::Result<Option<AudioSetup>> {
+async fn audio_setup(config: &Config, pool: &sqlite::Pool) -> anyhow::Result<Option<AudioSetup>> {
     let Some(tts) = config.tts.clone() else {
-        tracing::info!("read-aloud is off (TEACH_ME_TTS_URL is not set)");
+        if config.elevenlabs_tts.is_some() {
+            tracing::warn!(
+                "ElevenLabs read-aloud needs the local engine too: read-aloud is off \
+                 (TEACH_ME_TTS_URL is not set)"
+            );
+        } else {
+            tracing::info!("read-aloud is off (TEACH_ME_TTS_URL is not set)");
+        }
         return Ok(None);
     };
     let synthesizer = Qwen3TtsSynthesizer::new(tts).context("speech engine")?;
@@ -307,10 +315,30 @@ async fn audio_setup(config: &Config) -> anyhow::Result<Option<AudioSetup>> {
         .prepare()
         .await
         .with_context(|| format!("audio directory {}", config.audio_dir.display()))?;
+    let external = match config.elevenlabs_tts.clone() {
+        Some(el) => Some(ExternalEngine {
+            synthesizer: Arc::new(
+                ElevenLabsSynthesizer::new(el).context("ElevenLabs speech engine")?,
+            ),
+            usage: Arc::new(SqliteTtsUsage::new(pool.clone())),
+            monthly_chars: config.elevenlabs_tts_monthly_chars,
+        }),
+        None => None,
+    };
+    let default_external = config.tts_provider == TtsProvider::ElevenLabs && external.is_some();
+    if config.tts_provider == TtsProvider::ElevenLabs && external.is_none() {
+        tracing::warn!(
+            "TEACH_ME_TTS_PROVIDER=elevenlabs but ElevenLabs read-aloud is not configured \
+             (it needs TEACH_ME_ELEVENLABS_API_KEY and TEACH_ME_ELEVENLABS_TTS_VOICES): \
+             using the local engine"
+        );
+    }
     Ok(Some(AudioSetup {
         synthesizer: Arc::new(synthesizer),
         store: Arc::new(store),
         settings: AudioSettings::default(),
+        external,
+        default_external,
     }))
 }
 

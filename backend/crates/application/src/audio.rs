@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use domain::{
-    CLIP_MAX_IDLE, Clip, ClipId, ClipRepository, ClipStore, Clock, ContentLanguage, IdGenerator,
-    RepositoryError, SpeechError, SpeechSynthesizer, UserId, Voice, clip_key, text_hash,
+    CLIP_MAX_IDLE, Clip, ClipId, ClipRepository, ClipStore, Clock, ContentLanguage, EngineInfo,
+    IdGenerator, RepositoryError, SpeechError, SpeechSynthesizer, TtsUsage, UserId, Voice,
+    clip_key, text_hash, usage_month,
 };
 use time::Duration;
 use tokio::sync::{RwLock, RwLockReadGuard};
@@ -39,10 +40,42 @@ pub struct CleanupReport {
 pub const SAMPLE_LANGUAGE: ContentLanguage = ContentLanguage::It;
 pub const SAMPLE_TEXT: &str = "Ciao, sono la voce che leggerà le tue lezioni.";
 
+/// Id of the local engine in `GET /tts/voices` (`audio.md` §4.1).
+pub const ENGINE_LOCAL: &str = "local";
+/// Id of the external `ElevenLabs` engine.
+pub const ENGINE_ELEVENLABS: &str = "elevenlabs";
+
+/// The optional external engine: its synthesizer and the monthly character
+/// cap it is bound by (ADR 0025 §5).
+#[derive(Clone)]
+pub struct ExternalEngine {
+    pub synthesizer: Arc<dyn SpeechSynthesizer>,
+    pub usage: Arc<dyn TtsUsage>,
+    pub monthly_chars: u64,
+}
+
+/// One active engine, as `GET /tts/voices` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineSummary {
+    pub id: &'static str,
+    pub external: bool,
+    pub default_voice: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    Local,
+    External,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
     #[error(transparent)]
     Speech(#[from] SpeechError),
+    /// The call would pass the monthly character cap of the external engine:
+    /// it was not made (ADR 0025 §5).
+    #[error("monthly character cap of the external engine reached")]
+    CapReached,
     #[error("clip metadata: {0}")]
     Repository(#[from] RepositoryError),
     #[error("clip file: {0}")]
@@ -58,13 +91,21 @@ impl AudioError {
             Self::Speech(SpeechError::UnknownVoice) => "unknown voice".to_owned(),
             Self::Speech(SpeechError::Unavailable(_)) => "speech engine unavailable".to_owned(),
             Self::Speech(SpeechError::Failed(_)) => "speech synthesis failed".to_owned(),
+            Self::CapReached => "monthly character cap reached".to_owned(),
             other => other.to_string(),
         }
     }
 }
 
 pub struct ClipCache {
+    /// The local engine: always there.
     synthesizer: Arc<dyn SpeechSynthesizer>,
+    external: Option<ExternalEngine>,
+    /// Whether the server default voice is the external engine's
+    /// (`TEACH_ME_TTS_PROVIDER`).
+    default_external: bool,
+    /// Local voices, then the external ones.
+    voices: Vec<Voice>,
     clips: Arc<dyn ClipRepository>,
     store: Arc<dyn ClipStore>,
     clock: Arc<dyn Clock>,
@@ -86,14 +127,105 @@ impl ClipCache {
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
     ) -> Self {
+        let voices = synthesizer.voices().to_vec();
         Self {
             synthesizer,
+            external: None,
+            default_external: false,
+            voices,
             clips,
             store,
             clock,
             ids,
             gate: RwLock::new(()),
         }
+    }
+
+    /// Adds the external engine. `default_external`: the server default voice
+    /// is the external engine's. Without it the cache is local-only.
+    #[must_use]
+    pub fn with_external(mut self, external: ExternalEngine, default_external: bool) -> Self {
+        self.voices
+            .extend(external.synthesizer.voices().iter().cloned());
+        self.external = Some(external);
+        self.default_external = default_external;
+        self
+    }
+
+    /// Which engine a voice belongs to; `None` if no engine lists it.
+    fn route(&self, voice: &str) -> Option<Which> {
+        if self.synthesizer.voices().iter().any(|v| v.id == voice) {
+            Some(Which::Local)
+        } else if self
+            .external
+            .as_ref()
+            .is_some_and(|e| e.synthesizer.voices().iter().any(|v| v.id == voice))
+        {
+            Some(Which::External)
+        } else {
+            None
+        }
+    }
+
+    fn which(&self, voice: &str) -> Which {
+        self.route(voice).unwrap_or(Which::Local)
+    }
+
+    fn info_of(&self, which: Which) -> &EngineInfo {
+        match (which, &self.external) {
+            (Which::External, Some(e)) => e.synthesizer.engine(),
+            _ => self.synthesizer.engine(),
+        }
+    }
+
+    /// The engine id (`local` or `elevenlabs`) of `voice`.
+    #[must_use]
+    pub fn engine_of(&self, voice: &str) -> Option<&'static str> {
+        self.route(voice).map(|w| match w {
+            Which::Local => ENGINE_LOCAL,
+            Which::External => ENGINE_ELEVENLABS,
+        })
+    }
+
+    /// Whether `voice` belongs to the external engine.
+    #[must_use]
+    pub fn is_external_voice(&self, voice: &str) -> bool {
+        self.route(voice) == Some(Which::External)
+    }
+
+    /// The default voice of the local engine: where the fallback goes
+    /// (ADR 0025 §4).
+    #[must_use]
+    pub fn local_default_voice(&self) -> &str {
+        self.synthesizer.default_voice()
+    }
+
+    /// The active engines, the local one first.
+    #[must_use]
+    pub fn engines(&self) -> Vec<EngineSummary> {
+        let mut engines = vec![EngineSummary {
+            id: ENGINE_LOCAL,
+            external: false,
+            default_voice: self.synthesizer.default_voice().to_owned(),
+        }];
+        if let Some(e) = &self.external {
+            engines.push(EngineSummary {
+                id: ENGINE_ELEVENLABS,
+                external: true,
+                default_voice: e.synthesizer.default_voice().to_owned(),
+            });
+        }
+        engines
+    }
+
+    /// Whether the external engine's monthly cap is used up. `false` with no
+    /// external engine.
+    pub async fn cap_reached(&self) -> Result<bool, AudioError> {
+        let Some(e) = &self.external else {
+            return Ok(false);
+        };
+        let used = e.usage.chars_used(&usage_month(self.clock.now())).await?;
+        Ok(used >= e.monthly_chars)
     }
 
     /// Hold this from finding a clip until its use is recorded with
@@ -106,21 +238,21 @@ impl ClipCache {
     /// The curated voices, in the order to show them.
     #[must_use]
     pub fn voices(&self) -> &[Voice] {
-        self.synthesizer.voices()
+        &self.voices
     }
 
     /// Whether `clip` is the sample of one of the listed voices.
     #[must_use]
     pub fn is_sample(&self, clip: &Clip) -> bool {
-        self.voices().iter().any(|v| {
-            clip.key
-                == clip_key(
-                    SAMPLE_TEXT,
-                    self.synthesizer.engine(),
-                    &v.id,
-                    SAMPLE_LANGUAGE,
-                )
-        })
+        self.voices()
+            .iter()
+            .any(|v| self.key_for(SAMPLE_TEXT, &v.id, SAMPLE_LANGUAGE) == clip.key)
+    }
+
+    /// The cache key of `text` in `voice`: it uses the engine of that voice.
+    fn key_for(&self, text: &str, voice: &str, language: ContentLanguage) -> String {
+        // An unlisted voice is the local engine's to refuse, as before.
+        clip_key(text, self.info_of(self.which(voice)), voice, language)
     }
 
     pub async fn get(&self, id: ClipId) -> Result<Option<Clip>, AudioError> {
@@ -157,7 +289,10 @@ impl ClipCache {
     /// The voice a user gets when they have not chosen one.
     #[must_use]
     pub fn default_voice(&self) -> &str {
-        self.synthesizer.default_voice()
+        match &self.external {
+            Some(e) if self.default_external => e.synthesizer.default_voice(),
+            _ => self.synthesizer.default_voice(),
+        }
     }
 
     /// The clip of `text` in `voice` if it is already made and its file is
@@ -168,7 +303,7 @@ impl ClipCache {
         voice: &str,
         language: ContentLanguage,
     ) -> Result<Option<Clip>, AudioError> {
-        let key = clip_key(text, self.synthesizer.engine(), voice, language);
+        let key = self.key_for(text, voice, language);
         match self.clips.find_by_key(&key).await? {
             Some(clip)
                 if self
@@ -282,6 +417,38 @@ impl ClipCache {
         Ok(report)
     }
 
+    /// One call to the engine of `which`. The external one is bound by the
+    /// monthly cap: checked before the call, counted after it succeeded.
+    async fn synthesize(
+        &self,
+        which: Which,
+        text: &str,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<domain::SynthesizedClip, AudioError> {
+        let (Which::External, Some(external)) = (which, &self.external) else {
+            return Ok(self.synthesizer.synthesize(text, voice, language).await?);
+        };
+        // The check and the count are not atomic: this relies on the single
+        // audio worker being the only caller.
+        let month = usage_month(self.clock.now());
+        let chars = text.chars().count() as u64;
+        let used = external.usage.chars_used(&month).await?;
+        if used.saturating_add(chars) > external.monthly_chars {
+            return Err(AudioError::CapReached);
+        }
+        let made = external
+            .synthesizer
+            .synthesize(text, voice, language)
+            .await?;
+        // The call is paid for and the clip is in hand: a failed count must
+        // not throw it away. The worst case is a few characters not counted.
+        if let Err(error) = external.usage.add_chars(&month, chars).await {
+            tracing::warn!(%error, "could not count the characters of a speech call");
+        }
+        Ok(made)
+    }
+
     /// The clip of `text` in `voice`, made now if it does not exist yet.
     ///
     /// Order matters: the file is written before the row, so a row always has
@@ -292,8 +459,8 @@ impl ClipCache {
         voice: &str,
         language: ContentLanguage,
     ) -> Result<Clip, AudioError> {
-        let engine = self.synthesizer.engine();
-        let key = clip_key(text, engine, voice, language);
+        let which = self.which(voice);
+        let key = clip_key(text, self.info_of(which), voice, language);
         let known = {
             let _held = self.hold().await;
             let known = self.clips.find_by_key(&key).await?;
@@ -309,7 +476,7 @@ impl ClipCache {
             known
         };
 
-        let made = self.synthesizer.synthesize(text, voice, language).await?;
+        let made = self.synthesize(which, text, voice, language).await?;
         let size_bytes = made.audio.len() as u64;
         if let Some(known) = known {
             // A row whose file was lost (an emptied volume) is repaired in
@@ -405,13 +572,18 @@ pub(crate) mod tests {
 
     impl FakeTts {
         pub(crate) fn new(model: &str) -> Self {
+            Self::named("fake", model, ["a", "b"])
+        }
+
+        /// An engine of its own, e.g. the external one.
+        pub(crate) fn named(engine: &str, model: &str, voices: [&str; 2]) -> Self {
             Self {
                 info: EngineInfo {
-                    engine: "fake".into(),
+                    engine: engine.into(),
                     model: model.into(),
                     params: "seed=1".into(),
                 },
-                voices: ["a", "b"]
+                voices: voices
                     .map(|id| Voice {
                         id: id.into(),
                         label: id.to_uppercase(),
@@ -433,9 +605,8 @@ pub(crate) mod tests {
         fn voices(&self) -> &[Voice] {
             &self.voices
         }
-        #[allow(clippy::unnecessary_literal_bound)]
         fn default_voice(&self) -> &str {
-            "a"
+            &self.voices[0].id
         }
         async fn synthesize(
             &self,

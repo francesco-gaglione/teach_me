@@ -6,12 +6,11 @@
 
 use std::time::Duration;
 
+use crate::elevenlabs::{ClientError, client, root_url};
 use async_trait::async_trait;
 use domain::{Secret, SpeechTranscriber, TranscribeError, Transcription};
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
-
-const KEY_HEADER: &str = "xi-api-key";
 
 #[derive(Debug, Clone)]
 pub struct ElevenLabsSttConfig {
@@ -64,11 +63,8 @@ pub enum ElevenLabsSttBuildError {
     Client(String),
 }
 
-fn base_url(raw: &str) -> Result<url::Url, ElevenLabsSttBuildError> {
-    url::Url::parse(raw)
-        .ok()
-        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
-        .ok_or(ElevenLabsSttBuildError::InvalidUrl)
+fn base_url(raw: &str) -> Result<String, ElevenLabsSttBuildError> {
+    root_url(raw).ok_or(ElevenLabsSttBuildError::InvalidUrl)
 }
 
 pub struct ElevenLabsTranscriber {
@@ -81,22 +77,16 @@ pub struct ElevenLabsTranscriber {
 impl ElevenLabsTranscriber {
     pub fn new(config: ElevenLabsSttConfig) -> Result<Self, ElevenLabsSttBuildError> {
         config.validate()?;
-        let base = base_url(&config.base_url)?;
-        let root = base.as_str().trim_end_matches('/').to_owned();
-        // The key lives in the client's default headers, marked sensitive so
-        // that reqwest never prints it.
-        let mut key = reqwest::header::HeaderValue::from_str(config.api_key.expose())
-            .map_err(|_| ElevenLabsSttBuildError::InvalidKey)?;
-        key.set_sensitive(true);
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(KEY_HEADER, key);
-        let http = reqwest::Client::builder()
-            .default_headers(headers)
-            .connect_timeout(config.connect_timeout)
-            .timeout(config.request_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| ElevenLabsSttBuildError::Client(e.without_url().to_string()))?;
+        let root = base_url(&config.base_url)?;
+        let http = client(
+            &config.api_key,
+            config.connect_timeout,
+            config.request_timeout,
+        )
+        .map_err(|e| match e {
+            ClientError::InvalidKey => ElevenLabsSttBuildError::InvalidKey,
+            ClientError::Build(m) => ElevenLabsSttBuildError::Client(m),
+        })?;
         Ok(Self {
             http,
             url: format!("{root}/v1/speech-to-text"),

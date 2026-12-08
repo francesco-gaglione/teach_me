@@ -89,6 +89,7 @@ async fn manifest(
 struct VoiceDto {
     id: String,
     label: String,
+    engine: &'static str,
     sample_url: Option<String>,
 }
 
@@ -96,7 +97,15 @@ struct VoiceDto {
 struct VoicesDto {
     available: bool,
     default_voice: Option<String>,
+    engines: Vec<EngineDto>,
     voices: Vec<VoiceDto>,
+}
+
+#[derive(Serialize)]
+struct EngineDto {
+    id: &'static str,
+    external: bool,
+    default_voice: String,
 }
 
 impl From<VoiceList> for VoicesDto {
@@ -104,12 +113,22 @@ impl From<VoiceList> for VoicesDto {
         Self {
             available: l.available,
             default_voice: l.default_voice,
+            engines: l
+                .engines
+                .into_iter()
+                .map(|e| EngineDto {
+                    id: e.id,
+                    external: e.external,
+                    default_voice: e.default_voice,
+                })
+                .collect(),
             voices: l
                 .voices
                 .into_iter()
                 .map(|e| VoiceDto {
                     id: e.voice.id,
                     label: e.voice.label,
+                    engine: e.engine,
                     sample_url: e.sample.map(clip_url),
                 })
                 .collect(),

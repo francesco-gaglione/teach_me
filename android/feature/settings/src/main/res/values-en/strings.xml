@@ -227,4 +227,16 @@
     <string name="settings_dictation_lang_de">Deutsch</string>
     <string name="settings_dictation_lang_pt">Português</string>
     <string name="settings_dictation_language_note">With "Automatic" the server recognises the language by itself. If you speak little or mix languages, pick the one you use. This device only.</string>
+    <string name="settings_listen_engine">Engine</string>
+    <string name="settings_listen_engine_local">On your server</string>
+    <string name="settings_listen_engine_elevenlabs">ElevenLabs (cloud)</string>
+    <string name="settings_listen_engine_elevenlabs_name">ElevenLabs</string>
+    <string name="settings_listen_engine_unknown_cloud">%1$s (cloud)</string>
+    <string name="settings_listen_engine_default">Default</string>
+    <string name="settings_listen_engine_default_cd">%1$s, default</string>
+    <string name="settings_listen_engine_external_cd">%1$s, external cloud service</string>
+    <string name="settings_listen_notice_elevenlabs">Lesson text is sent to ElevenLabs, an external service, to be read aloud.</string>
+    <string name="settings_listen_notice_elevenlabs_fallback">Lesson text is sent to ElevenLabs, an external service, to be read aloud. If it is unavailable or the monthly limit is reached, reading switches to your server\'s voice.</string>
+    <string name="settings_listen_notice_external">Lesson text is sent to an external service to be read aloud.</string>
+    <string name="settings_listen_notice_external_fallback">Lesson text is sent to an external service to be read aloud. If it is unavailable or the monthly limit is reached, reading switches to your server\'s voice.</string>
 </resources>

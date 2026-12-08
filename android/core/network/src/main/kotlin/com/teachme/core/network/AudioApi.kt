@@ -5,6 +5,8 @@ import com.teachme.core.model.AudioClip
 import com.teachme.core.model.AudioManifest
 import com.teachme.core.model.AudioStatus
 import com.teachme.core.model.BlockAudio
+import com.teachme.core.model.LocalEngineId
+import com.teachme.core.model.TtsEngine
 import com.teachme.core.model.TtsVoice
 import com.teachme.core.model.TtsVoices
 import io.ktor.client.HttpClient
@@ -41,6 +43,14 @@ internal data class TtsVoiceDto(
     val id: String,
     val label: String = "",
     @SerialName("sample_url") val sampleUrl: String? = null,
+    val engine: String? = null,
+)
+
+@Serializable
+internal data class TtsEngineDto(
+    val id: String,
+    val external: Boolean = false,
+    @SerialName("default_voice") val defaultVoice: String? = null,
 )
 
 @Serializable
@@ -48,6 +58,7 @@ internal data class TtsVoicesDto(
     val available: Boolean = false,
     @SerialName("default_voice") val defaultVoice: String? = null,
     val voices: List<TtsVoiceDto> = emptyList(),
+    val engines: List<TtsEngineDto> = emptyList(),
 )
 
 internal fun AudioManifestDto.toModel() =
@@ -63,7 +74,13 @@ internal fun AudioManifestDto.toModel() =
     )
 
 internal fun TtsVoicesDto.toModel() =
-    TtsVoices(available, defaultVoice, voices.map { TtsVoice(it.id, it.label, it.sampleUrl) })
+    TtsVoices(
+        available,
+        defaultVoice,
+        voices.map { TtsVoice(it.id, it.label, it.sampleUrl, it.engine ?: LocalEngineId) },
+        // A server without `engines` has one local engine (audio.md section 4.1).
+        engines.map { TtsEngine(it.id, it.external, it.defaultVoice) },
+    )
 
 /** Raw endpoints of `docs/contracts/audio.md` sections 3 and 4. */
 interface AudioApi {

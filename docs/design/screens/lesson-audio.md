@@ -130,7 +130,24 @@ Ascolto
 - **Toccare la riga sceglie la voce** (`PUT /me/tts-voice`, `users.md`); «Prova» non la sceglie: si può ascoltare prima di decidere. Si salva subito; durante la richiesta il radio passa subito alla nuova voce (`stateDescription` «Salvataggio…») e altri tocchi sono ignorati; se fallisce: Toast «Non sono riuscito a salvare la voce. Riprova.» e radio sul valore precedente.
 - La nota sotto l'elenco (`ui.bodyS` `inkSoft`) dice dove vale e cosa succede alle lezioni: non promette tempi.
 - Un solo elemento primario per schermata: qui non c'è nessun primario.
-- Ordine TalkBack: intestazione (heading) → velocità → voce (ogni riga: «Vivian, selezionata», azione «Prova»).
+- Ordine TalkBack: intestazione (heading) → velocità → [motore] → voce (ogni riga: «Vivian, selezionata», azione «Prova»).
+
+### 4.1 Motore di lettura («Motore»), solo con 2+ motori
+
+Specchio di `dictation.md` §11.1. Fonte: `engines` di `GET /tts/voices` (solo i motori configurati; ogni voce ha `engine`).
+
+- **Visibilità**: la riga «Motore» (etichetta `ui.label` `ink`, heading) sta **sopra «Voce»** e solo con `engines.size >= 2`. Con un motore solo non cambia nulla: niente riga, niente avviso, nessuna differenza dal §4 (se l'unico motore fosse `external` l'avviso sotto compare comunque).
+- **Righe**: scelta singola da 56 dp, come «Voce» (radio + fill `accentSoft`). Ordine del server. `local` → «Sul tuo server»; `elevenlabs` → «ElevenLabs (cloud)»; id sconosciuto: l'`id`, con «(cloud)» se `external`. Tag testuale «Predefinito» (`ui.label` `inkSoft`) sul motore della `default_voice` del server; resta dopo la scelta.
+- **Motore effettivo** = `engine` della voce salvata dell'utente; se non c'è o non è più nell'elenco, quello della `default_voice` del server (nessun errore).
+- **Tocco su un motore**: se la voce attuale appartiene già a quel motore, non cambia nulla (nessun `PUT`). Altrimenti salva la `default_voice` di quel motore con `PUT /me/tts-voice` (stesso flusso, errore e rollback di «Voce»). Il motore è implicito nella voce: nessun campo nuovo. Nessun dialogo di conferma (motivi: `dictation.md` §11.1).
+- **Elenco «Voce»**: mostra **solo le voci del motore scelto** (il filtro cambia subito, senza animazione con movimento ridotto). Un campione «Prova» di una voce cloud scarica la clip già pronta: nessun testo di lezione parte.
+- **Avviso** (sotto le righe «Motore», sopra «Voce»; icona `info` 16 dp + `ui.bodyS` `inkSoft`, mai rosso; `liveRegionPolite`; scambio istantaneo), segue il motore **effettivo**, anche senza scelta esplicita:
+  - `external: false`: nessun avviso (la lettura resta sul server; non si aggiunge rumore).
+  - `external: true`: «Il testo delle lezioni viene inviato a ElevenLabs, un servizio esterno, per essere letto ad alta voce. Se non risponde o il limite mensile è finito, la lettura passa alla voce del tuo server.» (la seconda frase solo se `local` è in `engines`). Id sconosciuto: «un servizio esterno» senza nome.
+  - EN: "Lesson text is sent to ElevenLabs, an external service, to be read aloud. If it is unavailable or the monthly limit is reached, reading switches to your server's voice."
+  - Con un solo motore esterno l'avviso compare senza il fallback.
+- **Accessibilità**: gruppo «Motore» (heading); riga «Sul tuo server, predefinito, selezionata, 1 di 2» / «ElevenLabs, servizio esterno nel cloud, non selezionata, 2 di 2»; l'avviso è un testo focalizzabile dopo le righe e annunciato dalla live region al cambio. Bersagli 56 dp; stato non solo col colore (radio + fill + tag). Ordine TalkBack: heading «Motore» → righe → avviso → heading «Voce» → righe.
+- **Lettore (opzionale, raccomandato: nulla)**: se un blocco suona con la voce locale per il fallback, **nessun annuncio, toast o icona**: sarebbe rumore ripetuto (Mayer, coerenza) per un evento già dichiarato nell'avviso. La lezione può mescolare le voci (accettato). Sola eccezione: nessuna.
 
 ## 5. Cosa deve evitare il Generator
 
@@ -144,3 +161,7 @@ Token esistenti: `accent`, `accentSoft`, `inkSoft`, `ink`, `surface`, `surfacePr
 
 - Lo scorrimento automatico sospeso da un gesto manuale non riprende finché la lettura non finisce: se in prova risulta frustrante, riprende al blocco successivo.
 - Controllo da schermo bloccato / notifica multimediale: fuori scope (la lettura si ferma in secondo piano, ADR 0013 §7).
+
+## Changelog
+
+- 2026-12-08: §4.1 secondo motore di lettura (ElevenLabs, issue #64): riga «Motore» con 2+ motori, filtro delle voci, avviso esterno IT/EN, nessun annuncio sul fallback.

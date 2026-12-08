@@ -110,6 +110,16 @@ pub trait ClipStore: Send + Sync {
     ) -> std::io::Result<Option<Vec<u8>>>;
 }
 
+/// Characters spoken by an external engine, counted per calendar month
+/// (`YYYY-MM`, UTC: [`crate::usage_month`]), for its monthly cap (ADR 0025 §5).
+#[async_trait]
+pub trait TtsUsage: Send + Sync {
+    /// Characters counted in `month`; 0 if none.
+    async fn chars_used(&self, month: &str) -> Result<u64, RepositoryError>;
+    /// Adds `chars` to `month`.
+    async fn add_chars(&self, month: &str, chars: u64) -> Result<(), RepositoryError>;
+}
+
 /// The persistent queue of blocks to speak. One worker takes one entry at a
 /// time, oldest request first, except that the lesson opened last goes first.
 /// An entry exists only while its clip is missing: finishing deletes it.
@@ -127,6 +137,16 @@ pub trait AudioQueue: Send + Sync {
         voice: &str,
         requests: &[AudioRequest],
         front: bool,
+    ) -> Result<(), RepositoryError>;
+    /// The fallback of an external voice (ADR 0025 §4): queues `requests`
+    /// (all for `lesson` and `voice`) ahead of the line like `enqueue` with
+    /// `front`, but leaves the queued entries of the lesson's other voices
+    /// alone: they are not obsolete, the user did not change voice.
+    async fn enqueue_fallback(
+        &self,
+        lesson: LessonId,
+        voice: &str,
+        requests: &[AudioRequest],
     ) -> Result<(), RepositoryError>;
     /// Takes the next queued entry and marks it running.
     async fn claim_next(&self) -> Result<Option<QueuedAudio>, RepositoryError>;

@@ -29,14 +29,16 @@ fn state_of(raw: &str) -> Result<BlockAudioState, RepositoryError> {
     }
 }
 
-#[async_trait]
-impl AudioQueue for SqliteAudioQueue {
-    async fn enqueue(
+impl SqliteAudioQueue {
+    /// `drop_other_voices`: the voice was changed, so what still waits for
+    /// another voice is obsolete (`enqueue`); the fallback keeps it.
+    async fn enqueue_in(
         &self,
         lesson: LessonId,
         voice: &str,
         requests: &[AudioRequest],
         front: bool,
+        drop_other_voices: bool,
     ) -> Result<(), RepositoryError> {
         let lesson = lesson.to_string();
         // One transaction: a reader never sees a lesson half-queued.
@@ -44,14 +46,16 @@ impl AudioQueue for SqliteAudioQueue {
         // The lesson is now wanted in `voice`: what is still waiting for
         // another voice (the user changed it) would only burn engine time.
         // A running entry is left to finish.
-        sqlx::query(
-            "DELETE FROM audio_queue WHERE lesson_id = ? AND voice <> ? AND state = 'queued'",
-        )
-        .bind(&lesson)
-        .bind(voice)
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
+        if drop_other_voices {
+            sqlx::query(
+                "DELETE FROM audio_queue WHERE lesson_id = ? AND voice <> ? AND state = 'queued'",
+            )
+            .bind(&lesson)
+            .bind(voice)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        }
         for request in requests {
             // A failed entry starts over only when the lesson is opened.
             if front {
@@ -92,6 +96,28 @@ impl AudioQueue for SqliteAudioQueue {
             .map_err(storage)?;
         }
         tx.commit().await.map_err(storage)
+    }
+}
+
+#[async_trait]
+impl AudioQueue for SqliteAudioQueue {
+    async fn enqueue(
+        &self,
+        lesson: LessonId,
+        voice: &str,
+        requests: &[AudioRequest],
+        front: bool,
+    ) -> Result<(), RepositoryError> {
+        self.enqueue_in(lesson, voice, requests, front, true).await
+    }
+
+    async fn enqueue_fallback(
+        &self,
+        lesson: LessonId,
+        voice: &str,
+        requests: &[AudioRequest],
+    ) -> Result<(), RepositoryError> {
+        self.enqueue_in(lesson, voice, requests, true, false).await
     }
 
     async fn claim_next(&self) -> Result<Option<QueuedAudio>, RepositoryError> {
@@ -318,6 +344,35 @@ mod tests {
         assert_eq!(q.states(lesson(1), "b").await.unwrap().len(), 2);
         // Another lesson is not about this request.
         assert_eq!(q.states(lesson(2), "a").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_fallback_goes_first_and_keeps_the_other_voices_waiting() {
+        let q = queue().await;
+        let two = [req(lesson(1), "x"), req(lesson(1), "y")];
+        q.enqueue(lesson(1), "a", &two, false).await.unwrap();
+        q.enqueue(lesson(2), "b", &[req(lesson(2), "z")], false)
+            .await
+            .unwrap();
+        let running = q.claim_next().await.unwrap().unwrap();
+        q.record_failure(running.entry, 1).await.unwrap();
+
+        let mut local = req(lesson(1), "x");
+        local.voice = "b".into();
+        q.enqueue_fallback(lesson(1), "b", &[local]).await.unwrap();
+        // "y" of voice "a" still waits; "x" is failed in "a" and queued in "b".
+        let a = q.states(lesson(1), "a").await.unwrap();
+        assert_eq!(a["x"], BlockAudioState::Failed);
+        assert_eq!(a["y"], BlockAudioState::Queued);
+        assert_eq!(
+            q.states(lesson(1), "b").await.unwrap()["x"],
+            BlockAudioState::Queued
+        );
+        assert_eq!(
+            drain(&q).await,
+            pairs(&[(1, "x"), (1, "y"), (2, "z")]),
+            "the fallback is ahead of the line, the old entries keep their order"
+        );
     }
 
     #[tokio::test]
