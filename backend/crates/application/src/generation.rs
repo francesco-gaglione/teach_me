@@ -34,7 +34,9 @@ use crate::lesson_context::{
     lesson_links_section, lessons_section, planner_resources_section, records_section,
     usable_sources,
 };
-use crate::lesson_plan::{PlanDocument, PlanFacts, ValidPlan, is_empty_skeleton, validate_plan};
+use crate::lesson_plan::{
+    PlanDocument, PlanFacts, PlanSection, ValidPlan, is_empty_skeleton, validate_plan,
+};
 use crate::prompts::{
     DocumentsSection, LessonPrompts, RolePrompts, render_template_in, render_with_documents,
 };
@@ -1365,7 +1367,16 @@ fn plan_documents(documents: &[DocumentView]) -> Vec<PlanDocument> {
             Some(PlanDocument {
                 document_id: v.document.id.as_uuid(),
                 resource_id: v.document.resource_id?.as_uuid(),
-                section_ids: v.sections.iter().map(|s| s.id.clone()).collect(),
+                sections: v
+                    .sections
+                    .iter()
+                    .map(|s| PlanSection {
+                        id: s.id.clone(),
+                        level: u32::from(s.level),
+                        page_start: s.page_start,
+                        page_end: s.page_end,
+                    })
+                    .collect(),
             })
         })
         .collect()

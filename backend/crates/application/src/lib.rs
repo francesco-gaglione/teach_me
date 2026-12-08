@@ -151,7 +151,9 @@ pub use jobs::{
     Heartbeat, JobContext, JobFailure, JobHandler, JobRunner, JobService, JobSettings, JobSweep,
     RUNNER_HEARTBEAT, Recovery,
 };
-pub use lesson_plan::{PlanDocument, PlanFacts, ValidPlan, validate_plan};
+pub use lesson_plan::{
+    MAX_PLAN_PAGES, PlanDocument, PlanFacts, PlanSection, ValidPlan, validate_plan,
+};
 pub use lessons::{CompletionView, InProgressItem, LessonItem, LessonService, LessonView};
 pub use llm_keys::{KeyError, KeyScopedLlm, LlmKeys, key_context, with_key};
 pub use mission::MissionService;
