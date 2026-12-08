@@ -86,6 +86,9 @@ pub enum ApiError {
     /// 400 `invalid_language` (`stt.md` §3.2).
     #[error("invalid language")]
     InvalidLanguage,
+    /// 400 `invalid_engine` (`stt.md` §3.2).
+    #[error("invalid engine")]
+    InvalidEngine,
     /// 503 `stt_unavailable`: dictation is off or its engine failed.
     #[error("speech-to-text unavailable")]
     SttUnavailable,
@@ -321,9 +324,11 @@ impl ApiError {
     #[must_use]
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::BadRequest(_) | Self::InvalidId | Self::InvalidAudio | Self::InvalidLanguage => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::BadRequest(_)
+            | Self::InvalidId
+            | Self::InvalidAudio
+            | Self::InvalidLanguage
+            | Self::InvalidEngine => StatusCode::BAD_REQUEST,
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -372,6 +377,7 @@ impl ApiError {
             Self::NotImplemented => "not_implemented",
             Self::InvalidAudio => "invalid_audio",
             Self::InvalidLanguage => "invalid_language",
+            Self::InvalidEngine => "invalid_engine",
             Self::SttUnavailable => "stt_unavailable",
             Self::RangeNotSatisfiable(_) => "range_not_satisfiable",
         }
@@ -463,6 +469,10 @@ impl ApiError {
             Self::InvalidLanguage => (
                 "La lingua deve essere un codice ISO 639-1 di due lettere minuscole.",
                 "The language must be an ISO 639-1 code of two lowercase letters.",
+            ),
+            Self::InvalidEngine => (
+                "Il motore di dettatura non esiste o non è configurato.",
+                "The dictation engine is unknown or not configured.",
             ),
             Self::SttUnavailable => (
                 "La dettatura non è disponibile in questo momento.",

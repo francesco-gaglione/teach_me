@@ -19,16 +19,50 @@ val DictationTimeout = 150.seconds
 val DictationSilenceHint = 6.seconds
 val InsertedHighlight = 2.seconds
 
-/** `GET /stt` (stt.md section 2). [available] false means the feature is off: the app hides every microphone. */
+/** The engine id every server without the `engines` field implies (stt.md section 2.1, v1 servers). */
+const val LocalEngineId = "local"
+
+/** The id of the ElevenLabs cloud engine (stt.md section 2.1); the app names it, any other external id is shown as is. */
+const val ElevenLabsEngineId = "elevenlabs"
+
+/** One entry of `engines` (stt.md section 2.1). [external] is true when the audio leaves the home server. */
+data class SttEngine(
+    val id: String,
+    val external: Boolean,
+)
+
+/**
+ * `GET /stt` (stt.md section 2). [available] false means the feature is off: the app hides every microphone.
+ * [engines] are the configured engines; a server that predates engines is read as the single non-external `local`
+ * (the defaults). [defaultEngine] is the id the server uses when a request names none; null when none is configured.
+ */
 data class SttCapability(
     val available: Boolean,
     val maxSeconds: Int = DictationMaxSeconds,
-)
+    val engines: List<SttEngine> = if (available) listOf(SttEngine(LocalEngineId, external = false)) else emptyList(),
+    val defaultEngine: String? = if (available) engines.firstOrNull()?.id else null,
+) {
+    /** True when the audio can be transcribed on the home server (a failed external engine falls back to it). */
+    val hasLocalFallback: Boolean get() = engines.any { it.id == LocalEngineId }
 
-/** `POST /stt/transcriptions` answer. [text] is empty when no speech was found; [language] may be null. */
+    /** [choice] when it is still one of [engines], else null (a stale or absent choice counts as no choice, stt.md section 5). */
+    fun validChoice(choice: String?): String? = choice?.takeIf { id -> engines.any { it.id == id } }
+
+    /** The engine that will transcribe: the valid [choice], else [defaultEngine]; null when neither is in [engines]. */
+    fun effectiveEngine(choice: String?): SttEngine? {
+        val id = validChoice(choice) ?: defaultEngine
+        return engines.firstOrNull { it.id == id }
+    }
+}
+
+/**
+ * `POST /stt/transcriptions` answer. [text] is empty when no speech was found; [language] may be null. [engine] is the
+ * engine that really produced the text (it is `local` after a fallback); null for servers that do not say.
+ */
 data class SttTranscript(
     val text: String,
     val language: String?,
+    val engine: String? = null,
 )
 
 /** Speech to text on the home server (docs/contracts/stt.md). */
@@ -39,10 +73,14 @@ interface SttRepository {
     /** Asks `GET /stt` and keeps the answer in [capability]. On failure the last known value stays. */
     suspend fun refreshCapability(): ApiResult<SttCapability>
 
-    /** Uploads one WAV recording. [language] is an ISO 639-1 code, or null for automatic detection. */
+    /**
+     * Uploads one WAV recording. [language] is an ISO 639-1 code, or null for automatic detection. [engine] is sent
+     * as `engine` only when not null: the caller passes the user's explicit, still valid choice (stt.md section 5).
+     */
     suspend fun transcribe(
         wav: ByteArray,
         language: String?,
+        engine: String?,
     ): ApiResult<SttTranscript>
 }
 
@@ -64,6 +102,9 @@ enum class SttError(
 
     /** 400: the language is not two lowercase letters. */
     InvalidLanguage("invalid_language"),
+
+    /** 400: the `engine` is unknown or no longer configured (the stored choice is stale). */
+    InvalidEngine("invalid_engine"),
 }
 
 /** The speech-to-text error this failure carries, or null for any other failure. */
@@ -99,12 +140,18 @@ interface DictationPreferences {
 
     val language: Flow<DictationLanguage>
 
+    /** The engine id the user chose on this device; null when there is no choice (the server default applies). */
+    val engine: Flow<String?>
+
     /** True once the in-context explanation before the first system permission dialog has been accepted. */
     val introSeen: Flow<Boolean>
 
     suspend fun setEnabled(enabled: Boolean)
 
     suspend fun setLanguage(language: DictationLanguage)
+
+    /** Stores the chosen engine [id]; null removes the choice. */
+    suspend fun setEngine(id: String?)
 
     suspend fun setIntroSeen()
 

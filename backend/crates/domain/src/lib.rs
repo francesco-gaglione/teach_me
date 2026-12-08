@@ -137,7 +137,7 @@ pub use skill::{
     BranchDraft, BranchStatus, Skill, SkillBranch, SkillDraft, SkillKey, SkillLevel, SkillStatus,
     SkillStructure, SkillTree, TargetLevel, weakest_per_branch,
 };
-pub use stt::{MAX_DICTATION_SECONDS, TranscribeError, Transcription};
+pub use stt::{MAX_DICTATION_SECONDS, SttEngineId, TranscribeError, Transcription};
 pub use surprise::{SURPRISE_GAP, chat_surprise_due, surprise_candidate, surprise_probe};
 pub use topic::{
     CheckVia, SkillsStamps, SkillsState, StateChange, Topic, TopicCursor, TopicMode,

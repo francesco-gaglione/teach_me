@@ -5,6 +5,7 @@ import com.teachme.core.model.ApiResult
 import com.teachme.core.model.BackendSettings
 import com.teachme.core.model.DictationTimeout
 import com.teachme.core.model.SettingsRepository
+import com.teachme.core.model.SttEngine
 import com.teachme.core.model.SttError
 import com.teachme.core.model.UnreachableReason
 import com.teachme.core.model.sttError
@@ -71,7 +72,12 @@ class KtorSttApiTest {
         status: HttpStatusCode,
     ): ApiFailure {
         val result =
-            runBlocking { api("""{"error":{"code":"$code","message":"x"}}""", status).transcribe(byteArrayOf(1), null) }
+            runBlocking {
+                api(
+                    """{"error":{"code":"$code","message":"x"}}""",
+                    status,
+                ).transcribe(byteArrayOf(1), null, null)
+            }
         return (result as ApiResult.Failure).failure
     }
 
@@ -100,7 +106,7 @@ class KtorSttApiTest {
                     AppVersion("0.1.0"),
                 )
             KtorSttApi(client).getCapability()
-            KtorSttApi(client).transcribe(byteArrayOf(1), null)
+            KtorSttApi(client).transcribe(byteArrayOf(1), null, null)
             assertEquals(30_000L, timeouts[0])
             assertEquals(DictationTimeout.inWholeMilliseconds, timeouts[1])
             assertEquals(150_000L, timeouts[1])
@@ -118,7 +124,7 @@ class KtorSttApiTest {
         runBlocking {
             val seen = mutableListOf<Seen>()
             val wav = byteArrayOf(82, 73, 70, 70, 1, 2, 3)
-            val result = api("""{"text":"Ciao a tutti","language":"it"}""", seen = seen).transcribe(wav, "it")
+            val result = api("""{"text":"Ciao a tutti","language":"it"}""", seen = seen).transcribe(wav, "it", null)
             val request = seen.single()
             assertEquals("POST /api/v1/stt/transcriptions?language=it Bearer secret-token", request.line)
             assertEquals("audio/wav", request.contentType)
@@ -132,7 +138,7 @@ class KtorSttApiTest {
     fun transcribeWithoutLanguageSendsNoQuery() =
         runBlocking {
             val seen = mutableListOf<Seen>()
-            val result = api("""{"text":"","language":null}""", seen = seen).transcribe(byteArrayOf(1), null)
+            val result = api("""{"text":"","language":null}""", seen = seen).transcribe(byteArrayOf(1), null, null)
             assertEquals("POST /api/v1/stt/transcriptions? Bearer secret-token", seen.single().line)
             assertEquals("", (result as ApiResult.Success).value.text)
         }
@@ -172,7 +178,7 @@ class KtorSttApiTest {
         runBlocking {
             val client =
                 createBackendHttpClient(MockEngine { throw IOException("down") }, FakeSettings(), AppVersion("0.1.0"))
-            val result = KtorSttApi(client).transcribe(byteArrayOf(1), null)
+            val result = KtorSttApi(client).transcribe(byteArrayOf(1), null, null)
             assertEquals(ApiFailure.Network(UnreachableReason.Other), (result as ApiResult.Failure).failure)
         }
 
@@ -185,7 +191,71 @@ class KtorSttApiTest {
                     FakeSettings(),
                     AppVersion("0.1.0"),
                 )
-            val result = KtorSttApi(client).transcribe(byteArrayOf(1), null)
+            val result = KtorSttApi(client).transcribe(byteArrayOf(1), null, null)
             assertEquals(ApiFailure.Network(UnreachableReason.Timeout), (result as ApiResult.Failure).failure)
         }
+
+    @Test
+    fun capabilityWithEnginesIsParsed() =
+        runBlocking {
+            val body =
+                """{"available":true,"max_seconds":120,"engines":[{"id":"local","external":false},""" +
+                    """{"id":"elevenlabs","external":true}],"default_engine":"elevenlabs"}"""
+            val capability = (api(body).getCapability() as ApiResult.Success).value
+            assertEquals(listOf(SttEngine("local", false), SttEngine("elevenlabs", true)), capability.engines)
+            assertEquals("elevenlabs", capability.defaultEngine)
+        }
+
+    @Test
+    fun anOldServerIsASingleLocalEngine() =
+        runBlocking {
+            val capability =
+                (
+                    api(
+                        """{"available":true,"max_seconds":120}""",
+                    ).getCapability() as ApiResult.Success
+                ).value
+            assertEquals(listOf(SttEngine("local", false)), capability.engines)
+            assertEquals("local", capability.defaultEngine)
+            assertTrue(capability.hasLocalFallback)
+        }
+
+    @Test
+    fun anUnavailableServerHasNoEngines() =
+        runBlocking {
+            val body = """{"available":false,"max_seconds":120,"engines":[],"default_engine":null}"""
+            val capability = (api(body).getCapability() as ApiResult.Success).value
+            assertTrue(capability.engines.isEmpty())
+            assertNull(capability.defaultEngine)
+            val old = (api("""{"available":false}""").getCapability() as ApiResult.Success).value
+            assertTrue(old.engines.isEmpty())
+            assertNull(old.defaultEngine)
+        }
+
+    @Test
+    fun transcribeSendsTheEngineOnlyWhenGiven() =
+        runBlocking {
+            val seen = mutableListOf<Seen>()
+            val answer = """{"text":"x","language":"it","engine":"local"}"""
+            val result = api(answer, seen = seen).transcribe(byteArrayOf(1), "it", "local")
+            assertEquals(
+                "POST /api/v1/stt/transcriptions?language=it&engine=local Bearer secret-token",
+                seen.single().line,
+            )
+            assertEquals("local", (result as ApiResult.Success).value.engine)
+            seen.clear()
+            api(answer, seen = seen).transcribe(byteArrayOf(1), null, null)
+            assertEquals("POST /api/v1/stt/transcriptions? Bearer secret-token", seen.single().line)
+        }
+
+    @Test
+    fun theResponseEngineIsNullForOldServers() =
+        runBlocking {
+            val result = api("""{"text":"x","language":null}""").transcribe(byteArrayOf(1), null, null)
+            assertNull((result as ApiResult.Success).value.engine)
+        }
+
+    @Test
+    fun invalidEngineIsTyped() =
+        assertEquals(SttError.InvalidEngine, failureOf("invalid_engine", HttpStatusCode.BadRequest).sttError)
 }

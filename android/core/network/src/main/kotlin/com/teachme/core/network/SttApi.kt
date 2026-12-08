@@ -3,7 +3,9 @@ package com.teachme.core.network
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.DictationMaxSeconds
 import com.teachme.core.model.DictationTimeout
+import com.teachme.core.model.LocalEngineId
 import com.teachme.core.model.SttCapability
+import com.teachme.core.model.SttEngine
 import com.teachme.core.model.SttTranscript
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -21,25 +23,38 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Serializable
+internal data class SttEngineDto(
+    val id: String,
+    val external: Boolean = false,
+)
+
+@Serializable
 internal data class SttCapabilityDto(
     val available: Boolean = false,
     @SerialName("max_seconds") val maxSeconds: Int = DictationMaxSeconds,
+    val engines: List<SttEngineDto>? = null,
+    @SerialName("default_engine") val defaultEngine: String? = null,
 )
 
 @Serializable
 internal data class SttTranscriptDto(
     val text: String = "",
     val language: String? = null,
+    val engine: String? = null,
 )
 
 /** Raw endpoints of `docs/contracts/stt.md` sections 2 and 3. */
 interface SttApi {
     suspend fun getCapability(): ApiResult<SttCapability>
 
-    /** [wav] is the whole WAV file (16 kHz mono PCM16); [language] an ISO 639-1 code or null for automatic detection. */
+    /**
+     * [wav] is the whole WAV file (16 kHz mono PCM16); [language] an ISO 639-1 code or null for automatic detection;
+     * [engine] an `id` of `engines`, or null to let the server use its default (no `engine` in the query).
+     */
     suspend fun transcribe(
         wav: ByteArray,
         language: String?,
+        engine: String?,
     ): ApiResult<SttTranscript>
 }
 
@@ -52,17 +67,24 @@ class KtorSttApi
         override suspend fun getCapability(): ApiResult<SttCapability> =
             apiCall({ client.get { url { path("api", "v1", "stt") } } }) {
                 val dto = it.body<SttCapabilityDto>()
-                SttCapability(dto.available, dto.maxSeconds)
+                // A server without `engines` (stt.md v1) has the one local engine, when it is available at all.
+                val engines =
+                    dto.engines?.map { e -> SttEngine(e.id, e.external) }
+                        ?: if (dto.available) listOf(SttEngine(LocalEngineId, external = false)) else emptyList()
+                val default = dto.defaultEngine ?: engines.firstOrNull()?.id.takeIf { dto.available }
+                SttCapability(dto.available, dto.maxSeconds, engines, default)
             }
 
         override suspend fun transcribe(
             wav: ByteArray,
             language: String?,
+            engine: String?,
         ): ApiResult<SttTranscript> =
             apiCall({
                 client.post {
                     url { path("api", "v1", "stt", "transcriptions") }
                     if (language != null) parameter("language", language)
+                    if (engine != null) parameter("engine", engine)
                     contentType(ContentType("audio", "wav"))
                     setBody(wav)
                     // CPU transcription of a long recording outlasts the 30 s REST default.
@@ -75,6 +97,6 @@ class KtorSttApi
                 }
             }) {
                 val dto = it.body<SttTranscriptDto>()
-                SttTranscript(dto.text, dto.language)
+                SttTranscript(dto.text, dto.language, dto.engine)
             }
     }

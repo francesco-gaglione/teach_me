@@ -45,6 +45,19 @@ internal class DictationPreferencesTest : DataStoreTest() {
         }
 
     @Test
+    fun `the engine choice is empty by default, persists and can be removed`() =
+        runTest {
+            val prefs = DataStoreDictationPreferences(store("settings"))
+            assertEquals(null, prefs.engine.first())
+            prefs.setEngine("local")
+            killProcess()
+            val again = DataStoreDictationPreferences(store("settings"))
+            assertEquals("local", again.engine.first())
+            again.setEngine(null)
+            assertEquals(null, again.engine.first())
+        }
+
+    @Test
     fun `the meter reads silence as zero and a full scale tone as one`() {
         assertEquals(0f, levelOf(ByteArray(3200), 3200), 0f)
         val loud = ByteArray(3200)

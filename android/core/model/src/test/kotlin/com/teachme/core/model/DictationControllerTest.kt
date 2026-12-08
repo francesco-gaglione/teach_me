@@ -58,6 +58,7 @@ private class FakeSttRepository : SttRepository {
     var capabilityAfterRefresh: SttCapability? = SttCapability(true)
     var refreshes = 0
     val uploads = mutableListOf<Pair<ByteArray, String?>>()
+    val engines = mutableListOf<String?>()
     var answer: suspend () -> ApiResult<SttTranscript> = { ApiResult.Success(SttTranscript("ciao", "it")) }
 
     override suspend fun refreshCapability(): ApiResult<SttCapability> {
@@ -69,8 +70,10 @@ private class FakeSttRepository : SttRepository {
     override suspend fun transcribe(
         wav: ByteArray,
         language: String?,
+        engine: String?,
     ): ApiResult<SttTranscript> {
         uploads += wav to language
+        engines += engine
         return answer()
     }
 }
@@ -80,6 +83,8 @@ private class FakeDictationPrefs : DictationPreferences {
     val languageState = MutableStateFlow(DictationLanguage.Automatic)
     override val enabled: StateFlow<Boolean> = enabledState
     override val language: StateFlow<DictationLanguage> = languageState
+    val engineState = MutableStateFlow<String?>(null)
+    override val engine: StateFlow<String?> = engineState
     override val introSeen = MutableStateFlow(false)
     override val permissionRequested = MutableStateFlow(false)
 
@@ -89,6 +94,10 @@ private class FakeDictationPrefs : DictationPreferences {
 
     override suspend fun setLanguage(language: DictationLanguage) {
         languageState.value = language
+    }
+
+    override suspend fun setEngine(id: String?) {
+        engineState.value = id
     }
 
     override suspend fun setIntroSeen() {
@@ -666,5 +675,65 @@ class DictationControllerTest {
             detachedResult(c, gate)
             c.startField("other")
             assertEquals("other", (c.state.value as DictationState.Recording).fieldId)
+        }
+
+    private fun twoEngines() =
+        SttCapability(true, 120, listOf(SttEngine("local", false), SttEngine("elevenlabs", true)), "elevenlabs")
+
+    @Test
+    fun `no engine is sent without an explicit choice`() =
+        runTest {
+            stt.capability.value = twoEngines()
+            val c = controller()
+            c.startField()
+            c.stop()
+            advanceUntilIdle()
+            assertEquals(listOf<String?>(null), stt.engines)
+        }
+
+    @Test
+    fun `a valid choice is sent and a stale one is not`() =
+        runTest {
+            stt.capability.value = twoEngines()
+            prefs.engineState.value = "local"
+            val c = controller()
+            c.startField()
+            c.stop()
+            advanceUntilIdle()
+            prefs.engineState.value = "gone"
+            c.startField()
+            c.stop()
+            advanceUntilIdle()
+            assertEquals(listOf<String?>("local", null), stt.engines)
+        }
+
+    @Test
+    fun `invalid_engine refreshes the capability and allows a retry`() =
+        runTest {
+            stt.capability.value = twoEngines()
+            prefs.engineState.value = "local"
+            stt.answer = {
+                ApiResult.Failure(
+                    ApiFailure.Unexpected(400, ApiError("invalid_engine", "x")),
+                )
+            }
+            val c = controller()
+            c.startField()
+            c.stop()
+            advanceUntilIdle()
+            assertEquals(1, stt.refreshes)
+            assertEquals(DictationState.Error("chat", DictationErrorKind.Other, canRetry = true), c.state.value)
+        }
+
+    @Test
+    fun `a stored choice is sent even when the capability is unknown`() =
+        runTest {
+            stt.capability.value = null
+            prefs.engineState.value = "local"
+            val c = controller()
+            c.startField()
+            c.stop()
+            advanceUntilIdle()
+            assertEquals(listOf<String?>("local"), stt.engines)
         }
 }

@@ -158,12 +158,15 @@ fun ProvideDictation(
     val scope = rememberCoroutineScope()
     val introSeen by preferences.introSeen.collectAsStateWithLifecycle(false)
     val requested by preferences.permissionRequested.collectAsStateWithLifecycle(false)
+    val engine by controller.effectiveEngine.collectAsStateWithLifecycle()
     val permission =
         rememberMicrophonePermission(
             introSeen,
             requested,
             onRequested = { scope.launch { preferences.setPermissionRequested() } },
-        ) { scope.launch { preferences.setIntroSeen() } }
+            onIntroAccepted = { scope.launch { preferences.setIntroSeen() } },
+            effectiveEngine = engine,
+        )
     val host = remember(controller, permission) { ControllerDictationHost(controller, permission) }
     // A rotation loses the pending permission callbacks: never stay in "requesting" with no dialog on screen.
     LaunchedEffect(host) { if (!permission.hasDialog) controller.permissionDenied() }

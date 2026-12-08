@@ -131,7 +131,7 @@ pub use completion::RunLessonCompletion;
 pub use component_requests::ComponentRequestService;
 pub use diagnostic::{Completed, DiagnosticPlacement};
 pub use dictation::{
-    Dictated, DictationAvailability, DictationError, DictationService, is_language_code,
+    Dictated, DictationAvailability, DictationError, DictationService, SttEngines, is_language_code,
 };
 pub use document_context::DocumentSource;
 pub use documents::{DocumentService, ImportDocument, NewUpload};

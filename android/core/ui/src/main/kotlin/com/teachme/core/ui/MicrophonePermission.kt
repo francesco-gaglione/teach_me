@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.teachme.core.designsystem.components.TeachConfirmDialog
+import com.teachme.core.model.ElevenLabsEngineId
+import com.teachme.core.model.SttEngine
 
 /** Where the microphone permission flow stands (dictation.md section 8). */
 internal enum class MicDialog { None, Intro, Rationale, Blocked }
@@ -138,6 +140,7 @@ fun rememberMicrophonePermission(
     permissionRequested: Boolean,
     onRequested: () -> Unit,
     onIntroAccepted: () -> Unit,
+    effectiveEngine: SttEngine? = null,
 ): MicrophonePermission {
     val context = LocalContext.current
     val currentIntroSeen by rememberUpdatedState(introSeen)
@@ -161,15 +164,7 @@ fun rememberMicrophonePermission(
     holder = permission
     when (permission.dialog) {
         MicDialog.None -> Unit
-        MicDialog.Intro ->
-            TeachConfirmDialog(
-                title = stringResource(R.string.mic_intro_title),
-                body = stringResource(R.string.mic_intro_body),
-                confirmLabel = stringResource(R.string.mic_intro_continue),
-                dismissLabel = stringResource(R.string.mic_intro_not_now),
-                onConfirm = permission::continueIntro,
-                onDismiss = permission::dismiss,
-            )
+        MicDialog.Intro -> MicIntroDialog(effectiveEngine, permission::continueIntro, permission::dismiss)
         MicDialog.Rationale ->
             TeachConfirmDialog(
                 title = stringResource(R.string.mic_rationale_title),
@@ -190,6 +185,29 @@ fun rememberMicrophonePermission(
             )
     }
     return permission
+}
+
+/** The first-use dialog; the body changes when the audio leaves the home server (dictation.md section 8). */
+@Composable
+fun MicIntroDialog(
+    effectiveEngine: SttEngine?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val body =
+        when {
+            effectiveEngine?.external != true -> R.string.mic_intro_body
+            effectiveEngine.id == ElevenLabsEngineId -> R.string.mic_intro_body_elevenlabs
+            else -> R.string.mic_intro_body_external
+        }
+    TeachConfirmDialog(
+        title = stringResource(R.string.mic_intro_title),
+        body = stringResource(body),
+        confirmLabel = stringResource(R.string.mic_intro_continue),
+        dismissLabel = stringResource(R.string.mic_intro_not_now),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 private fun Context.findActivity(): Activity? {

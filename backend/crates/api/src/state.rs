@@ -11,13 +11,13 @@ use application::{
     NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts, ResourceService,
     ReviewService, RunAssessmentPreparation, RunLessonCompletion, RunResearch, RunSkillBackfill,
     RunSkillDecomposition, RunTutorGrading, SessionExamTools, SkillDecomposer, SkillEvidence,
-    SkillService, SlotGrading, StepStarter, StrokeService, SurpriseChecks, TopicService,
-    TutorGradingSettings, TutorPrompts, TutorSessionService,
+    SkillService, SlotGrading, StepStarter, StrokeService, SttEngines, SurpriseChecks,
+    TopicService, TutorGradingSettings, TutorPrompts, TutorSessionService,
 };
 use domain::llm::LlmProvider;
 use domain::{
     ClipStore, Clock, DocumentFiles, IdGenerator, JobKind, PasswordHasher, PdfError,
-    PdfTextExtractor, SecretCipher, SpeechSynthesizer, SpeechTranscriber, TokenIssuer,
+    PdfTextExtractor, SecretCipher, SpeechSynthesizer, SpeechTranscriber, SttEngineId, TokenIssuer,
 };
 use infrastructure::sqlite::Pool;
 use infrastructure::{
@@ -243,14 +243,27 @@ impl AppState {
         )
     }
 
-    /// Turns dictation on with `stt` (off without one, the default) and
-    /// reports it in `GET /ready`. The binary calls it when `TEACH_ME_STT_URL`
-    /// is set; it is a step of its own so the many constructors need no new
-    /// parameter for an optional feature.
+    /// Turns dictation on with the local engine only (off without one) and
+    /// reports it in `GET /ready`: the shortcut of [`Self::with_stt_engines`].
     #[must_use]
-    pub fn with_stt(mut self, stt: Option<Arc<dyn SpeechTranscriber>>) -> Self {
-        self.ready = Arc::new(self.ready.with_stt(stt.clone()));
-        self.dictation = Arc::new(application::DictationService::new(stt));
+    pub fn with_stt(self, stt: Option<Arc<dyn SpeechTranscriber>>) -> Self {
+        self.with_stt_engines(
+            SttEngines {
+                local: stt,
+                elevenlabs: None,
+            },
+            SttEngineId::Local,
+        )
+    }
+
+    /// Turns dictation on with the configured engines (off with none) and
+    /// reports them in `GET /ready`. `preferred` is `TEACH_ME_STT_PROVIDER`.
+    /// A step of its own so the many constructors need no new parameter for an
+    /// optional feature.
+    #[must_use]
+    pub fn with_stt_engines(mut self, engines: SttEngines, preferred: SttEngineId) -> Self {
+        self.ready = Arc::new(self.ready.with_stt(&engines));
+        self.dictation = Arc::new(application::DictationService::new(engines, preferred));
         self
     }
 
@@ -700,7 +713,10 @@ impl AppState {
             component_requests,
             documents,
             read_aloud,
-            dictation: Arc::new(application::DictationService::new(None)),
+            dictation: Arc::new(application::DictationService::new(
+                SttEngines::default(),
+                SttEngineId::Local,
+            )),
             audio,
             audio_worker,
             ready,

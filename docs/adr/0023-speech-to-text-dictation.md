@@ -1,6 +1,8 @@
 # ADR 0023 — Speech-to-text dictation
 
-- Status: accepted
+> Amended by [ADR 0024](0024-external-speech-to-text-engine.md) (2026-12-08): the optional ElevenLabs engine changes the Problem, Decision §1, §2 and §6.
+
+- Status: accepted, amended by ADR 0024
 - Date: 2026-12-07
 - Context: GitHub issue #10. Contract: `docs/contracts/stt.md`.
 

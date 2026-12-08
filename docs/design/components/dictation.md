@@ -10,7 +10,7 @@
 - **One thing at a time (Sweller).** While recording, the interface says only what matters: that it is recording, for how long, and how to stop or discard. No sounds, no animation that pulls the eye, no new dialogs once the permission is granted.
 - **Quiet when idle.** One icon, `inkSoft`, 48 dp. No label, no badge, no tooltip pop-up (long-press shows the name). A control that is always shouting is noise (coherence, Mayer).
 - **Errors are never the learner's fault and never lose work** (feedback principle): the recording is kept for a retry, the typed text is untouched, the wording is calm (`warning`/`info`, never `danger`).
-- **Privacy is said in plain words once**, at first use (§8) and in Settings (§11): the audio goes to the home server.
+- **Privacy is said in plain words once**, at first use (§8) and in Settings (§11): the audio goes to the home server, or to ElevenLabs when that is the effective engine (§11.1).
 
 ## 1. The control: `DictationButton`
 
@@ -148,6 +148,7 @@ All notices use the `StatusPanel` compact form (icon + one body, no title), dire
 1. **First tap ever on any mic** (flag per device, saved locally): in-context dialog before the system prompt, `ConfirmDialog` family (§8 of base-components, 360/480 dp, focus on «Non ora»):
    - Title: «Scrivere con la voce»
    - Body: «Per trasformare la tua voce in testo, l'app registra l'audio dal microfono e lo invia al tuo server di casa. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. L'audio non viene conservato dopo la trascrizione.»
+   - **Effective engine external** (§11.1): body instead «Per trasformare la tua voce in testo, l'app registra l'audio dal microfono e lo invia a ElevenLabs, un servizio esterno, che può conservarlo secondo le proprie regole. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. Puoi cambiare motore in Impostazioni › Dettatura.» (no «non viene conservato»: it would be false). The flag is the same one; if the learner first used the local engine and later switches to the cloud, Settings §11.1 carries the notice, no second dialog.
    - Actions: «Non ora» (text) · «Continua» (primary) → system permission dialog. «Non ora» closes with no flag change (it will show again next time).
 2. **Denied once** (system says rationale should be shown): next tap shows a dialog «Serve il microfono» / «Senza il permesso per il microfono non posso registrare la tua voce. Puoi scrivere con la tastiera, come sempre.» / «Non ora» · «Consenti» (asks again).
 3. **Denied permanently** (system dialog no longer appears): tap shows «Microfono disattivato» / «Hai disattivato il permesso per il microfono. Per usare la dettatura, riattivalo nelle impostazioni di sistema.» / «Annulla» · «Apri impostazioni» (opens the app's system settings). On return nothing starts by itself: the learner taps the mic again. The icon stays `mic` (permission is not "unavailable"; a vanished control would be a mystery).
@@ -171,21 +172,24 @@ All notices use the `StatusPanel` compact form (icon + one body, no title), dire
 
 ## 11. Settings: group «Dettatura»
 
-Position in `settings.md`: **right after «Ascolto»** (or after «Notifiche» if «Ascolto» is hidden), before «Connessione». Header `ui.label` `inkSoft`, 24 dp above, 8 below, content in a static `Surface`. **Hidden entirely** when the server reports dictation unavailable (no empty section, no error); if the capability request fails for network reasons the last known value is kept, and with none the group is hidden. Values are **local to the device**.
+Position in `settings.md`: **right after «Ascolto»** (or after «Notifiche» if «Ascolto» is hidden), before «Connessione». Header `ui.label` `inkSoft`, 24 dp above, 8 below, content in a static `Surface`. **Hidden entirely** when the server reports dictation unavailable (no empty section, no error); if the capability request fails for network reasons the last known value is kept, and with none the group is hidden. Values are **local to the device**. Source of the engine list and default: `GET /stt` (`stt.md` §2.1, §5).
 
 ```
 Dettatura
 ┌──────────────────────────────────────────┐
 │ Dettatura vocale                [ ✓ ▮ ]  │ row 56 dp, ui.bodyL ink, Switch at the end
 │ Mostra il microfono nei campi di testo   │ ui.bodyS inkSoft
-│ libero. L'audio viene inviato al tuo     │
-│ server per essere trascritto.            │
+│ libero.                                  │
+│                                          │
+│ Motore                                   │ ui.label ink (switch on AND 2+ engines)
+│ ◉ Sul tuo server        Predefinito      │ single-choice rows 56 dp, like «Voce»
+│ ○ ElevenLabs (cloud)                     │
+│ ⓘ L'audio viene inviato al tuo server    │ engine notice, ui.bodyS inkSoft, live region
+│   per essere trascritto.                 │
 │                                          │
 │ Lingua                                   │ ui.label ink (only when the switch is on)
-│ ◉ Automatica                             │ single-choice rows 56 dp, like «Voce»
-│ ○ Italiano                               │
-│ ○ English                                │
-│ ○ Español   ○ Français   ○ Deutsch  ○ Português │
+│ ◉ Automatica                             │
+│ ○ Italiano   ○ English   ○ Español ...   │
 │ Con «Automatica» il server riconosce la  │ ui.bodyS inkSoft
 │ lingua da solo. Se parli poco o mischi   │
 │ le lingue, scegli quella che usi.        │
@@ -193,10 +197,31 @@ Dettatura
 └──────────────────────────────────────────┘
 ```
 
-- **Switch row**: the whole row is the target (`toggleable`, `Role.Switch`), 56 dp, label «Dettatura vocale». Switch: track 52 × 32 dp `full`; off = fill `surface`, border `border` 2 dp, thumb 16 dp `inkSoft`; on = fill `accent`, thumb 24 dp `onAccent` **with a `check` icon 16 dp inside the thumb** (not colour alone). `stateDescription` «Attiva» / «Disattivata». Saves on tap, default **on**. (If the design system already has a switch by the time of implementation, use it and drop this paragraph.)
-- Turning it off hides every mic at once (the next recomposition) and stops a recording in progress, discarding it. The language rows collapse (`fast`, instant with reduced motion). It never deletes anything else.
+Tablet landscape: the group sits in the settings column (max 560 dp), unchanged. No side-by-side layout: three short sections read top to bottom.
+
+- **Switch row**: the whole row is the target (`toggleable`, `Role.Switch`), 56 dp, label «Dettatura vocale». Switch: track 52 × 32 dp `full`; off = fill `surface`, border `border` 2 dp, thumb 16 dp `inkSoft`; on = fill `accent`, thumb 24 dp `onAccent` **with a `check` icon 16 dp inside the thumb** (not colour alone). `stateDescription` «Attiva» / «Disattivata». Saves on tap, default **on**. (If the design system already has a switch by the time of implementation, use it and drop this paragraph.) The supporting text no longer mentions where the audio goes: that is the engine notice's job (one source of truth).
+- Turning it off hides every mic at once (the next recomposition) and stops a recording in progress, discarding it. The engine and language sections collapse (`fast`, instant with reduced motion). It never deletes anything else.
+
+### 11.1 Engine («Motore»)
+
+- **Visibility**: only when `engines` has 2+ entries and the switch is on. With one engine there is nothing to choose: no row, but the notice (below) still shows if that single engine is external.
+- **Control**: single choice (`selectableGroup`, `Role.RadioButton`), same rows as «Lingua» (radio + `accentSoft` fill on the selected row). Order as the server list (`local`, then `elevenlabs`). Labels: `local` → «Sul tuo server»; `elevenlabs` → «ElevenLabs (cloud)». Any unknown future `id`: show the `id` itself, with «(cloud)» if `external`.
+- **Default before a choice**: the row whose `id` = `default_engine` is selected and carries a trailing tag «Predefinito» (`ui.label` `inkSoft`, text only, so the two rows stay equal in shape: no cue that one is "better"). The tag stays after the user chooses (it says what the server proposes, not what is selected).
+- **Tap**: selects at once and saves locally (no Save button, no dialog); every later upload sends `engine=<id>`. Tapping the row that is already effective by default still stores an explicit choice (so a later change of the server default does not silently move the learner to the cloud). There is no «reset to default» control (open item 7). Recording in progress is not affected (the engine is read when the upload starts).
+- **No confirmation dialog** when switching to the cloud. Reasoning: the learner is on the settings screen, deliberately choosing, and the notice appears on the same screen at the moment of the choice (contiguity); a modal for a reversible one-tap setting is friction without learning value and trains people to tap «OK» blindly. The same notice is also repeated where the audio is about to be recorded for the first time (§8), which is the moment that matters.
+- **Notice (below the rows, always visible when the effective engine is known)**: follows the **effective** engine (choice, or `default_engine` when no choice), so it is right even if the learner never opened the row. Icon `info` 16 dp + `ui.bodyS` `inkSoft` (never `warning`/red: this is information, not an error). Region `liveRegionPolite`; swap is instant, no animation.
+  - Effective engine `external: false`: «L'audio viene inviato al tuo server per essere trascritto.» (unchanged wording, stays true).
+  - Effective engine `external: true`: «L'audio viene inviato a ElevenLabs, un servizio esterno, per essere trascritto. ElevenLabs può conservarlo secondo le proprie regole. Se non risponde, la trascrizione passa al tuo server.»
+  - The fallback sentence appears only if `local` is in `engines` (fallback exists only then).
+  - Use the engine name, not a generic «cloud», in the copy: for an unknown future external `id` use «un servizio esterno» without a name.
+- **Stored engine no longer in the list** (removed on the server): treat as no choice (`stt.md` §5): the `default_engine` row shows selected with «Predefinito», the stale value is dropped silently on next write, no error, no toast. The notice follows the new effective engine, so the learner sees where the audio goes now. If only one engine remains, the row disappears per the visibility rule.
+- **Capability refresh**: engines and default are re-read with the capability (login, app start, opening Settings); on network failure keep the last known list.
+- **Accessibility**: group label «Motore» (heading). Row announced «Sul tuo server, predefinito, selezionata, 1 di 2» / «ElevenLabs, servizio esterno nel cloud, non selezionata, 2 di 2» (`contentDescription` for the cloud row says «servizio esterno» so the privacy meaning is not lost to «cloud» alone). The notice is a separate focusable text after the rows (`info` icon decorative); on engine change it is announced by the live region («L'audio viene inviato a ElevenLabs…»). Targets 56 dp, state not by colour alone (radio + fill + tag text).
+
+### 11.2 Language
+
 - **Language**: single choice (`selectableGroup`, `Role.RadioButton`), radio + `accentSoft` fill on the selected row as in the voice list of `lesson-audio.md` §4. Default **Automatica**. Names in their own language so they are recognisable: Automatica · Italiano · English · Español · Français · Deutsch · Português. The code (or none for Automatica) is sent with each upload.
-- TalkBack order: heading → switch («Dettatura vocale, attiva») → note → «Lingua» heading → rows («Italiano, selezionata»).
+- TalkBack order: heading → switch («Dettatura vocale, attiva») → note → «Motore» heading → rows → notice → «Lingua» heading → rows («Italiano, selezionata»).
 - No «Prova» button and no test recording here: the first real use is the test.
 
 ## 12. Notes for android-dev
@@ -219,3 +244,4 @@ Nothing in lesson content depends on dictation, and nothing may mention it («di
 4. **TalkBack capture** of its own voice at start (§6): needs a device test.
 5. **Switch component**: none in `base-components.md`; §11 defines one.
 6. **`prediction` and follow-up turns**: decided: they reuse the open-answer field and get the mic.
+7. **Following the server default**: once the learner has tapped a row the choice is explicit and never follows the server default again; a «reset» is not offered to keep the group light. Revisit if the server default changes often.

@@ -32,6 +32,11 @@ services:
       TEACH_ME_TTS_URL: ${TEACH_ME_TTS_URL-http://tts:8080}
       # Same rule for dictation (ADR 0023): set TEACH_ME_STT_URL= (empty) in .env to switch it off.
       TEACH_ME_STT_URL: ${TEACH_ME_STT_URL-http://stt:8000}
+      # ElevenLabs engine (ADR 0024): the key comes from .env on the server, never from this file.
+      TEACH_ME_ELEVENLABS_API_KEY: ${TEACH_ME_ELEVENLABS_API_KEY:-}
+      TEACH_ME_ELEVENLABS_STT_MODEL: ${TEACH_ME_ELEVENLABS_STT_MODEL:-}
+      TEACH_ME_ELEVENLABS_URL: ${TEACH_ME_ELEVENLABS_URL:-}
+      TEACH_ME_STT_PROVIDER: ${TEACH_ME_STT_PROVIDER:-}
       # Traces to Jaeger over OTLP/HTTP. Same rule: set OTEL_EXPORTER_OTLP_ENDPOINT= (empty)
       # in .env to switch the export off.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
