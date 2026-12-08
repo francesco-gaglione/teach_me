@@ -160,6 +160,7 @@ fun SettingsRoute(
             DictationActions(
                 onEnabled = dictationViewModel::onEnabledChanged,
                 onLanguage = dictationViewModel::onLanguageSelected,
+                onEngine = dictationViewModel::onEngineSelected,
             ),
         listeningActions =
             ListeningActions(
