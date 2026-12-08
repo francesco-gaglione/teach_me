@@ -67,6 +67,7 @@ internal fun HttpResponse.toFailure(
         http == 429 && error?.code == "llm_budget_exceeded" ->
             ApiFailure.LlmBudgetExceeded(headers["Retry-After"]?.trim()?.toIntOrNull())
         http == 409 && error?.code == "storage_quota_exceeded" -> ApiFailure.StorageQuotaExceeded
+        http == 409 && error?.code == "session_preparing" -> ApiFailure.SessionPreparing
         http == 409 && error?.code == "llm_key_missing" -> ApiFailure.LlmKeyMissing
         http == 502 && error?.code == "llm_key_rejected" -> ApiFailure.LlmKeyRejected
         http == 502 && error?.code == "llm_credit_exhausted" -> ApiFailure.LlmCreditExhausted

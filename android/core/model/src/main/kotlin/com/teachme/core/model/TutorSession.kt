@@ -93,6 +93,8 @@ data class TutorSession(
     val openedFrom: SessionOpenedFrom,
     val status: TutorSessionStatus,
     val result: SessionResult?,
+    /** The `assessment_preparation` job of the session (v1.12); null when it never had one. Never changes. */
+    val preparationJobId: String? = null,
 ) {
     /**
      * True for the session of an exam the chat must show: a diagnostic or assessment still `preparing` or `active`.

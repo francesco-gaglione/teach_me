@@ -28,6 +28,7 @@ internal fun session(
     mode: TutorSessionMode = TutorSessionMode.Diagnostic,
     status: TutorSessionStatus = TutorSessionStatus.Active,
     kind: AssessmentKind? = null,
+    preparationJobId: String? = if (status == TutorSessionStatus.Preparing) "j1" else null,
 ) = TutorSession(
     id = id,
     topicId = "t1",
@@ -39,6 +40,7 @@ internal fun session(
     openedFrom = SessionOpenedFrom.NextStep,
     status = status,
     result = null,
+    preparationJobId = preparationJobId,
 )
 
 internal fun prepJob(
@@ -101,7 +103,14 @@ internal class FakeJobsRepository : LessonRepository {
     var retry: (String) -> ApiResult<TopicJob> = { ApiResult.Failure(ApiFailure.Network(UnreachableReason.Timeout)) }
     val retried = mutableListOf<String>()
 
-    override suspend fun listJobs(topicId: String) = list()
+    /** When set, a `listJobs` answer (read when the call starts) is held until it completes. */
+    var listGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    override suspend fun listJobs(topicId: String): ApiResult<List<TopicJob>> {
+        val snapshot = list()
+        listGate?.await()
+        return snapshot
+    }
 
     override suspend fun retryJob(
         topicId: String,

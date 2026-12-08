@@ -38,6 +38,7 @@ internal data class TutorSessionDto(
     @SerialName("opened_from") val openedFrom: String? = null,
     val status: String? = null,
     val result: SessionResultDto? = null,
+    @SerialName("preparation_job_id") val preparationJobId: String? = null,
 )
 
 @Serializable
@@ -56,6 +57,7 @@ internal fun TutorSessionDto.toModel() =
         branchKey = branchKey,
         openedFrom = SessionOpenedFrom.fromWire(openedFrom),
         status = TutorSessionStatus.fromWire(status),
+        preparationJobId = preparationJobId,
         result =
             result?.let { r ->
                 SessionResult(

@@ -74,6 +74,12 @@ sealed interface ApiFailure {
     /** HTTP 404 (`not_found`). */
     data object NotFound : ApiFailure
 
+    /**
+     * HTTP 409 `session_preparing`: a chat message was sent, or a failed assistant message retried, while the Topic's
+     * Tutor session is `preparing` (chat.md section 2). Nothing was stored; the session must be read again.
+     */
+    data object SessionPreparing : ApiFailure
+
     /** HTTP 409 `conflict`: the resource is in a state that does not allow the action (e.g. a turn is running). */
     data object Conflict : ApiFailure
 

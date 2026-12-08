@@ -575,4 +575,224 @@ class TutorSessionViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf(SessionOpenedFrom.Topic, SessionOpenedFrom.Topic), sessions.opened)
         }
+
+    private val activeFinal =
+        session("s2", TutorSessionMode.Assessment, TutorSessionStatus.Active, AssessmentKind.Final)
+
+    @Test
+    fun `a late job list without the session job id never replaces the job from job_updated`() =
+        runTest {
+            repo.list = { ApiResult.Success(page(emptyList())) }
+            // The list is served before the new job exists: it only knows an older, failed job.
+            jobs.list = { ApiResult.Success(listOf(prepJob(JobStatus.Failed, id = "old"))) }
+            val vm = entered(prepFinal)
+            vm.onStart()
+            advanceUntilIdle()
+            repo.push(ChatStreamSignal.Opened)
+            repo.push(ChatStreamSignal.Event(1, ChatEvent.JobUpdated(prepJob(JobStatus.Running, id = "j1"))))
+            advanceUntilIdle()
+            // A later list read still without the id changes nothing either.
+            vm.retryLoad()
+            advanceUntilIdle()
+            assertEquals(
+                "j1",
+                vm.state.value.preparationJob
+                    ?.id,
+            )
+            assertEquals(
+                ExamStatus.Preparing,
+                vm.state.value.exam!!
+                    .status,
+            )
+        }
+
+    @Test
+    fun `the preparation job is picked by the session preparation_job_id`() =
+        runTest {
+            jobs.list = {
+                ApiResult.Success(
+                    listOf(
+                        prepJob(JobStatus.Failed, id = "old"),
+                        prepJob(JobStatus.Failed, id = "j7", errorCode = "x"),
+                    ),
+                )
+            }
+            val vm =
+                entered(
+                    session("s3", TutorSessionMode.Assessment, TutorSessionStatus.Preparing, preparationJobId = "j7"),
+                )
+            assertEquals(
+                "j7",
+                vm.state.value.preparationJob
+                    ?.id,
+            )
+            jobs.retry = { ApiResult.Success(prepJob(JobStatus.Queued, id = "j7")) }
+            vm.retryPreparation()
+            advanceUntilIdle()
+            assertEquals(listOf("j7"), jobs.retried)
+        }
+
+    @Test
+    fun `job updates for another id are ignored and a session without a job id shows no job`() =
+        runTest {
+            repo.list = { ApiResult.Success(page(emptyList())) }
+            jobs.list = { ApiResult.Success(listOf(prepJob(JobStatus.Failed, id = "old"))) }
+            val vm = entered(prepFinal)
+            vm.onStart()
+            advanceUntilIdle()
+            repo.push(ChatStreamSignal.Opened)
+            repo.push(ChatStreamSignal.Event(1, ChatEvent.JobUpdated(prepJob(JobStatus.Failed, id = "other"))))
+            advanceUntilIdle()
+            assertNull(vm.state.value.preparationJob)
+            assertEquals(
+                ExamStatus.Preparing,
+                vm.state.value.exam!!
+                    .status,
+            )
+
+            val none =
+                entered(
+                    session("s4", TutorSessionMode.Assessment, TutorSessionStatus.Preparing, preparationJobId = null),
+                )
+            none.onStart()
+            advanceUntilIdle()
+            repo.push(ChatStreamSignal.Event(2, ChatEvent.JobUpdated(prepJob(JobStatus.Failed, id = "j1"))))
+            advanceUntilIdle()
+            assertNull(none.state.value.preparationJob)
+            none.retryPreparation()
+            advanceUntilIdle()
+            assertTrue(jobs.retried.isEmpty())
+        }
+
+    @Test
+    fun `session_preparing on send refreshes the session and disables the composer`() =
+        runTest {
+            val vm = entered(activeFinal)
+            assertFalse(
+                vm.state.value.exam!!
+                    .composerDisabled,
+            )
+            repo.send = { ApiResult.Failure(ApiFailure.SessionPreparing) }
+            sessions.current = { ApiResult.Success(prepFinal) }
+            val reads = sessions.currentCalls
+            vm.send("ciao")
+            advanceUntilIdle()
+            assertTrue(sessions.currentCalls > reads)
+            assertEquals(
+                TutorSessionStatus.Preparing,
+                vm.state.value.session
+                    ?.status,
+            )
+            assertTrue(
+                vm.state.value.exam!!
+                    .composerDisabled,
+            )
+            assertFalse(vm.state.value.sending)
+            assertNull(vm.state.value.sendError)
+            assertNull(vm.state.value.notice)
+        }
+
+    @Test
+    fun `session_preparing on retry refreshes the session with no failure toast`() =
+        runTest {
+            val failed =
+                msg("a2", status = com.teachme.core.model.ChatMessageStatus.Failed, text = "p", second = 2, updated = 5)
+            repo.list = { ApiResult.Success(page(listOf(failed, msg("u1", ChatRole.User, second = 1)))) }
+            val vm = entered(activeFinal)
+            vm.onStart()
+            advanceUntilIdle()
+            repo.retry = { ApiResult.Failure(ApiFailure.SessionPreparing) }
+            sessions.current = { ApiResult.Success(prepFinal) }
+            vm.retry("a2")
+            advanceUntilIdle()
+            assertTrue(
+                vm.state.value.exam!!
+                    .composerDisabled,
+            )
+            assertEquals(emptyList<ChatEffect>(), vm.drain())
+        }
+
+    @Test
+    fun `a list with the job queued, read before a job_updated failed, does not overwrite it`() =
+        runTest {
+            repo.list = { ApiResult.Success(page(emptyList())) }
+            jobs.list = { ApiResult.Success(listOf(prepJob(JobStatus.Queued))) }
+            val gate = CompletableDeferred<Unit>()
+            jobs.listGate = gate
+            val vm = entered(prepFinal)
+            vm.onStart()
+            runCurrent()
+            repo.push(ChatStreamSignal.Opened)
+            repo.push(ChatStreamSignal.Event(1, ChatEvent.JobUpdated(prepJob(JobStatus.Failed))))
+            runCurrent()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                JobStatus.Failed,
+                vm.state.value.preparationJob
+                    ?.status,
+            )
+            assertEquals(
+                ExamStatus.PreparingFailed,
+                vm.state.value.exam!!
+                    .status,
+            )
+        }
+
+    @Test
+    fun `a session that adopts another preparation job loads it while a read for the old one is in flight`() =
+        runTest {
+            repo.list = { ApiResult.Success(page(emptyList())) }
+            jobs.list = {
+                ApiResult.Success(
+                    listOf(
+                        prepJob(JobStatus.Running, id = "j1"),
+                        prepJob(JobStatus.Failed, id = "j2", errorCode = "x"),
+                    ),
+                )
+            }
+            val gate = CompletableDeferred<Unit>()
+            jobs.listGate = gate
+            val vm = entered(prepFinal)
+            vm.onStart()
+            runCurrent()
+            repo.push(ChatStreamSignal.Opened)
+            val adopted =
+                session("s9", TutorSessionMode.Assessment, TutorSessionStatus.Preparing, preparationJobId = "j2")
+            repo.push(ChatStreamSignal.Event(1, ChatEvent.SessionUpdated(adopted)))
+            runCurrent()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                "j2",
+                vm.state.value.preparationJob
+                    ?.id,
+            )
+            assertEquals(
+                ExamStatus.PreparingFailed,
+                vm.state.value.exam!!
+                    .status,
+            )
+        }
+
+    @Test
+    fun `a conflict on the preparation retry reads the job again and replaces it`() =
+        runTest {
+            jobs.list = { ApiResult.Success(listOf(prepJob(JobStatus.Failed))) }
+            val vm = entered(prepFinal)
+            jobs.retry = { ApiResult.Failure(ApiFailure.Conflict) }
+            jobs.list = { ApiResult.Success(listOf(prepJob(JobStatus.Running))) }
+            vm.retryPreparation()
+            advanceUntilIdle()
+            assertEquals(
+                JobStatus.Running,
+                vm.state.value.preparationJob
+                    ?.status,
+            )
+            assertEquals(
+                ExamStatus.Preparing,
+                vm.state.value.exam!!
+                    .status,
+            )
+        }
 }

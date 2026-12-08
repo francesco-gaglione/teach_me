@@ -242,6 +242,8 @@ class StrokeSyncer
                             ApiFailure.Unavailable,
                             ApiFailure.InvalidCredentials,
                             ApiFailure.LlmKeyMissing,
+                            // Unreachable here (only the chat answers it); treated as retry-later like the other transient failures.
+                            ApiFailure.SessionPreparing,
                             ApiFailure.LlmKeyRejected,
                             ApiFailure.LlmCreditExhausted,
                             is ApiFailure.LlmBudgetExceeded,

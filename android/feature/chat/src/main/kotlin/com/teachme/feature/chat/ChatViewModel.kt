@@ -615,6 +615,16 @@ class ChatViewModel
                         }
                     }
                 }
+                ApiFailure.SessionPreparing -> {
+                    // The session is preparing and we missed it: nothing was stored, the text stays, read the session.
+                    _state.update { it.copy(sending = false, keyNotice = null) }
+                    viewModelScope.launch {
+                        val read = readCurrent()
+                        if (!read || _state.value.exam?.composerDisabled != true) {
+                            _state.update { it.copy(notice = ComposerNotice.ChatUpdated) }
+                        }
+                    }
+                }
                 ApiFailure.LlmKeyMissing, ApiFailure.LlmKeyRejected, ApiFailure.LlmCreditExhausted ->
                     // Nothing was created and the text stays in the field (llm-key.md sections 5 and 9).
                     _state.update { it.copy(sending = false, keyNotice = notices.of(result)?.let(::ChatKeyNotice)) }
@@ -688,7 +698,12 @@ class ChatViewModel
                         }
                         // With a key notice the panel is the answer; otherwise a toast says what happened.
                         val moved = result.failure == ApiFailure.Conflict || result.failure == ApiFailure.NotFound
-                        if (keyNotice == null && moved) {
+                        if (result.failure == ApiFailure.SessionPreparing) {
+                            // The strip of the preparing session explains why; a toast only if the read says nothing.
+                            if (!readCurrent() || _state.value.exam?.composerDisabled != true) {
+                                effectChannel.send(ChatEffect.ChatUpdatedToast)
+                            }
+                        } else if (keyNotice == null && moved) {
                             refreshSilently()
                             effectChannel.send(ChatEffect.ChatUpdatedToast)
                         } else if (keyNotice == null && budget == null) {
@@ -718,6 +733,11 @@ class ChatViewModel
         /** Set when the open failed with nothing known about the session: the next entry or start POSTs again. */
         private var reopenFrom: SessionOpenedFrom? = null
         private var jobsJob: Job? = null
+        private var jobsWanted: String? = null
+
+        /** Counts `job_updated` events; [jobUpdatedAt] holds the count at the last one of each job id. */
+        private var jobUpdateSeq = 0
+        private val jobUpdatedAt = mutableMapOf<String, Int>()
         private var abandonedByUser = HashSet<String>()
         private val announced = HashSet<String>()
 
@@ -828,7 +848,8 @@ class ChatViewModel
                     session = incoming,
                     preparationJob =
                         if (sameSession &&
-                            incoming.status == TutorSessionStatus.Preparing
+                            incoming.status == TutorSessionStatus.Preparing &&
+                            it.preparationJob?.id == incoming.preparationJobId
                         ) {
                             it.preparationJob
                         } else {
@@ -926,25 +947,35 @@ class ChatViewModel
             }
         }
 
-        /** Finds the preparation job of a preparing session: the first `assessment_preparation` of `GET .../jobs`. */
-        private fun loadPreparationJob() {
-            if (jobsJob?.isActive == true) return
+        /**
+         * Finds the preparation job of a preparing session in `GET .../jobs`, by the session's `preparation_job_id`
+         * (chat.md section 6.1). A list without that id is ignored (it may predate the job), and unless [replace] is set
+         * it never overwrites a job already received (a `job_updated` is fresher than a list read earlier). A session
+         * with no `preparation_job_id` has no job to show: the strip counts it as running, with no retry.
+         */
+        private fun loadPreparationJob(replace: Boolean = false) {
+            val wanted = _state.value.session?.preparationJobId ?: return
+            // A read already out for this same id is enough, unless the caller wants a fresh one (replace) or the
+            // session moved to another preparation job (adoption): then the old read is dropped and restarted.
+            if (jobsJob?.isActive == true && !replace && jobsWanted == wanted) return
+            jobsJob?.cancel()
+            jobsWanted = wanted
+            val startedAt = jobUpdateSeq
             jobsJob =
                 viewModelScope.launch {
                     val list = (jobs.listJobs(topicId) as? ApiResult.Success)?.value ?: return@launch
-                    val job = list.firstOrNull { it.kind == PREPARATION_JOB_KIND }
-                    // No job in the list yet counts as running.
-                    if (job !=
-                        null
-                    ) {
-                        _state.update {
-                            if (it.session?.status ==
-                                TutorSessionStatus.Preparing
-                            ) {
-                                it.copy(preparationJob = job)
-                            } else {
-                                it
-                            }
+                    val job = list.firstOrNull { it.id == wanted && it.kind == PREPARATION_JOB_KIND } ?: return@launch
+                    _state.update {
+                        val s = it.session
+                        if (s?.status != TutorSessionStatus.Preparing || s.preparationJobId != wanted) {
+                            it
+                        } else if (jobUpdatedAt[wanted].let { seq -> seq != null && seq > startedAt }) {
+                            // A job_updated arrived while the list was out: the list is the older snapshot.
+                            it
+                        } else if (!replace && it.preparationJob?.id == wanted) {
+                            it
+                        } else {
+                            it.copy(preparationJob = job)
                         }
                     }
                 }
@@ -952,8 +983,9 @@ class ChatViewModel
 
         private fun onPreparationJob(job: TopicJob) {
             if (job.kind != PREPARATION_JOB_KIND || job.topicId != topicId) return
+            jobUpdatedAt[job.id] = ++jobUpdateSeq
             _state.update {
-                if (it.session?.status != TutorSessionStatus.Preparing) {
+                if (it.session?.status != TutorSessionStatus.Preparing || it.session.preparationJobId != job.id) {
                     it
                 } else {
                     it.copy(
@@ -967,11 +999,11 @@ class ChatViewModel
         /** "Riprova" of a failed preparation (chat.md 14.3): `POST /topics/{id}/jobs/{job_id}/retry`. */
         fun retryPreparation() {
             val s = _state.value
-            val job = s.preparationJob ?: return
+            val jobId = s.session?.preparationJobId ?: return
             if (s.exam?.status != ExamStatus.PreparingFailed || s.examRetrying) return
             _state.update { it.copy(examRetrying = true, examKeyVariant = null) }
             viewModelScope.launch {
-                when (val result = jobs.retryJob(topicId, job.id)) {
+                when (val result = jobs.retryJob(topicId, jobId)) {
                     is ApiResult.Success ->
                         _state.update {
                             it.copy(
@@ -987,7 +1019,7 @@ class ChatViewModel
                             variant != null -> Unit
                             result.failure == ApiFailure.Conflict || result.failure == ApiFailure.NotFound -> {
                                 // The job or the session moved on: read both again and draw what they say.
-                                loadPreparationJob()
+                                loadPreparationJob(replace = true)
                                 refreshSession()
                             }
                             result.failure == ApiFailure.Unauthorized -> Unit

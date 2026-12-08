@@ -59,6 +59,7 @@ class ApiCallBudgetAndQuotaTest {
     fun `storage quota is its own failure, not a plain conflict`() {
         assertEquals(ApiFailure.StorageQuotaExceeded, failureOf(HttpStatusCode.Conflict, "storage_quota_exceeded"))
         assertEquals(ApiFailure.Conflict, failureOf(HttpStatusCode.Conflict, "conflict"))
+        assertEquals(ApiFailure.SessionPreparing, failureOf(HttpStatusCode.Conflict, "session_preparing"))
     }
 
     @Test

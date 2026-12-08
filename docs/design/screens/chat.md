@@ -551,8 +551,8 @@ Compact: same row, margins 16 dp. Font > 1.3x or no room: chip above, button bel
 | ending (`finished`/`abandoned` received) | fades out | hint/panel removed | normal |
 
 - The slot is the **last item of the list** (like the typing indicator), column width, 12 dp from the last message, 48 dp from the top when the list is empty. It is not a `ChatMessage`: not copyable, no «Tutor» label. When it is the only item, the list is aligned at the top (as §9.1); with history the list scrolls to it once on appearance, only if it was at the bottom (§7).
-- **Preparation job**: the session has no job id. Find the job as in `jobs.md` §3: first of `GET /topics/{id}/jobs` with `kind = assessment_preparation`; then follow `job_updated`. No job in the list yet is treated as running. `session_updated` to `active` ends the preparing state (the job result is `null`: do not wait for it).
-- **Riprova**: `POST /topics/{id}/jobs/{job_id}/retry` → `202`: the panel becomes progress again. `409 conflict`: silent refetch of jobs and of `GET .../current`, then render what they say. `409 llm_key_missing` / `502 llm_key_rejected` / `502 llm_credit_exhausted` (also as the failed job's `error.code`): the `LlmKeyNotice` of `../llm-key.md` in the same slot, instead of the danger panel; network error: Toast «Non sono riuscito a riprovare. Controlla la connessione.»
+- **Preparation job**: the job is the one named by `TutorSession.preparation_job_id` (contract `chat.md` §6.1 v1.12). The app picks that id from `GET /topics/{id}/jobs`, ignores list entries and `job_updated` events with other ids, then follows `job_updated` for it. Id set but job not in the list yet: treated as running. `preparation_job_id` null: the strip shows «preparing» with **no «Riprova»**. `session_updated` to `active` ends the preparing state (the job result is `null`: do not wait for it).
+- **Riprova**: `POST /topics/{id}/jobs/{job_id}/retry` → `202`: the panel becomes progress again. «Riprova» retries that same id. `409 conflict`: silent refetch of jobs and of `GET .../current`, then render what they say. `409 llm_key_missing` / `502 llm_key_rejected` / `502 llm_credit_exhausted` (also as the failed job's `error.code`): the `LlmKeyNotice` of `../llm-key.md` in the same slot, instead of the danger panel; network error: Toast «Non sono riuscito a riprovare. Controlla la connessione.»
 - Preparing ends in 24 h at most (backend abandon): treat as 14.6.
 
 ### 14.4 First turn: the person writes first
@@ -629,6 +629,6 @@ Verifica:        same title, body «Scrivi un messaggio, anche solo «Sono pront
 ### 14.10 Open (for the tech lead)
 
 1. **Cooldown copy.** Contract §6.1: an abandoned assessment does not start the cooldown only if it had no wrong answers, so with wrong answers it may. The dialog hedges («può servire un'attesa»). If the backend never starts it, drop that sentence.
-2. **Job lookup.** `TutorSession` has no `job_id`: the app finds the job in `GET .../jobs`. Adding `preparation_job_id` to the session would remove the lookup.
-3. **Send while preparing.** The contract does not say what `POST messages` answers on a `preparing` session; the design disables the composer, the backend should still reject it.
+2. ~~**Job lookup.**~~ Resolved: `TutorSession.preparation_job_id` (contract `chat.md` §6.1 v1.12); see §14.3.
+3. ~~**Send while preparing.**~~ Resolved: the backend answers `409 session_preparing` on send/retry; the app re-reads the session so the composer is disabled.
 4. **Abandon in `preparing` without a job failure** works per contract; confirm that the active job is cancelled or ignored.
