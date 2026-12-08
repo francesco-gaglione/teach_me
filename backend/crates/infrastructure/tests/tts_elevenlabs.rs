@@ -326,6 +326,46 @@ async fn the_engine_identity_covers_model_format_and_settings() {
 }
 
 #[test]
+fn the_list_can_start_empty_and_be_replaced_at_runtime() {
+    let mut c = config("http://127.0.0.1:1");
+    c.voices.clear();
+    c.default_voice = "elevenlabs.VoiceBbb222".into();
+    let tts = ElevenLabsSynthesizer::new(c).expect("an empty list is allowed");
+    assert!(tts.voices().is_empty());
+
+    tts.set_voices(voices());
+    assert_eq!(tts.voices().len(), 2);
+    // The configured default counts while it is listed.
+    assert_eq!(tts.default_voice(), "elevenlabs.VoiceBbb222");
+
+    // Else the first voice is the default; invalid and repeated ids are dropped.
+    let mut list = voices();
+    list.remove(1);
+    list.push(Voice {
+        id: "elevenlabs.a/b".into(),
+        label: "Bad".into(),
+    });
+    list.push(list[0].clone());
+    tts.set_voices(list);
+    assert_eq!(tts.voices().len(), 1);
+    assert_eq!(tts.default_voice(), "elevenlabs.VoiceAaa111");
+
+    tts.set_voices(vec![]);
+    assert_eq!(tts.default_voice(), "");
+}
+
+#[tokio::test]
+async fn a_voice_that_left_the_list_is_refused() {
+    let tts = ElevenLabsSynthesizer::new(config("http://127.0.0.1:1")).unwrap();
+    tts.set_voices(vec![]);
+    let err = tts
+        .synthesize("Ciao.", "elevenlabs.VoiceAaa111", ContentLanguage::It)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SpeechError::UnknownVoice), "{err:?}");
+}
+
+#[test]
 fn the_configuration_is_checked_and_nothing_prints_the_key() {
     let ok = config("https://api.elevenlabs.io");
     assert!(ok.validate().is_ok());
@@ -349,8 +389,6 @@ fn the_configuration_is_checked_and_nothing_prints_the_key() {
     };
     bad(&|c| c.base_url = "ftp://x".into());
     bad(&|c| c.model = " ".into());
-    bad(&|c| c.voices.clear());
-    bad(&|c| c.default_voice = "elevenlabs.Zzz".into());
     bad(&|c| c.voices[0].id = "VoiceAaa111".into());
     bad(&|c| c.voices[0].id = "elevenlabs.a/b".into());
     bad(&|c| c.voices[1].id = c.voices[0].id.clone());

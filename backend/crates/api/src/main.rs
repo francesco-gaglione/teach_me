@@ -8,6 +8,7 @@ use api::config::{Config, TtsProvider};
 use api::state::{AppOptions, AppState, AudioSetup, AuthSetup, DocumentSetup, NoPdfEngine};
 use api::telemetry;
 use api::users_cli::{self, AdminTools, StdConsole};
+use api::voice_refresh::VoiceRefresher;
 use application::{
     AudioCleaner, AudioSettings, ChatSettings, ExternalEngine, JobSettings, LessonSettings,
     MigrateReviewModel, OptimizeReviewParameters, ResearchSettings, RetryPolicy, RetryingLlm,
@@ -15,10 +16,10 @@ use application::{
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, ElevenLabsSynthesizer, ElevenLabsTranscriber, FsClipStore, FsrsOptimizer,
-    FsrsScheduler, LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor,
-    Qwen3TtsSynthesizer, SqliteReviewRepository, SqliteTtsUsage, SystemClock, UuidV7Generator,
-    sqlite,
+    AnthropicProvider, ElevenLabsSynthesizer, ElevenLabsTranscriber, ElevenLabsVoiceListConfig,
+    ElevenLabsVoiceLister, FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles,
+    OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteReviewRepository,
+    SqliteTtsUsage, SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
 
@@ -195,6 +196,16 @@ async fn main() -> anyhow::Result<()> {
     {
         tracing::warn!(error = %e, "could not queue the voice samples");
     }
+    if config.elevenlabs_tts_voices_ignored {
+        tracing::warn!(
+            "TEACH_ME_ELEVENLABS_TTS_VOICES is ignored: the ElevenLabs voices are fetched \
+             from the account (Italian voices, refreshed daily)"
+        );
+    }
+    // The ElevenLabs voice list is fetched in the background: the start does
+    // not wait for it, and the engine is offered once the first fetch lands.
+    let voices_task = voice_refresher(&config, state.audio.clone())?
+        .map(|refresher| tokio::spawn(refresher.run()));
     // One worker makes the clips of the read-aloud feature, one at a time.
     let audio_task = state
         .audio_worker()
@@ -238,6 +249,9 @@ async fn main() -> anyhow::Result<()> {
         task.abort();
     }
     if let Some(task) = cleanup_task {
+        task.abort();
+    }
+    if let Some(task) = voices_task {
         task.abort();
     }
     // A training in flight runs on a blocking thread, which `abort` cannot
@@ -329,7 +343,7 @@ async fn audio_setup(config: &Config, pool: &sqlite::Pool) -> anyhow::Result<Opt
     if config.tts_provider == TtsProvider::ElevenLabs && external.is_none() {
         tracing::warn!(
             "TEACH_ME_TTS_PROVIDER=elevenlabs but ElevenLabs read-aloud is not configured \
-             (it needs TEACH_ME_ELEVENLABS_API_KEY and TEACH_ME_ELEVENLABS_TTS_VOICES): \
+             (it needs TEACH_ME_ELEVENLABS_API_KEY): \
              using the local engine"
         );
     }
@@ -340,6 +354,21 @@ async fn audio_setup(config: &Config, pool: &sqlite::Pool) -> anyhow::Result<Opt
         external,
         default_external,
     }))
+}
+
+/// The task that fetches the `ElevenLabs` voices; `None` when read-aloud or its
+/// second engine is off.
+fn voice_refresher(
+    config: &Config,
+    audio: Option<Arc<application::AudioPreparer>>,
+) -> anyhow::Result<Option<VoiceRefresher>> {
+    let (Some(audio), Some(el)) = (audio, &config.elevenlabs_tts) else {
+        return Ok(None);
+    };
+    let mut list = ElevenLabsVoiceListConfig::new(el.api_key.clone());
+    list.base_url.clone_from(&el.base_url);
+    let lister = ElevenLabsVoiceLister::new(&list).context("ElevenLabs voice list")?;
+    Ok(Some(VoiceRefresher::new(Arc::new(lister), audio)))
 }
 
 /// The dictation engines that are configured: local (`TEACH_ME_STT_URL`) and

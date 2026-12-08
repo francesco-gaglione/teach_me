@@ -28,3 +28,4 @@ pub mod telemetry;
 pub mod topics;
 pub mod tutor_sessions;
 pub mod users_cli;
+pub mod voice_refresh;

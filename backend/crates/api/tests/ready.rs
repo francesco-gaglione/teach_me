@@ -38,11 +38,11 @@ impl SpeechSynthesizer for Engine {
     fn engine(&self) -> &EngineInfo {
         &self.info
     }
-    fn voices(&self) -> &[Voice] {
-        &self.voices
+    fn voices(&self) -> std::sync::Arc<[Voice]> {
+        self.voices.clone().into()
     }
-    fn default_voice(&self) -> &'static str {
-        "v"
+    fn default_voice(&self) -> String {
+        "v".to_owned()
     }
     async fn is_up(&self) -> bool {
         self.probes.fetch_add(1, Ordering::SeqCst);
@@ -225,17 +225,27 @@ async fn the_speech_probe_is_cached_for_a_few_seconds() {
 /// Both speech engines; `used` is how many characters this month already
 /// counts (the cap is 100).
 async fn with_two_engines(local_up: bool, el_up: bool, used: u64) -> App {
+    with_two_engines_voices(local_up, el_up, used, true).await
+}
+
+/// `el_listed`: whether the `ElevenLabs` voice list has arrived.
+async fn with_two_engines_voices(local_up: bool, el_up: bool, used: u64, el_listed: bool) -> App {
     let engine = |id: &str, up| {
+        let listed = el_listed || id == "local";
         Arc::new(Engine {
             info: EngineInfo {
                 engine: id.into(),
                 model: "m".into(),
                 params: "p".into(),
             },
-            voices: vec![Voice {
-                id: format!("{id}.v"),
-                label: "V".into(),
-            }],
+            voices: if listed {
+                vec![Voice {
+                    id: format!("{id}.v"),
+                    label: "V".into(),
+                }]
+            } else {
+                Vec::new()
+            },
             up,
             probes: AtomicUsize::new(0),
         })
@@ -302,6 +312,22 @@ async fn tts_engines_reports_each_engine_and_never_blocks_readiness() {
             "checks.tts is the local engine"
         );
     }
+}
+
+#[tokio::test]
+async fn elevenlabs_is_down_and_not_probed_while_its_voice_list_is_empty() {
+    // Up and under the cap, but nothing to offer yet.
+    let app = with_two_engines_voices(true, true, 0, false).await;
+    let (status, body) = app.ready().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["checks"]["tts_engines"],
+        json!({"local": "ok", "elevenlabs": "down"})
+    );
+    assert_eq!(
+        app.engine.as_ref().unwrap().probes.load(Ordering::SeqCst),
+        0
+    );
 }
 
 #[tokio::test]
