@@ -681,9 +681,15 @@ impl GenerateLesson {
             Err(problems) => problems,
         };
         // An empty skeleton often comes with no thinking, and a repair
-        // inherits that: ask again with the original request, once.
-        if is_empty_skeleton(&text) {
-            tracing::warn!(job = %job.id, "planner returned an empty plan, resending the request");
+        // inherits that (it then rewrites from scratch and ignores the book
+        // order): ask again with the original request, up to twice. Only if
+        // the third answer is still invalid does the single repair run, as the
+        // last call (4 Planner calls at most). The label is the same both
+        // times: the evals count `planner.retry`.
+        let mut retries = 0;
+        while retries < 2 && is_empty_skeleton(&text) {
+            retries += 1;
+            tracing::warn!(job = %job.id, retries, "planner returned an empty plan, resending the request");
             let mut retry = request.clone();
             retry.trace_label = "planner.retry";
             let response = self.call(&retry, role, spent).await?;
