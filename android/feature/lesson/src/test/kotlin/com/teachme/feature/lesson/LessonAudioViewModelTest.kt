@@ -57,6 +57,23 @@ class LessonAudioViewModelTest {
         val manifestFailures = ArrayDeque<ApiFailure>()
         val voicesFailures = ArrayDeque<ApiFailure>()
 
+        /** The block ids of every `POST .../audio/requests`, and the answers to give (the first manifest when empty). */
+        val requests = mutableListOf<List<String>>()
+        val requestAnswers = ArrayDeque<ApiResult<AudioManifest>>()
+
+        /** Virtual time each request takes, one per call (0 when empty). */
+        val requestDelays = ArrayDeque<Long>()
+
+        override suspend fun requestAudio(
+            lessonId: String,
+            blockIds: List<String>,
+        ): ApiResult<AudioManifest> {
+            requests += blockIds
+            val answer = requestAnswers.removeFirstOrNull() ?: ApiResult.Success(queue.first())
+            delay(requestDelays.removeFirstOrNull() ?: 0L)
+            return answer
+        }
+
         override suspend fun getManifest(lessonId: String): ApiResult<AudioManifest> {
             manifestCalls++
             manifestFailures.removeFirstOrNull()?.let { return ApiResult.Failure(it) }
@@ -151,6 +168,8 @@ class LessonAudioViewModelTest {
                 { player },
                 object : AudioTimings() {
                     override val manifestPollMs = 15_000L
+                    override val requestedPollMs = 2_000L
+                    override val requestGiveUpMs = 60_000L
                 },
                 prefs,
                 readAloud,
@@ -315,6 +334,246 @@ class LessonAudioViewModelTest {
             assertTrue(player.released)
         }
 
+    // ---- On-request blocks (audio.md section 3.1) ----
+
+    private val onRequest = BlockAudio("p4", AudioStatus.OnRequest, null)
+    private val requestedPending = BlockAudio("p4", AudioStatus.Pending, null)
+    private val requestedReady = BlockAudio("p4", AudioStatus.Ready, clip("r"))
+    private val requestedFailed = BlockAudio("p4", AudioStatus.Failed, null)
+    private val requestedFailedWithClip = BlockAudio("p4", AudioStatus.Failed, clip("o", voice = "serena"))
+
+    private fun answer(vararg blocks: BlockAudio) = ApiResult.Success(manifest(*blocks))
+
+    @Test
+    fun anOnRequestBlockIsActiveAndDoesNotKeepPollingAlive() =
+        audioTest {
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest)))
+            val model = vm(audio)
+            assertEquals(BlockListenState.Requestable, model.state.value.listenState("p4"))
+            advanceTimeBy(120_000)
+            assertEquals(1, audio.manifestCalls)
+        }
+
+    @Test
+    fun tapRequestsOnlyThatBlockAndShowsGeneratingThenPlaysWhenReady() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedReady)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            model.toggle("p4")
+            assertEquals(BlockListenState.Requesting(announce = true), model.state.value.listenState("p4"))
+            runCurrent()
+            assertEquals(listOf(listOf("p4")), audio.requests)
+            assertEquals(BlockListenState.Requesting(announce = true), model.state.value.listenState("p4"))
+            assertTrue(player.played.isEmpty())
+            advanceTimeBy(1_999)
+            assertEquals(1, audio.manifestCalls)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r"), player.played)
+            assertEquals("p4", model.state.value.playingBlockId)
+            assertNull(model.state.value.waitingBlockId)
+            assertTrue(
+                model.state.value.requestedIds
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun pollsEvery2sWhileARequestedBlockIsPendingThenBackTo15s() =
+        audioTest {
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(ready, onRequest),
+                            manifest(ready, requestedPending),
+                            manifest(ready, requestedPending),
+                            manifest(ready, pending.copy(blockId = "p9"), requestedReady),
+                        ),
+                )
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio)
+            model.toggle("p4")
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(2, audio.manifestCalls)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(3, audio.manifestCalls)
+            advanceTimeBy(2_000)
+            runCurrent()
+            // The requested block is ready, an unrequested one is still pending: 15 s now.
+            assertEquals(4, audio.manifestCalls)
+            advanceTimeBy(14_999)
+            assertEquals(4, audio.manifestCalls)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(5, audio.manifestCalls)
+        }
+
+    @Test
+    fun aSecondTapCancelsTheWaitAndTheClipNeverStartsByItself() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedReady)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            model.toggle("p4")
+            runCurrent()
+            model.toggle("p4")
+            assertNull(model.state.value.waitingBlockId)
+            assertEquals(BlockListenState.Requestable, model.state.value.listenState("p4"))
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(player.played.isEmpty())
+            assertEquals(BlockListenState.Playable("/audio/clips/r", false), model.state.value.listenState("p4"))
+            assertEquals(1, audio.requests.size)
+        }
+
+    @Test
+    fun startingAnotherBlockCancelsTheWait() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedReady)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            model.toggle("p4")
+            runCurrent()
+            model.toggle("p1")
+            assertNull(model.state.value.waitingBlockId)
+            advanceTimeBy(2_000)
+            runCurrent()
+            // Only the block the learner started plays.
+            assertEquals(listOf("/audio/clips/a"), player.played)
+        }
+
+    @Test
+    fun aRequestedBlockBackToOnRequestIsRequestedAgain() =
+        audioTest {
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(ready, onRequest),
+                            manifest(ready, requestedPending),
+                            manifest(ready, onRequest),
+                        ),
+                )
+            audio.requestAnswers += answer(ready, requestedPending)
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio)
+            model.toggle("p4")
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(listOf(listOf("p4"), listOf("p4")), audio.requests)
+            assertEquals(BlockListenState.Requesting(announce = true), model.state.value.listenState("p4"))
+        }
+
+    @Test
+    fun aFailedBlockPlaysAnotherVoicesClipIfThereIsOne() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedFailedWithClip)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            model.toggle("p4")
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/o"), player.played)
+            assertTrue(events.isEmpty())
+            job.cancel()
+        }
+
+    @Test
+    fun aFailedBlockWithoutAClipIsUnavailableWithAToastEvent() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedFailed)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.toggle("p4")
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(player.played.isEmpty())
+            assertEquals(BlockListenState.Unavailable, model.state.value.listenState("p4"))
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.BlockUnavailable), events)
+            job.cancel()
+        }
+
+    @Test
+    fun after60sWithoutAnAnswerTheAppGivesUpWithAToastAndTheBlockIsPreparing() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedPending)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.toggle("p4")
+            runCurrent()
+            advanceTimeBy(59_999)
+            runCurrent()
+            assertTrue(events.isEmpty())
+            assertEquals(BlockListenState.Requesting(announce = true), model.state.value.listenState("p4"))
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.NotReady), events)
+            assertEquals(BlockListenState.Preparing, model.state.value.listenState("p4"))
+            assertTrue(
+                model.state.value.requestedIds
+                    .isEmpty(),
+            )
+            job.cancel()
+        }
+
+    @Test
+    fun aFailedRequestCallEndsTheWaitWithAToastEvent() =
+        audioTest {
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest)))
+            audio.requestAnswers += ApiResult.Failure(ApiFailure.Unauthorized)
+            val model = vm(audio)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.toggle("p4")
+            runCurrent()
+            assertNull(model.state.value.waitingBlockId)
+            assertEquals(BlockListenState.Requestable, model.state.value.listenState("p4"))
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.PlaybackFailed), events)
+            job.cancel()
+        }
+
+    @Test
+    fun tappingABlockToGenerateStopsTheOneThatPlays() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio, player)
+            model.toggle("p1")
+            model.toggle("p4")
+            assertNull(model.state.value.playingBlockId)
+            assertEquals(1, player.stops)
+            assertEquals("p4", model.state.value.waitingBlockId)
+            runCurrent()
+            assertEquals(BlockListenState.Requesting(announce = true), model.state.value.listenState("p4"))
+        }
+
     // ---- Continuous reading ("Ascolta la lezione") ----
 
     private val p3 = BlockAudio("p3", AudioStatus.Ready, clip("c"))
@@ -331,7 +590,7 @@ class LessonAudioViewModelTest {
         audioTest {
             val player = FakePlayer()
             // p2 is in the manifest without a clip, "img" is not in the manifest at all.
-            val model = vm(FakeAudio(manifests = listOf(manifest(ready, pending.copy(blockId = "p2"), p3))), player)
+            val model = vm(FakeAudio(manifests = listOf(manifest(ready, failed.copy(blockId = "p2"), p3))), player)
             val events = mutableListOf<LessonAudioEvent>()
             val job = launch(Dispatchers.Unconfined) { model.events.toList(events) }
             model.listenToLesson("p1", slots(*read("p1", "p2", "img", "p3")))
@@ -684,5 +943,481 @@ class LessonAudioViewModelTest {
             runCurrent()
             assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.PlaybackFailed), events)
             job.cancel()
+        }
+
+    // ---- Continuous reading with on-demand clips (audio.md section 6, stage B) ----
+
+    private fun blk(
+        id: String,
+        status: AudioStatus,
+        clip: AudioClip? = null,
+    ) = BlockAudio(id, status, clip)
+
+    private fun ready(id: String) = blk(id, AudioStatus.Ready, clip(id))
+
+    @Test
+    fun listeningToTheLessonIsAvailableForAnyPlayableBlock() =
+        audioTest {
+            fun can(vararg blocks: BlockAudio) =
+                vm(FakeAudio(manifests = listOf(manifest(*blocks)))).state.value.canListenToLesson
+            assertTrue(can(ready("a")))
+            assertTrue(can(blk("a", AudioStatus.OnRequest)))
+            assertTrue(can(blk("a", AudioStatus.Pending, clip("a", voice = "serena"))))
+            assertTrue(can(blk("a", AudioStatus.Failed, clip("a", voice = "serena"))))
+            assertFalse(can(blk("a", AudioStatus.Pending)))
+            assertFalse(can(blk("a", AudioStatus.Failed)))
+        }
+
+    private fun pendingOf(vararg ids: String) = manifest(*ids.map { blk(it, AudioStatus.Pending) }.toTypedArray())
+
+    @Test
+    fun startAsksForTheCurrentBlockAndTheNextTwoInOneCall() =
+        audioTest {
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(
+                                ready("r1"),
+                                blk("o1", AudioStatus.OnRequest),
+                                blk("o2", AudioStatus.OnRequest),
+                                blk("o3", AudioStatus.OnRequest),
+                            ),
+                            pendingOf("o1", "o2", "o3"),
+                        ),
+                )
+            val model = vm(audio, FakePlayer())
+            runCurrent()
+            model.listenToLesson("r1", slots(*read("r1", "o1", "o2", "o3")))
+            runCurrent()
+            // The window is the current block and the next two: r1 is ready, so o1 and o2 only.
+            assertEquals(listOf(listOf("o1", "o2")), audio.requests)
+        }
+
+    @Test
+    fun startAsksAtMostThreeNeverFailedAndNeverPastAGate() =
+        audioTest {
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(
+                                blk("f1", AudioStatus.Failed),
+                                blk("o1", AudioStatus.OnRequest),
+                                blk("o2", AudioStatus.Pending),
+                                blk("o3", AudioStatus.OnRequest),
+                                blk("o4", AudioStatus.OnRequest),
+                            ),
+                            pendingOf("o1", "o2", "o3", "o4"),
+                        ),
+                )
+            val model = vm(audio, FakePlayer())
+            runCurrent()
+            model.listenToLesson("f1", slots(*read("f1", "o1", "o2", "o3", "o4")))
+            runCurrent()
+            assertEquals(listOf(listOf("o1", "o2", "o3")), audio.requests)
+
+            val gated =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.OnRequest), blk("o2", AudioStatus.OnRequest)),
+                            pendingOf("o1", "o2"),
+                        ),
+                )
+            val other = vm(gated, FakePlayer())
+            runCurrent()
+            other.listenToLesson("o1", slots(ReadingSlot.Read("o1"), ReadingSlot.Gate("q1"), ReadingSlot.Read("o2")))
+            runCurrent()
+            assertEquals(listOf(listOf("o1")), gated.requests)
+        }
+
+    @Test
+    fun aRequestedBlockStillPendingIsNotAskedAgainAtTheNextStep() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(
+                                ready("r1"),
+                                ready("r2"),
+                                blk("o1", AudioStatus.OnRequest),
+                                blk("o2", AudioStatus.OnRequest),
+                            ),
+                            manifest(
+                                ready("r1"),
+                                ready("r2"),
+                                blk("o1", AudioStatus.Pending),
+                                blk("o2", AudioStatus.Pending),
+                            ),
+                        ),
+                )
+            audio.requestAnswers +=
+                answer(ready("r1"), ready("r2"), blk("o1", AudioStatus.Pending), blk("o2", AudioStatus.Pending))
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("r1", slots(*read("r1", "r2", "o1", "o2")))
+            runCurrent()
+            assertEquals(listOf(listOf("o1")), audio.requests)
+            player.finishClip()
+            runCurrent()
+            // r2's step slides the window to o2 only: o1 is already asked and pending.
+            assertEquals(listOf(listOf("o1"), listOf("o2")), audio.requests)
+        }
+
+    @Test
+    fun theReadingWaitsForARequestedBlockAndPlaysItWhenReady() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(ready("r1"), blk("o1", AudioStatus.OnRequest)),
+                            manifest(ready("r1"), blk("o1", AudioStatus.Pending)),
+                            manifest(ready("r1"), ready("o1")),
+                        ),
+                )
+            audio.requestAnswers += answer(ready("r1"), blk("o1", AudioStatus.Pending))
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.listenToLesson("r1", slots(*read("r1", "o1")))
+            runCurrent()
+            player.finishClip()
+            runCurrent()
+            val s = model.state.value
+            assertTrue(s.continuous)
+            // The block just read keeps its mark and the autoscroll is not asked to move.
+            assertEquals("r1", s.playingBlockId)
+            assertEquals("o1", s.waitingBlockId)
+            assertEquals(ReadingWait(first = false, announce = false), s.readingWait)
+            assertEquals(listOf(LessonAudioEvent.Reading("r1")), events)
+            advanceTimeBy(1_499)
+            assertFalse(
+                model.state.value.readingWait!!
+                    .announce,
+            )
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(
+                model.state.value.readingWait!!
+                    .announce,
+            )
+            advanceTimeBy(2_500)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r1", "/audio/clips/o1"), player.played)
+            assertEquals("o1", model.state.value.playingBlockId)
+            assertNull(model.state.value.readingWait)
+            assertEquals(listOf(LessonAudioEvent.Reading("r1"), LessonAudioEvent.Reading("o1")), events)
+            job.cancel()
+        }
+
+    @Test
+    fun aRequestedBlockWithAnotherVoicesClipIsWaitedForNotPlayed() =
+        audioTest {
+            val player = FakePlayer()
+            val old = clip("old", voice = "serena")
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.Pending, old)),
+                            manifest(blk("o1", AudioStatus.Pending, old)),
+                            manifest(ready("o1")),
+                        ),
+                )
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1")))
+            runCurrent()
+            assertTrue(player.played.isEmpty())
+            assertEquals(ReadingWait(first = true), model.state.value.readingWait)
+            advanceTimeBy(4_000)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/o1"), player.played)
+        }
+
+    @Test
+    fun aRequestedBlockThatFailsPlaysAnotherVoicesClipOrIsSkipped() =
+        audioTest {
+            val player = FakePlayer()
+            val old = clip("old", voice = "serena")
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.OnRequest), blk("o2", AudioStatus.OnRequest), ready("r3")),
+                            manifest(blk("o1", AudioStatus.Failed, old), blk("o2", AudioStatus.Failed), ready("r3")),
+                        ),
+                )
+            audio.requestAnswers +=
+                answer(blk("o1", AudioStatus.Pending, old), blk("o2", AudioStatus.Pending), ready("r3"))
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1", "o2", "r3")))
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/old"), player.played)
+            player.finishClip()
+            runCurrent()
+            // o2 failed without a clip: skipped.
+            assertEquals(listOf("/audio/clips/old", "/audio/clips/r3"), player.played)
+        }
+
+    @Test
+    fun after60sTheContinuousReadingSkipsTheBlockSilentlyAndGoesOn() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.OnRequest), ready("r2")),
+                            manifest(blk("o1", AudioStatus.Pending), ready("r2")),
+                        ),
+                )
+            audio.requestAnswers += answer(blk("o1", AudioStatus.Pending), ready("r2"))
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1", "r2")))
+            runCurrent()
+            advanceTimeBy(59_999)
+            assertTrue(player.played.isEmpty())
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r2"), player.played)
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.Reading("r2")), events)
+            // The skipped block is not asked again in this reading.
+            assertEquals(1, audio.requests.size)
+            job.cancel()
+        }
+
+    @Test
+    fun ifNothingIsLeftAfterTheGiveUpTheReadingStopsWithTheToastEvent() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(ready("r1"), blk("o1", AudioStatus.OnRequest)),
+                            manifest(ready("r1"), blk("o1", AudioStatus.Pending)),
+                        ),
+                )
+            audio.requestAnswers += answer(ready("r1"), blk("o1", AudioStatus.Pending))
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.listenToLesson("r1", slots(*read("r1", "o1")))
+            runCurrent()
+            player.finishClip()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertFalse(model.state.value.continuous)
+            assertNull(model.state.value.readingWait)
+            assertEquals(listOf(LessonAudioEvent.Reading("r1"), LessonAudioEvent.PreparationFailed), events)
+            job.cancel()
+        }
+
+    @Test
+    fun stoppingDuringTheWaitEndsTheReadingForGood() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.OnRequest)),
+                            manifest(blk("o1", AudioStatus.Pending)),
+                            manifest(ready("o1")),
+                        ),
+                )
+            audio.requestAnswers += answer(blk("o1", AudioStatus.Pending))
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1")))
+            runCurrent()
+            model.stop()
+            assertFalse(model.state.value.continuous)
+            assertNull(model.state.value.readingWait)
+            assertNull(model.state.value.waitingBlockId)
+            advanceTimeBy(70_000)
+            runCurrent()
+            assertTrue(player.played.isEmpty())
+        }
+
+    @Test
+    fun anotherBlockDuringTheWaitReplacesItAndTheAwaitedOneNeverAutoplays() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(blk("o1", AudioStatus.OnRequest), ready("r2")),
+                            manifest(blk("o1", AudioStatus.Pending), ready("r2")),
+                            manifest(ready("o1"), ready("r2")),
+                        ),
+                )
+            audio.requestAnswers += answer(blk("o1", AudioStatus.Pending), ready("r2"))
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1", "r2")))
+            runCurrent()
+            model.toggle("r2")
+            assertEquals(listOf("/audio/clips/r2"), player.played)
+            assertFalse(model.state.value.continuous)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r2"), player.played)
+        }
+
+    // ---- Review fixes (issue 75) ----
+
+    @Test
+    fun aStaleFailedRequestNeverUndoesANewerWait() =
+        audioTest {
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedPending)))
+            audio.requestAnswers += ApiResult.Failure(ApiFailure.Unauthorized)
+            audio.requestAnswers += answer(ready, requestedPending)
+            audio.requestDelays += 5_000L
+            val model = vm(audio)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            // Tap (request A, slow), tap to cancel, tap again (request B).
+            model.toggle("p4")
+            runCurrent()
+            model.toggle("p4")
+            model.toggle("p4")
+            runCurrent()
+            assertEquals(2, audio.requests.size)
+            assertEquals("p4", model.state.value.waitingBlockId)
+            // A fails late: B's wait, state and give-up stay.
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals("p4", model.state.value.waitingBlockId)
+            assertEquals(setOf("p4"), model.state.value.requestedIds)
+            assertTrue(events.isEmpty())
+            advanceTimeBy(55_000)
+            runCurrent()
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.NotReady), events)
+            job.cancel()
+        }
+
+    @Test
+    fun stoppingTheScreenCancelsTheGiveUpsAndThePollingAndStartingResumes() =
+        audioTest {
+            val audio = FakeAudio(manifests = listOf(manifest(ready, onRequest), manifest(ready, requestedPending)))
+            audio.requestAnswers += answer(ready, requestedPending)
+            val model = vm(audio)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.toggle("p4")
+            runCurrent()
+            model.onStopped()
+            val calls = audio.manifestCalls
+            assertTrue(
+                model.state.value.requestedIds
+                    .isEmpty(),
+            )
+            assertNull(model.state.value.waitingBlockId)
+            advanceTimeBy(180_000)
+            runCurrent()
+            assertEquals(calls, audio.manifestCalls)
+            assertTrue(events.isEmpty())
+            // The first poll after the start gives the state back as the server has it; the requested block is not forgotten
+            // by the server, so it keeps being polled (15 s: this device no longer waits for it).
+            model.onStarted()
+            runCurrent()
+            assertEquals(calls + 1, audio.manifestCalls)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(calls + 2, audio.manifestCalls)
+            job.cancel()
+        }
+
+    @Test
+    fun aFailedRequestForTheAwaitedBlockIsGivenUpAndTheReadingGoesOn() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(blk("o1", AudioStatus.OnRequest), ready("r2"))))
+            audio.requestAnswers += ApiResult.Failure(ApiFailure.Unauthorized)
+            val model = vm(audio, player)
+            val events = mutableListOf<LessonAudioEvent>()
+            val job = launch { model.events.collect { events += it } }
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1", "r2")))
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r2"), player.played)
+            assertEquals(listOf<LessonAudioEvent>(LessonAudioEvent.Reading("r2")), events)
+            // Given up: not asked again in this reading.
+            assertEquals(1, audio.requests.size)
+            job.cancel()
+        }
+
+    @Test
+    fun aFailedPrefetchIsAskedAgainAtTheNextStep() =
+        audioTest {
+            val player = FakePlayer()
+            val audio = FakeAudio(manifests = listOf(manifest(ready("r1"), blk("o2", AudioStatus.OnRequest))))
+            audio.requestAnswers += ApiResult.Failure(ApiFailure.Unauthorized)
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("r1", slots(*read("r1", "o2")))
+            runCurrent()
+            assertEquals(listOf(listOf("o2")), audio.requests)
+            assertEquals("r1", model.state.value.playingBlockId)
+            assertTrue(
+                model.state.value.requestedIds
+                    .isEmpty(),
+            )
+            player.finishClip()
+            runCurrent()
+            assertEquals(listOf(listOf("o2"), listOf("o2")), audio.requests)
+            assertEquals("o2", model.state.value.waitingBlockId)
+            assertTrue(model.state.value.readingWait != null)
+        }
+
+    @Test
+    fun aBlockBeyondTheWindowIsAskedAndWaitedForAfterConsecutiveGiveUps() =
+        audioTest {
+            val player = FakePlayer()
+            val audio =
+                FakeAudio(
+                    manifests =
+                        listOf(
+                            manifest(
+                                blk("o1", AudioStatus.OnRequest),
+                                blk("o2", AudioStatus.OnRequest),
+                                blk("o3", AudioStatus.OnRequest),
+                                blk("o4", AudioStatus.OnRequest),
+                                ready("r5"),
+                            ),
+                        ),
+                )
+            val model = vm(audio, player)
+            runCurrent()
+            model.listenToLesson("o1", slots(*read("o1", "o2", "o3", "o4", "r5")))
+            runCurrent()
+            assertEquals(listOf(listOf("o1", "o2", "o3")), audio.requests)
+            advanceTimeBy(60_000)
+            runCurrent()
+            // o1..o3 gave up one after the other: o4 was asked and is waited for, r5 not played yet.
+            assertTrue(audio.requests.flatten().contains("o4"))
+            assertEquals("o4", model.state.value.waitingBlockId)
+            assertTrue(player.played.isEmpty())
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf("/audio/clips/r5"), player.played)
         }
 }

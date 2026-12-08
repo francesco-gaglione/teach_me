@@ -9,6 +9,9 @@ enum class AudioStatus(
     Ready("ready"),
     Pending("pending"),
     Failed("failed"),
+
+    /** The voice is an external engine and nothing was queued: the app asks for the block (audio.md section 3.1). */
+    OnRequest("on_request"),
     ;
 
     companion object {
@@ -65,6 +68,12 @@ data class TtsVoices(
 /** Audio of lessons (docs/contracts/audio.md). No cache: every call goes out. */
 interface AudioRepository {
     suspend fun getManifest(lessonId: String): ApiResult<AudioManifest>
+
+    /** `POST /lessons/{id}/audio/requests`: queues up to 3 blocks first and answers the fresh manifest (audio.md section 3.1). */
+    suspend fun requestAudio(
+        lessonId: String,
+        blockIds: List<String>,
+    ): ApiResult<AudioManifest>
 
     suspend fun getVoices(): ApiResult<TtsVoices>
 }

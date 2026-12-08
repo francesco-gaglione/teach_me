@@ -134,6 +134,21 @@ async fn a_failed_external_block_plays_its_local_clip_through_the_manifest() {
     let a = env.audio.as_ref().unwrap();
     *a.ext.as_ref().unwrap().fail.lock().unwrap() = FailMode::Unavailable;
     env.lessons().view(owner, lesson.id).await.unwrap();
+    // Opening queues nothing for an external voice: the user asks for the blocks.
+    let all: Vec<String> = domain::readable_blocks(&lesson_doc())
+        .into_iter()
+        .map(|b| b.block_id)
+        .collect();
+    a.preparer
+        .request(
+            owner,
+            lesson.id,
+            &lesson_doc(),
+            domain::ContentLanguage::It,
+            &all,
+        )
+        .await
+        .unwrap();
     let service = crate::AudioService::new(
         Some(a.preparer.clone()),
         env.f.repo.clone(),
@@ -183,6 +198,21 @@ async fn a_block_failed_at_once_stays_pending_until_its_local_clip_exists() {
     let lesson = env.store_lesson(lesson_doc()).await;
     let a = env.audio.as_ref().unwrap();
     env.lessons().view(owner, lesson.id).await.unwrap();
+    // Opening queues nothing for an external voice: the user asks for the blocks.
+    let all: Vec<String> = domain::readable_blocks(&lesson_doc())
+        .into_iter()
+        .map(|b| b.block_id)
+        .collect();
+    a.preparer
+        .request(
+            owner,
+            lesson.id,
+            &lesson_doc(),
+            domain::ContentLanguage::It,
+            &all,
+        )
+        .await
+        .unwrap();
     let service = crate::AudioService::new(
         Some(a.preparer.clone()),
         env.f.repo.clone(),
@@ -378,4 +408,186 @@ async fn a_queue_that_fails_never_fails_the_opening_or_the_generation() {
         .await
         .unwrap();
     assert_eq!(view.lesson.id, lesson.id);
+}
+
+fn external_service(env: &LessonEnv) -> crate::AudioService {
+    let a = env.audio.as_ref().unwrap();
+    crate::AudioService::new(
+        Some(a.preparer.clone()),
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        a.users.clone(),
+    )
+}
+
+fn readable_ids() -> Vec<String> {
+    domain::readable_blocks(&lesson_doc())
+        .into_iter()
+        .map(|b| b.block_id)
+        .collect()
+}
+
+fn status_map(m: &crate::Manifest) -> Vec<(String, crate::ManifestStatus)> {
+    m.blocks
+        .iter()
+        .map(|b| (b.block_id.clone(), b.status))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_generated_lesson_queues_nothing_for_an_external_voice() {
+    let env = LessonEnv::new(vec![
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await
+    .with_external_audio(1000, true);
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let Some(JobResult::LessonGeneration { lesson_id, .. }) = job.result else {
+        panic!("no result");
+    };
+    assert_eq!(queued_blocks(&env, lesson_id).await, 0);
+}
+
+#[tokio::test]
+async fn an_external_voice_shows_on_request_until_the_user_asks_and_then_pending() {
+    use crate::ManifestStatus::{OnRequest, Pending};
+    let owner = domain::UserId::OWNER;
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let service = external_service(&env);
+    let ids = readable_ids();
+    assert!(ids.len() >= 4, "the fixture needs four readable blocks");
+
+    // Opening queues nothing and the manifest asks for nothing.
+    env.lessons().view(owner, lesson.id).await.unwrap();
+    assert_eq!(queued_blocks(&env, lesson.id).await, 0);
+    let manifest = service.manifest(owner, lesson.id).await.unwrap();
+    assert_eq!(manifest.voice.as_deref(), Some("x1"));
+    assert!(
+        manifest
+            .blocks
+            .iter()
+            .all(|b| b.status == OnRequest && b.clip.is_none())
+    );
+
+    // Duplicates collapse before the count: two distinct ids out of four.
+    let asked = [
+        ids[1].clone(),
+        ids[1].clone(),
+        ids[0].clone(),
+        ids[0].clone(),
+    ];
+    let manifest = service
+        .request_audio(owner, lesson.id, &asked)
+        .await
+        .unwrap();
+    let status = status_map(&manifest);
+    for (id, s) in &status {
+        let expected = if *id == ids[0] || *id == ids[1] {
+            Pending
+        } else {
+            OnRequest
+        };
+        assert_eq!(*s, expected, "{id}");
+    }
+    assert_eq!(queued_blocks(&env, lesson.id).await, 2);
+}
+
+#[tokio::test]
+async fn an_on_request_block_may_carry_the_clip_of_another_voice() {
+    use crate::ManifestStatus::OnRequest;
+    let owner = domain::UserId::OWNER;
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let a = env.audio.as_ref().unwrap();
+    let first = domain::readable_blocks(&lesson_doc()).remove(0);
+    a.preparer
+        .cache()
+        .ensure(&first.text, "a", domain::ContentLanguage::It)
+        .await
+        .unwrap();
+
+    let manifest = external_service(&env)
+        .manifest(owner, lesson.id)
+        .await
+        .unwrap();
+    let block = manifest
+        .blocks
+        .iter()
+        .find(|b| b.block_id == first.block_id)
+        .unwrap();
+    assert_eq!(block.status, OnRequest);
+    assert_eq!(block.clip.as_ref().map(|c| c.voice.as_str()), Some("a"));
+}
+
+#[tokio::test]
+async fn an_audio_request_is_checked_in_order_and_each_error_has_its_issue() {
+    use domain::IssueKind::{Invalid, TooLong, TooShort};
+    let owner = domain::UserId::OWNER;
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let service = external_service(&env);
+    let ids = readable_ids();
+    let issue = |e: AppError| match e {
+        AppError::Validation(v) => v
+            .into_iter()
+            .map(|i| (i.field, i.issue))
+            .collect::<Vec<_>>(),
+        other => panic!("not a validation error: {other:?}"),
+    };
+
+    let e = service
+        .request_audio(owner, lesson.id, &[])
+        .await
+        .unwrap_err();
+    assert_eq!(issue(e), [("block_ids", TooShort)]);
+    let e = service
+        .request_audio(owner, lesson.id, &ids[..4])
+        .await
+        .unwrap_err();
+    assert_eq!(issue(e), [("block_ids", TooLong)]);
+    let e = service
+        .request_audio(owner, lesson.id, &[ids[0].clone(), "nope".into()])
+        .await
+        .unwrap_err();
+    assert_eq!(issue(e), [("block_ids", Invalid)]);
+    // Nothing was queued by any of the refused requests.
+    assert_eq!(queued_blocks(&env, lesson.id).await, 0);
+
+    // The lesson comes first: someone else's lesson is 404 even with a bad body.
+    let stranger = domain::LessonId::new(Uuid::from_u128(0xdead));
+    let e = service
+        .request_audio(owner, stranger, &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(e, AppError::NotFound));
+}
+
+#[tokio::test]
+async fn an_audio_request_with_read_aloud_off_is_a_conflict_after_the_lesson_check() {
+    let owner = domain::UserId::OWNER;
+    let env = LessonEnv::new(vec![]).await;
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let service = crate::AudioService::new(
+        None,
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        crate::fakes::MemUsers::with_owner(),
+    );
+    let e = service
+        .request_audio(owner, lesson.id, &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        e,
+        AppError::Conflict(crate::ConflictReason::ReadAloudOff)
+    ));
+    let stranger = domain::LessonId::new(Uuid::from_u128(0xdead));
+    let e = service
+        .request_audio(owner, stranger, &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(e, AppError::NotFound));
 }

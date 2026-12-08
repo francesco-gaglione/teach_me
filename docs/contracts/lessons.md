@@ -1,6 +1,7 @@
 # Contratto: Lezioni, tentativi, learning record e glossario
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.17** (2026-12-06).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.18** (2026-12-08).
+> **v1.18:** opening a lesson (`GET /lessons/{id}`) and saving a new lesson queue audio only for local voices; for an ElevenLabs voice the app asks for blocks with `POST /lessons/{id}/audio/requests` (`audio.md` §1, §3.1). Additive change.
 > **v1.17:** in socratic mode the Tutor's `request_lesson` tool applies the same checks as `POST /topics/{id}/lessons` (`skills_not_confirmed`, `not_next_step`) and answers with refusal texts instead of HTTP errors (§3, `chat.md` §6.3). Additive change.
 > **v1.16:** a `kind = lesson` lesson generated for a lesson step carries the step's `branch_key`, and generation trains only skills of that branch: the Planner receives the branch (§4).
 > **v1.15:** `LearningRecord.skill_key` is checked by the backend: `null` or the key of an `active` skill of the Topic; when the cited exercises have a `skill`, one of their skills (§2, §6.3).
@@ -196,8 +197,9 @@ Un termine esistente si **rivede sul posto** (stessa `key`, `updated_at` aggiorn
 | POST | `/topics/{id}/lessons` | `202` il `Job` `lesson_generation` (`queued`) | `400 invalid_id`, `404`, `409 conflict` (Topic non `ready`, oppure c'è già un job `lesson_generation` attivo) |
 | GET | `/topics/{id}/lessons` | `200` lista paginata di `Lesson`, `number` **decrescente** | `400`, `404` |
 | GET | `/lessons?status=in_progress` | `200` lista paginata di `LessonInProgress` (§3.2) | `400 bad_request` (`status` mancante o diverso da `in_progress`) |
-| GET | `/lessons/{id}` | `200` `LessonView` (§3.1); prepara l'audio (`audio.md` §1) | `400 invalid_id`, `404` |
+| GET | `/lessons/{id}` | `200` `LessonView` (§3.1); prepares the audio of local voices (`audio.md` §1) | `400 invalid_id`, `404` |
 | GET | `/lessons/{id}/audio` | `200` manifest dell'audio (`audio.md` §3) | `400 invalid_id`, `404` |
+| POST | `/lessons/{id}/audio/requests` | `200` manifest dell'audio (`audio.md` §3.1) | `400 invalid_id`, `404`, `409 conflict`, `422 validation_failed` |
 | POST | `/lessons/{id}/attempts` | `200` `{ "attempts": [Attempt] }` (§5) | `400 invalid_id`, `404`, `409 conflict` (lezione `completed`), `409 attempt_pending` (tentativo N+1 mentre il tentativo N è `pending`, §5), `422 validation_failed` |
 | PUT | `/lessons/{id}/highlights` | `200` `{ "highlights": [Highlight] }` (§10) | `400 invalid_id`, `404`, `422 validation_failed` |
 | PUT | `/lessons/{id}/strokes` | `200` `{ "strokes": [Stroke] }` (§11) | `400 invalid_id`, `404`, `413 payload_too_large` (corpo oltre 4 MiB), `422 validation_failed` |

@@ -370,6 +370,14 @@
     <string name="lesson_audio_stop_a11y">Ferma la lettura</string>
     <string name="lesson_audio_preparing_a11y">Ascolta, in preparazione</string>
     <string name="lesson_audio_unavailable_a11y">Audio non disponibile per questo blocco</string>
+    <string name="lesson_audio_requesting">Preparo l\'audio…</string>
+    <string name="lesson_audio_requesting_a11y">Preparo l\'audio, tocca per annullare</string>
+    <string name="lesson_audio_requesting_state">In preparazione</string>
+    <string name="lesson_audio_unavailable_toast">Audio non disponibile per questo blocco.</string>
+    <string name="lesson_audio_preparing_next">Preparo il prossimo…</string>
+    <string name="lesson_audio_preparing_next_a11y">Preparo il prossimo blocco</string>
+    <string name="lesson_audio_preparation_failed">Non sono riuscito a preparare l\'audio. Riprova.</string>
+    <string name="lesson_audio_not_ready">L\'audio non è ancora pronto. Riprova tra poco.</string>
     <string name="lesson_audio_now_playing">In lettura</string>
     <string name="lesson_audio_listen_lesson">Ascolta la lezione</string>
     <string name="lesson_audio_disabled_dictation">In registrazione</string>

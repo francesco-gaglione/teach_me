@@ -51,6 +51,11 @@ class ListeningViewModelTest {
 
         override suspend fun getManifest(lessonId: String): ApiResult<AudioManifest> = error("not used")
 
+        override suspend fun requestAudio(
+            lessonId: String,
+            blockIds: List<String>,
+        ): ApiResult<AudioManifest> = error("not used")
+
         override suspend fun getVoices(): ApiResult<TtsVoices> {
             calls++
             return voices()

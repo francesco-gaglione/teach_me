@@ -28,9 +28,18 @@ Stati (testi dell'app, italiano). Icona 20 dp. Tutti 48 dp di altezza minima.
 | **A riposo** (`ready`, o clip di un'altra voce) | `volume-2` (nuova) · solo icona | `inkSoft` | «Ascolta» (+ «il paragrafo» / «il titolo» / «la descrizione del diagramma») |
 | **In riproduzione** | `square` (nuova) · «Ferma» (`ui.label`) | icona e testo `accent` | «Ferma la lettura», stato «In lettura» |
 | **In preparazione** (`pending` senza clip) | `clock` · solo icona | `inkSoft` | «Ascolta, in preparazione», disabilitato (`enabled=false`) |
+| **Su richiesta** (`on_request`, voce esterna, nessuna clip; anche con la clip di un'altra voce) | come «A riposo»: `volume-2` · solo icona, **attivo** | `inkSoft` | «Ascolta» (nessuna differenza: l'utente non deve sapere come nasce l'audio) |
+| **In generazione** (dopo il tocco su un blocco `on_request`/`pending` richiesto dall'app) | `clock` · «Preparo l'audio…» (`ui.label`) | icona e testo `accent` | «Preparo l'audio, tocca per annullare», `stateDescription` «In preparazione», attivo |
 | **Non disponibile** (`failed` senza clip) | `minus-circle` · «Audio non disponibile» | `inkSoft` | «Audio non disponibile per questo blocco», disabilitato |
 
 - «Ferma» e «Audio non disponibile» hanno il **testo** perché sono eventi rari o in corso: servono parole, non silenzio. «In preparazione» sta a parole **una sola volta** nel controllo della lezione (§3): ripeterlo su 30 blocchi riempirebbe la pagina di avvisi. Per questi due stati disabilitati si usa `inkSoft` e non `disabledInk` (informazione da leggere: `inkSoft` su `bg` ≥ 9; `disabledInk` non raggiunge 4,5:1).
+**Blocco su richiesta (voce esterna, issue #75)** — contratto `audio.md` §6:
+
+- Un tocco su «Ascolta» richiede **solo quel blocco** e passa subito a «In generazione» (feedback immediato, nessun dubbio che il tocco sia andato). Icona `clock` **statica** (nessuno spinner: coerenza, Mayer; con «riduci animazioni» non cambia nulla); il testo «Preparo l'audio…» dà il significato, non il colore. Quando la clip è pronta parte da sola e il controllo passa a «Ferma».
+- **Un secondo tocco annulla l'attesa** (solo sul dispositivo: la richiesta resta al server): il controllo torna «A riposo» e, se poi la clip arriva, **non parte da sola** (niente suono non richiesto, §0). Avviare un altro blocco durante l'attesa annulla anche questa.
+- L'annuncio TalkBack «Preparo l'audio» è l'**unica** eccezione alla regola sotto (una volta al tocco, `liveRegion=Polite`), perché non c'è audio in corso con cui sovrapporsi; se un altro blocco sta suonando non si annuncia.
+- **Finisce `failed` senza clip** → stato «Non disponibile» (sopra) e Toast «Audio non disponibile per questo blocco.» (4 s, Polite). **Dopo 60 s senza esito** (rinuncia dell'app): il controllo torna a riposo (se il server dice ancora `pending`: «In preparazione», disabilitato, e si riabilita da solo a `ready`) e Toast «L'audio non è ancora pronto. Riprova tra poco.» Se il blocco finisce `failed` ma esiste la clip di un'altra voce, suona quella senza avviso (§4.1, fallback silenzioso).
+- Blocco già `pending` ma **non** richiesto dall'app, con clip di un'altra voce: resta «A riposo» e suona quella clip (regola di oggi).
 - Pressed `surfacePressed` (forma `full`); focus anello 3 dp; tastiera: Tab, Invio/Spazio.
 - Avviare un blocco ferma quello in corso (contratto §6). Cambiare stato del nome accessibile **non** annuncia nulla (niente live region: la voce di TalkBack non deve sovrapporsi all'audio).
 - **Sostituisce** icona `play-circle` (richiama un video) e testo «Ascolta» sempre visibile.
@@ -59,9 +68,10 @@ Distinzione dall'evidenziatore (`components/highlight.md`): le evidenziazioni so
 | Stato del controllo | Resa |
 |---|---|
 | Funzione spenta o lezione senza manifest | non c'è |
-| Nessun blocco pronto | `volume-2` disabilitato, nome «Ascolta la lezione, in preparazione». Toccandolo non succede nulla; in alternativa tooltip lungo-tocco «In preparazione: ci vuole qualche minuto» |
-| Almeno un blocco pronto | attivo; parte dai blocchi che ha, **salta** quelli senza clip |
-| Alcuni blocchi pronti | come sopra; i blocchi mancanti hanno `clock` (§1) |
+| Almeno un blocco leggibile **riproducibile** (`ready`, `on_request`, o `pending` con clip di un'altra voce) | **attivo**, anche se nessun blocco ha ancora una clip: `on_request` conta come riproducibile. Nome «Ascolta la lezione» |
+| Nessun blocco riproducibile ma qualcuno `pending` (voce locale in coda) | `volume-2` disabilitato, nome «Ascolta la lezione, in preparazione»; tooltip lungo-tocco «In preparazione: ci vuole qualche minuto» |
+| Tutti `failed` senza clip | disabilitato, nome «Audio non disponibile per questa lezione» |
+| Lettura in corso | la lettura **salta** solo i blocchi `failed` senza clip; **aspetta** quelli richiesti e in attesa (sotto). I blocchi in coda non richiesti hanno `clock` (§1) |
 
 **In riproduzione**: sotto la TopBar compare la **barra audio** (`AudioStrip`), 48 dp, fill `surface`, filetto `line` sotto, a tutta larghezza; contenuto dentro la colonna di lettura (padding come i margini):
 
@@ -72,6 +82,19 @@ Distinzione dall'evidenziatore (`components/highlight.md`): le evidenziazioni so
 │ [■ Ferma la lettura]                    [ 1,25× ]│ AudioStrip 48 dp
 └──────────────────────────────────────────────────┘
 ```
+
+**Attesa fra due blocchi** (il successivo è richiesto e ancora in generazione, o è il primo e nessuna clip c'è):
+
+```
+│ [■ Ferma la lettura]  🕐 Preparo il prossimo…  [ 1,25× ]│ AudioStrip 48 dp
+```
+
+- La barra **resta** (non sparisce e riappare: niente sfarfallio) e a centro mostra `clock` 16 dp + «Preparo il prossimo…» (`ui.bodyS` `inkSoft`, una riga, ellissi). All'avvio senza alcuna clip: «Preparo l'audio…». A larghezza compact o font ≥ 1,3 il testo passa su una seconda riga e la barra cresce (altezza minima 48 dp); il chip velocità e «Ferma» non si spostano.
+- **Il blocco appena letto resta segnato** (barra `accent`, §2) finché il successivo non parte: la voce è ferma, il segno dice dov'è arrivata. Il blocco atteso mostra sul proprio controllo «In generazione» (§1), nessuna barra. Allo start passa la barra e il testo sparisce (`fast`).
+- Lo scorrimento automatico (sotto) **non** si muove durante l'attesa: scorre solo all'inizio effettivo del blocco.
+- **Annuncio**: una volta, `liveRegion=Polite`, «Preparo il prossimo blocco», **solo se l'attesa supera 1,5 s** (attese brevi = niente rumore). Non c'è voce in corso con cui sovrapporsi.
+- **Rinuncia dopo 60 s** su un blocco: lo salta e continua con il successivo; non c'è avviso per ogni blocco. Se non resta nulla da leggere, la lettura si ferma con Toast «Non sono riuscito a preparare l'audio. Riprova.» «Ferma la lettura» annulla anche l'attesa.
+- «Ascolta la lezione» non ferma mai la lettura da sola per un blocco lento: il silenzio più lungo del normale è dichiarato dal testo, non da un errore.
 
 - «Ferma la lettura»: pulsante testuale con `square` + testo `ui.label` `accent`, 48 dp. Nella TopBar `volume-2` sparisce mentre la barra c'è.
 - **Velocità attuale**: chip `ui.label` `inkSoft` «1,25×» (48 × 48 dp), a fine barra. **Un tocco passa alla velocità successiva** (0,75× → 1× → 1,25× → 1,5× → 0,75×), vale subito sulla clip in corso e si salva sul dispositivo (la stessa di Impostazioni). Nome accessibile «Velocità 1,25 volte, tocca per cambiare». Il chip sta solo in barra: nessuna icona in più nella TopBar.
@@ -159,9 +182,11 @@ Token esistenti: `accent`, `accentSoft`, `inkSoft`, `ink`, `surface`, `surfacePr
 
 ## 7. Aperto
 
+- Con voce esterna la prima attesa può essere di alcuni secondi per blocco: da misurare in prova se «Preparo il prossimo…» compare troppo spesso e va anticipato (la richiesta dei 3 blocchi successivi lo riduce già).
 - Lo scorrimento automatico sospeso da un gesto manuale non riprende finché la lettura non finisce: se in prova risulta frustrante, riprende al blocco successivo.
 - Controllo da schermo bloccato / notifica multimediale: fuori scope (la lettura si ferma in secondo piano, ADR 0013 §7).
 
 ## Changelog
 
+- 2026-12-08: §1 e §3 audio su richiesta (issue #75): stato «In generazione», annullo, rinuncia a 60 s, «Ascolta la lezione» attivo con blocchi `on_request`, attesa fra blocchi nella barra.
 - 2026-12-08: §4.1 secondo motore di lettura (ElevenLabs, issue #64): riga «Motore» con 2+ motori, filtro delle voci, avviso esterno IT/EN, nessun annuncio sul fallback.

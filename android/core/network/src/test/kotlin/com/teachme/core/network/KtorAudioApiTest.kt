@@ -9,6 +9,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -131,6 +132,49 @@ class KtorAudioApiTest {
             val voices = (api(body).getVoices() as ApiResult.Success).value
             assertTrue(voices.engines.isEmpty())
             assertEquals("local", voices.voices.single().engine)
+        }
+
+    @Test
+    fun requestAudioPostsTheBlockIdsAndMapsOnRequest() =
+        runBlocking {
+            val seen = mutableListOf<String>()
+            val bodies = mutableListOf<String>()
+            val contentTypes = mutableListOf<String>()
+            val client =
+                createBackendHttpClient(
+                    MockEngine { request ->
+                        seen +=
+                            "${request.method.value} ${request.url.encodedPath} ${request.headers[HttpHeaders.Authorization]}"
+                        bodies += (request.body as TextContent).text
+                        contentTypes += (request.body as TextContent).contentType.withoutParameters().toString()
+                        respond(
+                            """{"voice":"v","blocks":[{"block_id":"p2","status":"on_request","clip":null},
+                            |{"block_id":"p3","status":"pending","clip":null}]}
+                            """.trimMargin(),
+                            HttpStatusCode.OK,
+                            json,
+                        )
+                    },
+                    FakeSettings(),
+                    AppVersion("0.1.0"),
+                )
+            val result = KtorAudioApi(client).requestAudio("L1", listOf("p2"))
+            assertEquals(listOf("POST /api/v1/lessons/L1/audio/requests Bearer secret-token"), seen)
+            assertEquals("""{"block_ids":["p2"]}""", bodies.single())
+            assertEquals(listOf("application/json"), contentTypes)
+            val blocks = (result as ApiResult.Success).value.blocks
+            assertEquals(listOf(AudioStatus.OnRequest, AudioStatus.Pending), blocks.map { it.status })
+        }
+
+    @Test
+    fun requestAudioValidationErrorIsAFailure() =
+        runBlocking {
+            val result =
+                api(
+                    """{"error":{"code":"validation_failed","message":"x"}}""",
+                    HttpStatusCode.UnprocessableEntity,
+                ).requestAudio("L1", listOf("zz"))
+            assertTrue(result is ApiResult.Failure)
         }
 
     @Test

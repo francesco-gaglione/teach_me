@@ -2,7 +2,8 @@
 //! the choice of voice and the permission to read a clip
 //! (`docs/contracts/audio.md` §3, §4, §5).
 //!
-//! Nothing here queues work: that is the opening of a lesson
+//! The manifest queues nothing: the opening of a lesson does it for local
+//! voices and the request of the user for every voice
 //! ([`crate::AudioPreparer`]). With no engine configured the service is built
 //! without a preparer and every answer is the "feature off" one.
 
@@ -23,7 +24,13 @@ pub enum ManifestStatus {
     Ready,
     Pending,
     Failed,
+    /// The user's voice is external and nothing was asked for this block yet:
+    /// no clip in that voice, no queue entry (`audio.md` §3).
+    OnRequest,
 }
+
+/// Most blocks one audio request may name (`audio.md` §3.1).
+pub const MAX_REQUESTED_BLOCKS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestClip {
@@ -168,6 +175,80 @@ impl AudioService {
             .get(user, lesson)
             .await?
             .ok_or(AppError::NotFound)?;
+        self.manifest_of(user, lesson, &stored).await
+    }
+
+    /// The user asks to hear `block_ids` (`audio.md` §3.1): the blocks with
+    /// no clip in their voice go to the front of the queue. Answers with the
+    /// manifest. Checked in this order: the lesson is the user's (`NotFound`),
+    /// the feature is on (`Conflict`), then the ids (`Validation`).
+    pub async fn request_audio(
+        &self,
+        user: UserId,
+        lesson: LessonId,
+        block_ids: &[String],
+    ) -> Result<Manifest, AppError> {
+        let stored = self
+            .lessons
+            .get(user, lesson)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let Some(audio) = &self.audio else {
+            return Err(AppError::Conflict(ConflictReason::ReadAloudOff));
+        };
+        // Duplicates collapse before the count; collecting stops one past the
+        // limit, so a huge list costs no more than a short one.
+        let mut distinct: Vec<String> = Vec::new();
+        for id in block_ids {
+            if !distinct.contains(id) {
+                distinct.push(id.clone());
+                if distinct.len() > MAX_REQUESTED_BLOCKS {
+                    break;
+                }
+            }
+        }
+        let issue = |kind| AppError::validation(ValidationIssue::new("block_ids", kind));
+        if distinct.is_empty() {
+            return Err(issue(IssueKind::TooShort));
+        }
+        if distinct.len() > MAX_REQUESTED_BLOCKS {
+            return Err(issue(IssueKind::TooLong));
+        }
+        let readable = readable_blocks(&stored.document);
+        if distinct
+            .iter()
+            .any(|id| !readable.iter().any(|b| &b.block_id == id))
+        {
+            return Err(issue(IssueKind::Invalid));
+        }
+        let language = self.language_of(user, &stored).await?;
+        audio
+            .request(user, lesson, &stored.document, language, &distinct)
+            .await
+            .map_err(storage)?;
+        self.manifest_of(user, lesson, &stored).await
+    }
+
+    /// The voice speaks the language of the lesson's topic.
+    async fn language_of(
+        &self,
+        user: UserId,
+        stored: &domain::StoredLesson,
+    ) -> Result<domain::ContentLanguage, AppError> {
+        Ok(self
+            .topics
+            .get(user, stored.lesson.topic_id)
+            .await?
+            .ok_or(AppError::NotFound)?
+            .language)
+    }
+
+    async fn manifest_of(
+        &self,
+        user: UserId,
+        lesson: LessonId,
+        stored: &domain::StoredLesson,
+    ) -> Result<Manifest, AppError> {
         let Some(audio) = &self.audio else {
             return Ok(Manifest {
                 voice: None,
@@ -175,19 +256,14 @@ impl AudioService {
             });
         };
         let cache = audio.cache();
-        // The voice speaks the language of the lesson's topic.
-        let language = self
-            .topics
-            .get(user, stored.lesson.topic_id)
-            .await?
-            .ok_or(AppError::NotFound)?
-            .language;
+        let language = self.language_of(user, stored).await?;
         let voice = audio.voice_of(user).await.map_err(storage)?;
         let queued = audio.states(lesson, &voice).await.map_err(storage)?;
         // After an instant fallback the external entry is `failed` while the
         // local one is still on its way: the app must keep polling (ADR 0025 §4).
         let local_voice = cache.local_default_voice();
-        let fallback = if cache.is_external_voice(&voice) {
+        let external = cache.is_external_voice(&voice);
+        let fallback = if external {
             audio.states(lesson, &local_voice).await.map_err(storage)?
         } else {
             HashMap::default()
@@ -217,8 +293,13 @@ impl AudioService {
                     );
                 let state = match queued.get(&block.block_id) {
                     Some(BlockAudioState::Failed) if !fallback_coming => ManifestStatus::Failed,
-                    // Queued, running, never asked for yet, or failed with its
-                    // local fallback still being made.
+                    // An external voice is never queued by itself: with no
+                    // entry in that voice the block waits for a request, even
+                    // if an entry of another voice (made before the user
+                    // changed voice) is still queued.
+                    None if external => ManifestStatus::OnRequest,
+                    // Queued, running, never asked for yet (local voice), or
+                    // failed with its local fallback still being made.
                     _ => ManifestStatus::Pending,
                 };
                 (state, other)

@@ -1092,3 +1092,109 @@ async fn clips_are_sent_whole_or_by_range_in_chunks() {
     assert_eq!(odd.bytes.len(), 150_000);
     let _ = std::fs::remove_dir_all(&app.dir);
 }
+
+#[tokio::test]
+async fn audio_on_demand_for_an_external_voice_over_http() {
+    let app = App::build(vec![say(&plan()), say(&document())], true, true).await;
+    let lesson = generated(&app).await;
+    let preparer = app.state.audio.clone().unwrap();
+    preparer.set_external_voices(vec![rachel()]).await.unwrap();
+    assert_eq!(
+        put_voice(&app, "elevenlabs.abc").await.status,
+        StatusCode::OK
+    );
+
+    // Opening queues nothing for the external voice and nothing is asked yet.
+    let queued_before = count(&app, "audio_queue").await;
+    assert_eq!(
+        app.get(&format!("/api/v1/lessons/{lesson}")).await.status,
+        StatusCode::OK
+    );
+    let path = format!("/api/v1/lessons/{lesson}/audio");
+    let manifest = app.get(&path).await;
+    assert_eq!(manifest.body["voice"], "elevenlabs.abc");
+    let all = blocks(&manifest);
+    assert!(all.len() >= 2);
+    assert!(all.iter().all(|(_, status, _)| status == "on_request"));
+    let external_entries = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM audio_queue WHERE voice LIKE 'elevenlabs.%'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        external_entries, 0,
+        "{queued_before} entries are the local ones"
+    );
+
+    // A request answers with the manifest: the asked block is pending.
+    let requests = format!("{path}/requests");
+    let first = all[0].0.clone();
+    let asked = app
+        .post(&requests, json!({"block_ids": [first, first]}))
+        .await;
+    assert_eq!(asked.status, StatusCode::OK, "{}", asked.body);
+    let after = blocks(&asked);
+    assert_eq!(after[0].1, "pending");
+    assert!(
+        after[1..]
+            .iter()
+            .all(|(_, status, _)| status == "on_request")
+    );
+
+    // Errors, in the order of the contract.
+    let bad_id = app
+        .post(
+            "/api/v1/lessons/not-an-id/audio/requests",
+            json!({"block_ids": ["x"]}),
+        )
+        .await;
+    assert_eq!(bad_id.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_id.body["error"]["code"], "invalid_id");
+    let nowhere = app
+        .post(
+            &format!("/api/v1/lessons/{}/audio/requests", Uuid::now_v7()),
+            json!({"block_ids": []}),
+        )
+        .await;
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+    let ids: Vec<&str> = all.iter().map(|(id, _, _)| id.as_str()).collect();
+    for (body, issue) in [
+        (json!({"block_ids": []}), "too_short"),
+        (json!({"block_ids": &ids[..4.min(ids.len())]}), "too_long"),
+        (json!({"block_ids": [first, "nope"]}), "invalid"),
+    ] {
+        if issue == "too_long" && ids.len() < 4 {
+            continue;
+        }
+        let r = app.post(&requests, body).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{issue}");
+        assert_eq!(r.body["error"]["code"], "validation_failed");
+        assert_eq!(
+            r.body["error"]["details"],
+            json!([{"field": "block_ids", "issue": issue}])
+        );
+    }
+    let _ = std::fs::remove_dir_all(&app.dir);
+}
+
+#[tokio::test]
+async fn an_audio_request_with_read_aloud_off_is_409_after_the_lesson_check() {
+    let app = App::new(vec![say(&plan()), say(&document())], false).await;
+    let lesson = generated(&app).await;
+    let r = app
+        .post(
+            &format!("/api/v1/lessons/{lesson}/audio/requests"),
+            json!({"block_ids": ["x"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(r.body["error"]["code"], "conflict");
+    let nowhere = app
+        .post(
+            &format!("/api/v1/lessons/{}/audio/requests", Uuid::now_v7()),
+            json!({"block_ids": ["x"]}),
+        )
+        .await;
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+}

@@ -5,7 +5,7 @@
 //! [`AudioWorker`] is the single worker that makes them, one at a time. The
 //! queue is internal: it is not a `Job` and never uses the LLM key.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -152,6 +152,10 @@ impl AudioPreparer {
     /// user's voice. With `front` (a lesson opened by the user) its queued
     /// blocks also move ahead of every other lesson's, and blocks that had
     /// `failed` are queued again.
+    ///
+    /// With an external voice nothing is queued, so the monthly characters
+    /// are spent only on what the user asks to hear ([`Self::request`], ADR
+    /// 0025 update 2026-12-08); the clips found are still granted.
     pub async fn prepare(
         &self,
         user: UserId,
@@ -161,27 +165,12 @@ impl AudioPreparer {
         front: bool,
     ) -> Result<(), AudioError> {
         let voice = self.voice_of(user).await?;
-        let mut missing = Vec::new();
-        let mut found = Vec::new();
-        // Opening a lesson is a use of its clips: a clip found here is not
-        // queued again, so it must not be deleted before the manifest that
-        // follows names it (`ClipCache::clean_up`).
-        let held = self.cache.hold().await;
-        for block in readable_blocks(document) {
-            if let Some(clip) = self.cache.find(&block.text, &voice, language).await? {
-                found.push(clip.id);
-            } else {
-                missing.push(AudioRequest {
-                    lesson_id: lesson,
-                    voice: voice.clone(),
-                    language,
-                    block_id: block.block_id,
-                    text: block.text,
-                });
-            }
+        let missing = self
+            .scan(user, lesson, document, language, &voice, None)
+            .await?;
+        if self.cache.is_external_voice(&voice) {
+            return Ok(());
         }
-        self.cache.grant(user, &found).await?;
-        drop(held);
         if missing.is_empty() && !front {
             return Ok(());
         }
@@ -190,6 +179,77 @@ impl AudioPreparer {
             self.wake.notify_one();
         }
         Ok(())
+    }
+
+    /// The audio the user asks for (`audio.md` §3.1): every distinct block of
+    /// `block_ids` that has no clip in the user's voice is queued ahead of
+    /// all other entries, and one that had `failed` starts over. It works for
+    /// local voices too, where it only moves the blocks to the front. Ids that
+    /// are not readable blocks of `document` are ignored: the caller checks
+    /// them.
+    pub async fn request(
+        &self,
+        user: UserId,
+        lesson: LessonId,
+        document: &Value,
+        language: ContentLanguage,
+        block_ids: &[String],
+    ) -> Result<(), AudioError> {
+        let voice = self.voice_of(user).await?;
+        let wanted: HashSet<&str> = block_ids.iter().map(String::as_str).collect();
+        let missing = self
+            .scan(user, lesson, document, language, &voice, Some(&wanted))
+            .await?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        // `enqueue_fallback` and not `enqueue`: the entries of the lesson's
+        // other voices are not obsolete here (the local fallback of a block
+        // that failed in the external voice may still be waiting).
+        self.queue
+            .enqueue_fallback(lesson, &voice, &missing)
+            .await?;
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Finds the clips of the readable blocks (only `wanted`, if given) in
+    /// `voice`, grants them to `user` and returns the requests of the blocks
+    /// that have none.
+    async fn scan(
+        &self,
+        user: UserId,
+        lesson: LessonId,
+        document: &Value,
+        language: ContentLanguage,
+        voice: &str,
+        wanted: Option<&HashSet<&str>>,
+    ) -> Result<Vec<AudioRequest>, AudioError> {
+        let mut missing = Vec::new();
+        let mut found = Vec::new();
+        // Opening a lesson is a use of its clips: a clip found here is not
+        // queued again, so it must not be deleted before the manifest that
+        // follows names it (`ClipCache::clean_up`).
+        let held = self.cache.hold().await;
+        for block in readable_blocks(document) {
+            if wanted.is_some_and(|w| !w.contains(block.block_id.as_str())) {
+                continue;
+            }
+            if let Some(clip) = self.cache.find(&block.text, voice, language).await? {
+                found.push(clip.id);
+            } else {
+                missing.push(AudioRequest {
+                    lesson_id: lesson,
+                    voice: voice.to_owned(),
+                    language,
+                    block_id: block.block_id,
+                    text: block.text,
+                });
+            }
+        }
+        self.cache.grant(user, &found).await?;
+        drop(held);
+        Ok(missing)
     }
 
     /// Which blocks of the lesson are waiting, being made or out of attempts
@@ -776,6 +836,11 @@ pub(crate) mod tests {
             .map(|i| json!({"type": "paragraph", "id": format!("{prefix}{i}"), "text": format!("{prefix}{i}")}))
             .collect();
         json!({"blocks": blocks})
+    }
+
+    /// The block ids of `doc(prefix, n)`.
+    fn ids(prefix: &str, n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("{prefix}{i}")).collect()
     }
 
     fn spoken(e: &Env) -> Vec<String> {
@@ -1383,7 +1448,13 @@ pub(crate) mod tests {
         let e = env_external(1000, true);
         set_external_failure(&e, FailMode::Unavailable);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 2),
+                ContentLanguage::It,
+                &ids("a", 2),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1442,7 +1513,13 @@ pub(crate) mod tests {
     async fn a_block_of_a_dropped_external_voice_goes_to_the_local_voice() {
         let e = env_external(1000, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 2),
+                ContentLanguage::It,
+                &ids("a", 2),
+            )
             .await
             .unwrap();
         e.preparer.set_external_voices(vec![]).await.unwrap();
@@ -1548,7 +1625,13 @@ pub(crate) mod tests {
     async fn an_unknown_voice_from_the_external_engine_falls_back_without_an_attempt() {
         let e = env_external(1000, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         set_external_failure(&e, FailMode::UnknownVoice);
@@ -1607,7 +1690,13 @@ pub(crate) mod tests {
     async fn a_402_on_a_block_removes_the_voice_and_the_local_voice_takes_the_block() {
         let e = env_external(1000, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         set_external_failure(&e, FailMode::NotAllowed);
@@ -1632,7 +1721,13 @@ pub(crate) mod tests {
     async fn an_unavailable_engine_does_not_remove_the_voice() {
         let e = env_external(1000, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         set_external_failure(&e, FailMode::Unavailable);
@@ -1644,7 +1739,13 @@ pub(crate) mod tests {
     async fn a_reached_cap_falls_back_without_calling_the_engine() {
         let e = env_external(0, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1667,7 +1768,13 @@ pub(crate) mod tests {
         let e = env_external(1000, true);
         set_external_failure(&e, FailMode::Rejects);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         for expected in [BlockAudioState::Queued, BlockAudioState::Queued] {
@@ -1694,7 +1801,13 @@ pub(crate) mod tests {
             .unwrap();
         set_external_failure(&e, FailMode::Unavailable);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         e.worker.step().await.unwrap();
@@ -1705,7 +1818,13 @@ pub(crate) mod tests {
     async fn a_reroute_that_cannot_queue_the_fallback_loses_no_block() {
         let e = env_external(1000, true);
         e.preparer
-            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 1),
+                ContentLanguage::It,
+                &ids("a", 1),
+            )
             .await
             .unwrap();
         e.preparer.set_external_voices(vec![]).await.unwrap();
@@ -1771,5 +1890,162 @@ pub(crate) mod tests {
             e.preparer.states(lesson(1), "a").await.unwrap()["a1"],
             BlockAudioState::Queued
         );
+    }
+
+    // ---- audio on demand (ADR 0025 update 2026-12-08)
+
+    fn ids_of(e: &Env, lesson_id: LessonId, voice: &str) -> impl Future<Output = Vec<String>> {
+        let preparer = e.preparer.clone();
+        let voice = voice.to_owned();
+        async move {
+            let mut ids: Vec<String> = preparer
+                .states(lesson_id, &voice)
+                .await
+                .unwrap()
+                .into_keys()
+                .collect();
+            ids.sort();
+            ids
+        }
+    }
+
+    #[tokio::test]
+    async fn preparing_queues_nothing_for_an_external_voice_but_grants_the_clips_found() {
+        let e = env_external(1000, true);
+        let clip = e
+            .cache
+            .ensure("a1", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, true)
+            .await
+            .unwrap();
+        assert_eq!(ids_of(&e, lesson(1), "x1").await, Vec::<String>::new());
+        assert_eq!(e.worker.step().await.unwrap(), Step::Idle);
+        assert!(e.cache.is_granted(USER, clip.id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_request_queues_the_listed_blocks_ahead_of_every_other_entry() {
+        let e = env_external(1000, true);
+        e.queue
+            .enqueue(
+                lesson(9),
+                "x1",
+                &[AudioRequest {
+                    lesson_id: lesson(9),
+                    voice: "x1".into(),
+                    language: ContentLanguage::It,
+                    block_id: "z1".into(),
+                    text: "z1".into(),
+                }],
+                false,
+            )
+            .await
+            .unwrap();
+        // Two requests for lesson 1; the repeated and unlisted ids are harmless.
+        e.preparer
+            .request(
+                USER,
+                lesson(1),
+                &doc("a", 3),
+                ContentLanguage::It,
+                &["a2".into(), "a2".into()],
+            )
+            .await
+            .unwrap();
+        e.preparer
+            .request(
+                USER,
+                lesson(2),
+                &doc("b", 3),
+                ContentLanguage::It,
+                &["b3".into()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(ids_of(&e, lesson(1), "x1").await, ["a2"]);
+        drain(&e).await;
+        assert_eq!(
+            e.ext
+                .as_ref()
+                .unwrap()
+                .spoken
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>(),
+            ["b3", "a2", "z1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_starts_a_failed_block_over_and_leaves_a_ready_one_alone() {
+        let e = env_external(1000, true);
+        e.cache
+            .ensure("a2", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        let ask = ids("a", 2);
+        e.preparer
+            .request(USER, lesson(1), &doc("a", 2), ContentLanguage::It, &ask)
+            .await
+            .unwrap();
+        // Only the block with no clip is queued.
+        assert_eq!(ids_of(&e, lesson(1), "x1").await, ["a1"]);
+
+        set_external_failure(&e, FailMode::Unavailable);
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        assert_eq!(
+            e.preparer.states(lesson(1), "x1").await.unwrap()["a1"],
+            BlockAudioState::Failed
+        );
+
+        // Asking again starts it over, with no attempts used.
+        set_external_failure(&e, FailMode::Never);
+        e.preparer
+            .request(USER, lesson(1), &doc("a", 2), ContentLanguage::It, &ask)
+            .await
+            .unwrap();
+        assert_eq!(
+            e.preparer.states(lesson(1), "x1").await.unwrap()["a1"],
+            BlockAudioState::Queued
+        );
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+        assert!(e.preparer.states(lesson(1), "x1").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_works_for_a_local_voice_too() {
+        let e = env();
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        e.preparer
+            .prepare(USER, lesson(2), &doc("b", 2), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        e.preparer
+            .request(
+                USER,
+                lesson(2),
+                &doc("b", 2),
+                ContentLanguage::It,
+                &["b2".into()],
+            )
+            .await
+            .unwrap();
+        drain(&e).await;
+        assert_eq!(spoken(&e), ["b1", "b2", "a1", "a2"]);
     }
 }

@@ -28,10 +28,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
@@ -154,6 +157,17 @@ internal fun ListenButton(
     // While a field records or transcribes the controls stay readable but cannot start audio over the microphone.
     val dictating = dictationBusyAnywhere()
     when (state) {
+        BlockListenState.Requestable -> RestingControl(kind, dictating, onClick)
+        is BlockListenState.Requesting ->
+            AudioControl(
+                icon = TeachIcons.Clock,
+                label = stringResource(R.string.lesson_audio_requesting),
+                tint = colors.accent,
+                description = stringResource(R.string.lesson_audio_requesting_a11y),
+                stateText = stringResource(R.string.lesson_audio_requesting_state),
+                announce = state.announce,
+                onClick = onClick,
+            )
         is BlockListenState.Playable ->
             if (state.playing) {
                 AudioControl(
@@ -165,22 +179,7 @@ internal fun ListenButton(
                     onClick = onClick,
                 )
             } else {
-                AudioControl(
-                    icon = TeachIcons.Volume2,
-                    label = null,
-                    tint = colors.inkSoft,
-                    description =
-                        stringResource(
-                            when (kind) {
-                                ListenKind.Paragraph -> R.string.lesson_audio_listen_paragraph_a11y
-                                ListenKind.Heading -> R.string.lesson_audio_listen_heading_a11y
-                                ListenKind.Diagram -> R.string.lesson_audio_listen_diagram_a11y
-                            },
-                        ),
-                    enabled = !dictating,
-                    stateText = if (dictating) stringResource(R.string.lesson_audio_disabled_dictation) else null,
-                    onClick = onClick,
-                )
+                RestingControl(kind, dictating, onClick)
             }
         BlockListenState.Preparing ->
             AudioControl(
@@ -203,6 +202,31 @@ internal fun ListenButton(
     }
 }
 
+/** "A riposo" and "Su richiesta" look and read the same: the learner does not need to know how the audio is made. */
+@Composable
+private fun RestingControl(
+    kind: ListenKind,
+    dictating: Boolean,
+    onClick: () -> Unit,
+) {
+    AudioControl(
+        icon = TeachIcons.Volume2,
+        label = null,
+        tint = TeachTheme.colors.inkSoft,
+        description =
+            stringResource(
+                when (kind) {
+                    ListenKind.Paragraph -> R.string.lesson_audio_listen_paragraph_a11y
+                    ListenKind.Heading -> R.string.lesson_audio_listen_heading_a11y
+                    ListenKind.Diagram -> R.string.lesson_audio_listen_diagram_a11y
+                },
+            ),
+        enabled = !dictating,
+        stateText = if (dictating) stringResource(R.string.lesson_audio_disabled_dictation) else null,
+        onClick = onClick,
+    )
+}
+
 /**
  * Icon (20 dp) with an optional word, at least 48 x 48 dp, pressed fill `surfacePressed`, focus ring. Disabled controls
  * keep `inkSoft` (they carry information to read, `disabledInk` is too faint).
@@ -217,6 +241,7 @@ internal fun AudioControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     stateText: String? = null,
+    announce: Boolean = false,
 ) {
     val state = rememberInteractionState()
     val shape = TeachTheme.shapes.full
@@ -236,6 +261,8 @@ internal fun AudioControl(
             .semantics {
                 contentDescription = description
                 if (stateText != null) stateDescription = stateText
+                // Only "Preparo l'audio" speaks up, once, when nothing else is playing (lesson-audio.md section 1).
+                if (announce) liveRegion = LiveRegionMode.Polite
             },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -260,6 +287,7 @@ fun AudioStrip(
     onStop: () -> Unit,
     onCycleSpeed: () -> Unit,
     modifier: Modifier = Modifier,
+    wait: ReadingWait? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = TeachTheme.spacing.md),
 ) {
     val colors = TeachTheme.colors
@@ -278,7 +306,11 @@ fun AudioStrip(
                 description = stringResource(R.string.lesson_audio_stop_reading),
                 onClick = onStop,
             )
-            Spacer(Modifier.weight(1f))
+            if (wait == null) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                WaitNotice(wait, Modifier.weight(1f))
+            }
             AudioControl(
                 icon = null,
                 label = speedLabel(speed),
@@ -288,6 +320,44 @@ fun AudioStrip(
             )
         }
         Box(Modifier.fillMaxWidth().height(TeachTheme.stroke.hairline).background(colors.line))
+    }
+}
+
+/** "Preparo il prossimo…" between two blocks; said once, politely, only when the wait lasts over 1.5 s. */
+@Composable
+private fun WaitNotice(
+    wait: ReadingWait,
+    modifier: Modifier = Modifier,
+) {
+    val text =
+        stringResource(if (wait.first) R.string.lesson_audio_requesting else R.string.lesson_audio_preparing_next)
+    val spoken = stringResource(R.string.lesson_audio_preparing_next_a11y)
+    Row(
+        modifier
+            .padding(horizontal = TeachTheme.spacing.xs)
+            .semantics {
+                if (wait.announce) {
+                    contentDescription = spoken
+                    liveRegion = LiveRegionMode.Polite
+                }
+            },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TeachIcon(
+            TeachIcons.Clock,
+            contentDescription = null,
+            tint = TeachTheme.colors.inkSoft,
+            size = TeachTheme.layout.iconSizeSmall,
+        )
+        Spacer(Modifier.width(TeachTheme.spacing.xxs))
+        TeachText(
+            text,
+            style = TeachTheme.typography.ui.bodyS,
+            color = TeachTheme.colors.inkSoft,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -322,6 +392,8 @@ private fun ListenSamples(dark: Boolean) {
             listOf(
                 BlockListenState.Playable("/audio/clips/a", playing = false),
                 BlockListenState.Playable("/audio/clips/a", playing = true),
+                BlockListenState.Requestable,
+                BlockListenState.Requesting(announce = true),
                 BlockListenState.Preparing,
                 BlockListenState.Unavailable,
             )
@@ -398,6 +470,15 @@ private fun StripSamples(dark: Boolean) {
             AudioStrip(PlaybackSpeed.X125, onStop = {}, onCycleSpeed = {})
             Spacer(Modifier.height(16.dp))
             AudioStrip(PlaybackSpeed.X075, onStop = {}, onCycleSpeed = {})
+            Spacer(Modifier.height(16.dp))
+            AudioStrip(
+                PlaybackSpeed.X1,
+                onStop = {},
+                onCycleSpeed = {},
+                wait = ReadingWait(first = false, announce = true),
+            )
+            Spacer(Modifier.height(16.dp))
+            AudioStrip(PlaybackSpeed.X1, onStop = {}, onCycleSpeed = {}, wait = ReadingWait(first = true))
         }
     }
 }

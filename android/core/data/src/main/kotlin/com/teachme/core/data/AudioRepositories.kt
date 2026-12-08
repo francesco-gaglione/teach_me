@@ -33,6 +33,11 @@ class DefaultAudioRepository
     ) : AudioRepository {
         override suspend fun getManifest(lessonId: String): ApiResult<AudioManifest> = api.getManifest(lessonId)
 
+        override suspend fun requestAudio(
+            lessonId: String,
+            blockIds: List<String>,
+        ): ApiResult<AudioManifest> = api.requestAudio(lessonId, blockIds)
+
         override suspend fun getVoices(): ApiResult<TtsVoices> = api.getVoices()
     }
 

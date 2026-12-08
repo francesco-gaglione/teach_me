@@ -467,6 +467,7 @@ internal fun LessonContent(
                             speed = audio.speed,
                             onStop = audioVm::stop,
                             onCycleSpeed = audioVm::cycleSpeed,
+                            wait = audio.readingWait,
                             contentPadding = PaddingValues(start = startPad, end = endPad),
                         )
                     }
