@@ -12,15 +12,16 @@ use time::OffsetDateTime;
 
 use domain::{
     BranchStatus, Clock, DIAGNOSTIC_PROBE, EvidenceRecord, EvidenceRepository, EvidenceResult,
-    EvidenceSource, EvidenceVerdict, ExerciseClass, IdGenerator, LessonId, LessonRepository,
-    LessonStatus, LevelChange, Placement, RepositoryError, SessionKind, SessionRef, SessionResult,
-    Skill, SkillKey, SkillRepository, Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic,
-    TopicEvent, TopicEventPayload, TopicEventPublisher, TutorMode, TutorRuleError, TutorSession,
-    TutorSessionRepository, TutorSessionStatus, UserId, diagnostic_placement,
-    diagnostic_questions_left, next_diagnostic_question, placed_levels, recall_for,
+    EvidenceSource, EvidenceVerdict, ExerciseClass, IdGenerator, LevelChange, Placement,
+    RepositoryError, SessionKind, SessionRef, SessionResult, Skill, SkillKey, SkillRepository,
+    Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic, TopicEvent, TopicEventPayload,
+    TopicEventPublisher, TutorMode, TutorRuleError, TutorSession, TutorSessionRepository,
+    TutorSessionStatus, UserId, diagnostic_placement, diagnostic_questions_left,
+    next_diagnostic_question, placed_levels, recall_for,
 };
 use serde_json::{Map, Value, json};
 
+use crate::diagnosis_history::DiagnosisHistory;
 use crate::error::AppError;
 use crate::skill_evidence::{EvidenceOrigin, NewEvidence, SkillEvidence};
 use crate::time_util::now_millis;
@@ -29,6 +30,18 @@ use crate::tutor_sessions::surprise_rubric;
 /// Tries to hand out a slot before giving up on a session that keeps changing
 /// under it.
 const MAX_TRIES: usize = 3;
+
+/// The skill changed under every try of a placement.
+#[derive(Debug, thiserror::Error)]
+#[error("the skill changed under {MAX_TRIES} placement tries in a row")]
+struct PlacementContended;
+
+/// What one round of `place` did.
+enum Placed {
+    Done(Option<LevelChange>),
+    /// The stored skill is not the one the decision was computed from.
+    Conflict,
+}
 
 /// A rule that cannot fail with the values built here is a defect.
 fn rule_failure(e: TutorRuleError) -> AppError {
@@ -52,8 +65,8 @@ pub struct DiagnosticPlacement {
     sessions: Arc<dyn TutorSessionRepository>,
     skills: Arc<dyn SkillRepository>,
     evidence: Arc<dyn EvidenceRepository>,
-    /// Tells whether a lesson diagnostic was completed (`is_first_diagnosis`).
-    lessons: Arc<dyn LessonRepository>,
+    /// What counts as an earlier diagnosis, shared with the lesson path.
+    history: Arc<DiagnosisHistory>,
     recorder: Arc<SkillEvidence>,
     events: Arc<dyn TopicEventPublisher>,
     clock: Arc<dyn Clock>,
@@ -67,7 +80,7 @@ impl DiagnosticPlacement {
         sessions: Arc<dyn TutorSessionRepository>,
         skills: Arc<dyn SkillRepository>,
         evidence: Arc<dyn EvidenceRepository>,
-        lessons: Arc<dyn LessonRepository>,
+        history: Arc<DiagnosisHistory>,
         recorder: Arc<SkillEvidence>,
         events: Arc<dyn TopicEventPublisher>,
         clock: Arc<dyn Clock>,
@@ -77,7 +90,7 @@ impl DiagnosticPlacement {
             sessions,
             skills,
             evidence,
-            lessons,
+            history,
             recorder,
             events,
             clock,
@@ -356,6 +369,11 @@ impl DiagnosticPlacement {
     /// stored rows, and it is only touched when the level moves. A skill
     /// already placed by this session is left alone, so a replay never undoes
     /// what changed the level since. `None` when the level did not change.
+    ///
+    /// The write is compare-and-set against the state the decision was
+    /// computed from: when a demotion (review, surprise check, a late grading)
+    /// landed in between, everything is read and decided again, up to
+    /// `MAX_TRIES` times, and then it fails rather than drop the placement.
     async fn place(
         &self,
         user: UserId,
@@ -364,6 +382,24 @@ impl DiagnosticPlacement {
         skill: &Skill,
         level: u8,
     ) -> Result<Option<LevelChange>, AppError> {
+        for _ in 0..MAX_TRIES {
+            if let Placed::Done(change) = self.try_place(user, topic, session, skill, level).await?
+            {
+                return Ok(change);
+            }
+        }
+        Err(AppError::Storage(Box::new(PlacementContended)))
+    }
+
+    /// One read-decide-write round of [`Self::place`].
+    async fn try_place(
+        &self,
+        user: UserId,
+        topic: &Topic,
+        session: &TutorSession,
+        skill: &Skill,
+        level: u8,
+    ) -> Result<Placed, AppError> {
         let history = self
             .evidence
             .list_for_skill(user, topic.id, &skill.key)
@@ -382,7 +418,7 @@ impl DiagnosticPlacement {
             .or_else(|| mine.iter().max_by_key(|r| r.evidence.created_at));
         let Some(stamp) = stamp_row.map(|r| r.evidence.created_at) else {
             tracing::error!(skill = %skill.key, session = %session.id, "a placed skill with no diagnostic evidence: not placed");
-            return Ok(None);
+            return Ok(Placed::Done(None));
         };
         // The current state, not the one the caller read: the placement is
         // decided against what is stored now.
@@ -394,7 +430,7 @@ impl DiagnosticPlacement {
             .flat_map(|b| b.skills)
             .find(|s| s.key == skill.key)
         else {
-            return Ok(None);
+            return Ok(Placed::Done(None));
         };
         if !current.estimated && current.level_changed_at.is_some_and(|at| at >= stamp) {
             // Placed by this very session before (a replay after a crash
@@ -412,10 +448,20 @@ impl DiagnosticPlacement {
                     from,
                     to: current.level,
                 });
-            return Ok(replay);
+            return Ok(Placed::Done(replay));
         }
         let first = self
-            .is_first_diagnosis(user, topic, &skill.key, &history, session)
+            .history
+            .is_first(
+                user,
+                topic.id,
+                &skill.key,
+                &history,
+                SessionRef {
+                    kind: SessionKind::Chat,
+                    id: session.id.as_uuid(),
+                },
+            )
             .await?;
         let (new_level, peak) = placed_levels(&current, level, first);
         let mut moved = current.clone();
@@ -426,72 +472,21 @@ impl DiagnosticPlacement {
             moved.level_changed_at = Some(stamp);
         }
         if moved == current {
-            return Ok(None);
+            return Ok(Placed::Done(None));
         }
-        self.skills.update_skill(user, topic.id, &moved).await?;
-        Ok((new_level != current.level).then(|| LevelChange {
-            skill_key: skill.key.clone(),
-            from: current.level,
-            to: new_level,
-        }))
-    }
-
-    /// Whether this is the first diagnosis of the skill: no other session
-    /// that placed it. What counts is what was placed, not what was asked: a
-    /// chat diagnostic that finished with the skill still under evaluation (its
-    /// question pending), or that never reached it, measured nothing. So a chat
-    /// session counts when it finished and the skill is placed by its slots (a
-    /// slot graded later places it, and then it counts); a lesson one, when
-    /// the lesson was completed. An abandoned session placed nothing.
-    async fn is_first_diagnosis(
-        &self,
-        user: UserId,
-        topic: &Topic,
-        skill: &SkillKey,
-        history: &[EvidenceRecord],
-        session: &TutorSession,
-    ) -> Result<bool, AppError> {
-        let mut seen = Vec::new();
-        for record in history
-            .iter()
-            .filter(|r| r.evidence.source == EvidenceSource::Diagnostic)
+        if !self
+            .skills
+            .update_skill_guarded(user, topic.id, &current, &moved)
+            .await?
         {
-            let Some(other) = record.evidence.session else {
-                continue;
-            };
-            if other.id == session.id.as_uuid() || seen.contains(&other.id) {
-                continue;
-            }
-            seen.push(other.id);
-            let placed = match other.kind {
-                SessionKind::Chat => {
-                    let found = self
-                        .sessions
-                        .get_session(user, domain::TutorSessionId::new(other.id))
-                        .await?;
-                    match found {
-                        Some(s) if s.status == TutorSessionStatus::Finished => {
-                            let (skills, _) = self.branch(user, topic, &s).await?;
-                            let slots = self.sessions.slots(user, s.id).await?;
-                            matches!(
-                                diagnostic_placement(&skills, &slots, skill),
-                                Placement::Placed(_)
-                            )
-                        }
-                        _ => false,
-                    }
-                }
-                SessionKind::Lesson => self
-                    .lessons
-                    .get(user, LessonId::new(other.id))
-                    .await?
-                    .is_some_and(|l| l.lesson.status == LessonStatus::Completed),
-                SessionKind::Review => false,
-            };
-            if placed {
-                return Ok(false);
-            }
+            return Ok(Placed::Conflict);
         }
-        Ok(true)
+        Ok(Placed::Done((new_level != current.level).then(|| {
+            LevelChange {
+                skill_key: skill.key.clone(),
+                from: current.level,
+                to: new_level,
+            }
+        })))
     }
 }

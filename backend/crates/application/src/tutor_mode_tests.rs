@@ -138,6 +138,11 @@ async fn world(scripts: Vec<Vec<Step>>) -> World {
         f.repo.clone(),
         f.clock.clone(),
         Arc::new(SeqIds::default()),
+        Arc::new(crate::DiagnosisHistory::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+        )),
     ));
     let surprise = Arc::new(SurpriseChecks::new(
         f.repo.clone(),

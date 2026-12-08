@@ -96,6 +96,21 @@ pub trait SkillRepository: Send + Sync {
         topic: TopicId,
         skill: &Skill,
     ) -> Result<(), RepositoryError>;
+    /// Compare-and-set of the level state, in the spirit of
+    /// `EvidenceRepository::insert_for_attempt`: writes `level`, `peak_level`,
+    /// `estimated`, `level_changed_at`, `recheck_due_at` and `last_demoted_at` of
+    /// `skill` only if the stored skill still has those six values as in
+    /// `expected` (the state the decision was computed from). `false`: it
+    /// changed meanwhile and nothing was written, the caller must read and
+    /// decide again. The rest of the skill is left as stored.
+    /// [`RepositoryError::NotFound`] when the skill does not exist.
+    async fn update_skill_guarded(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        expected: &Skill,
+        skill: &Skill,
+    ) -> Result<bool, RepositoryError>;
     /// [`RepositoryError::NotFound`] when the branch does not exist.
     async fn set_branch_status(
         &self,

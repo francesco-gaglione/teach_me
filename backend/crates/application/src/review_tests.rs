@@ -1265,6 +1265,11 @@ mod skill_evidence {
             mem.clone(),
             e.clock.clone(),
             Arc::new(SeqIds::default()),
+            Arc::new(crate::DiagnosisHistory::new(
+                mem.clone(),
+                mem.clone(),
+                mem.clone(),
+            )),
         ));
         e.service = e.service.with_evidence(evidence.clone());
         Skilled { e, mem, evidence }

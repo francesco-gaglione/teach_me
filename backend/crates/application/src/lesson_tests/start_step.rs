@@ -59,6 +59,11 @@ async fn start_with(scripts: Vec<Vec<Step>>) -> Start {
         repo.clone(),
         env.f.clock.clone(),
         Arc::new(SeqIds::default()),
+        Arc::new(crate::DiagnosisHistory::new(
+            repo.clone(),
+            repo.clone(),
+            repo.clone(),
+        )),
     ));
     let sessions = Arc::new(TutorSessionService::new(
         repo.clone(),

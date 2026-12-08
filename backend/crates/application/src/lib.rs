@@ -11,6 +11,7 @@ pub mod chat;
 pub mod completion;
 pub mod component_requests;
 pub mod context;
+pub mod diagnosis_history;
 pub mod diagnostic;
 pub mod dictation;
 pub mod document_context;
@@ -132,6 +133,7 @@ pub use budget::LlmBudget;
 pub use chat::{ChatService, ChatSettings, MessagePage, SentTurn};
 pub use completion::RunLessonCompletion;
 pub use component_requests::ComponentRequestService;
+pub use diagnosis_history::DiagnosisHistory;
 pub use diagnostic::{Completed, DiagnosticPlacement};
 pub use dictation::{
     Dictated, DictationAvailability, DictationError, DictationService, SttEngines, is_language_code,

@@ -70,6 +70,11 @@ async fn fixture(target: TargetLevel) -> Fixture {
         mem.clone(),
         clock.clone(),
         Arc::new(SeqIds::default()),
+        Arc::new(crate::DiagnosisHistory::new(
+            mem.clone(),
+            mem.clone(),
+            mem.clone(),
+        )),
     ));
     let checks = SurpriseChecks::new(mem.clone(), mem.clone(), recorder, clock.clone());
     let f = Fixture { mem, clock, checks };

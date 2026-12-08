@@ -5,14 +5,15 @@ use crate::stream_limit::StreamLimiter;
 use application::{
     AccountService, AssessmentPreparer, AttemptService, AudioPreparer, AudioService, AudioSettings,
     AudioWorker, AuthService, ChatService, ChatSettings, ClipCache, ComponentRequestService,
-    DecompositionCatchUp, DiagnosticPlacement, DocumentService, ExternalEngine, FolderService,
-    GenerateLesson, Grader, HighlightService, ImportDocument, JobHandler, JobRunner, JobService,
-    JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget, LlmKeys,
-    MissionService, NextStepService, PreferenceService, ResearchSettings, ResearcherPrompts,
-    ResourceService, ReviewService, RunAssessmentPreparation, RunLessonCompletion, RunResearch,
-    RunSkillBackfill, RunSkillDecomposition, RunTutorGrading, SessionExamTools, SkillDecomposer,
-    SkillEvidence, SkillService, SlotGrading, StepStarter, StrokeService, SttEngines,
-    SurpriseChecks, TopicService, TutorGradingSettings, TutorPrompts, TutorSessionService,
+    DecompositionCatchUp, DiagnosisHistory, DiagnosticPlacement, DocumentService, ExternalEngine,
+    FolderService, GenerateLesson, Grader, HighlightService, ImportDocument, JobHandler, JobRunner,
+    JobService, JobSettings, KeyScopedLlm, LessonPrompts, LessonService, LessonSettings, LlmBudget,
+    LlmKeys, MissionService, NextStepService, PreferenceService, ResearchSettings,
+    ResearcherPrompts, ResourceService, ReviewService, RunAssessmentPreparation,
+    RunLessonCompletion, RunResearch, RunSkillBackfill, RunSkillDecomposition, RunTutorGrading,
+    SessionExamTools, SkillDecomposer, SkillEvidence, SkillService, SlotGrading, StepStarter,
+    StrokeService, SttEngines, SurpriseChecks, TopicService, TutorGradingSettings, TutorPrompts,
+    TutorSessionService,
 };
 use domain::llm::LlmProvider;
 use domain::{
@@ -514,11 +515,18 @@ impl AppState {
             None => lessons,
         });
         let evidence_repo = Arc::new(SqliteEvidenceRepository::new(pool.clone()));
+        // One definition of "an earlier diagnosis" for the chat and lesson paths.
+        let diagnosis_history = Arc::new(DiagnosisHistory::new(
+            tutor_session_repo.clone(),
+            skill_repo.clone(),
+            lesson_repo.clone(),
+        ));
         let skill_evidence = Arc::new(SkillEvidence::new(
             skill_repo.clone(),
             evidence_repo.clone(),
             clock.clone(),
             ids.clone(),
+            diagnosis_history.clone(),
         ));
         let surprise_checks = Arc::new(SurpriseChecks::new(
             skill_repo.clone(),
@@ -530,7 +538,7 @@ impl AppState {
             tutor_session_repo.clone(),
             skill_repo.clone(),
             evidence_repo.clone(),
-            lesson_repo.clone(),
+            diagnosis_history,
             skill_evidence.clone(),
             events.clone(),
             clock.clone(),

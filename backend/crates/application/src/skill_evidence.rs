@@ -18,6 +18,7 @@ use domain::{ExerciseKind, LessonKind, TopicMode};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::diagnosis_history::DiagnosisHistory;
 use crate::error::AppError;
 use crate::time_util::now_millis;
 
@@ -95,6 +96,8 @@ pub struct SkillEvidence {
     evidence: Arc<dyn EvidenceRepository>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
+    /// Tells whether a diagnostic lesson places a skill for the first time.
+    diagnoses: Arc<DiagnosisHistory>,
 }
 
 impl SkillEvidence {
@@ -104,12 +107,14 @@ impl SkillEvidence {
         evidence: Arc<dyn EvidenceRepository>,
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
+        diagnoses: Arc<DiagnosisHistory>,
     ) -> Self {
         Self {
             skills,
             evidence,
             clock,
             ids,
+            diagnoses,
         }
     }
 
@@ -230,11 +235,10 @@ impl SkillEvidence {
             .evidence
             .list_for_skill(user, topic, &new.skill_key)
             .await?;
-        // A skill no diagnostic lesson has placed yet takes its placement as
-        // it is: the repeat formula would keep a fresh skill at 0.
-        let first_placement = !records.iter().any(|r| {
-            r.evidence.source == EvidenceSource::Diagnostic && r.lesson_id != new.lesson_id
-        });
+        // A lesson placement replayed after another lesson completed is a no-op: the insert is idempotent per attempt.
+        let first_placement = self
+            .first_placement(user, topic, new, &records, placement.is_some())
+            .await?;
         let mut history: Vec<Evidence> = records.into_iter().map(|r| r.evidence).collect();
         let basis = SkillBasis::of(skill, history.len());
         history.push(evidence.clone());
@@ -298,6 +302,34 @@ impl SkillEvidence {
             }
         };
         Ok(Some(written))
+    }
+
+    /// Whether a diagnostic placement is the skill's first. A skill no earlier
+    /// diagnosis has placed takes its placement as it is: the repeat formula
+    /// would keep a fresh skill at 0. The same definition as the chat
+    /// diagnostic's (`DiagnosisHistory`). Only read for a placement.
+    async fn first_placement(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        new: &NewEvidence,
+        records: &[EvidenceRecord],
+        placing: bool,
+    ) -> Result<bool, AppError> {
+        let current = new.session.or_else(|| {
+            new.lesson_id.map(|l| SessionRef {
+                kind: SessionKind::Lesson,
+                id: l.as_uuid(),
+            })
+        });
+        match current {
+            Some(current) if placing => {
+                self.diagnoses
+                    .is_first(user, topic, &new.skill_key, records, current)
+                    .await
+            }
+            _ => Ok(true),
+        }
     }
 
     /// Evidence for the graded attempts of a lesson (`skills.md` §6, "When

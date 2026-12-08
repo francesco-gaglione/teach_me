@@ -162,7 +162,8 @@ No endpoint in this version. Evidence is the input of the level rules (§7).
 - **First placement**: the skill has no diagnostic evidence from an earlier diagnosis. A skill with no answered question is not placed.
   - Skill with `estimated = true`: the placement applies even if it is lower (confirms or lowers the estimate). Unchanged.
   - Skill with `estimated = false`: `level = max(level, placement)` and `peak_level = max(peak_level, placement)`. A fresh skill takes its placement; a skill that already has progress is never lowered.
-- In chat, an earlier diagnosis is one that placed the skill: a finished chat diagnostic session that placed it, or a completed lesson diagnostic.
+- An earlier diagnosis, in chat or as a lesson, is one that placed the skill: a finished chat diagnostic session whose slots placed it, or a completed lesson diagnostic. Evidence from an abandoned or unfinished chat session, or from a lesson that was not completed, never makes a placement a repeat.
+- A placement is written as a compare-and-set on the skill's level state (`level`, `peak_level`, `estimated`, `level_changed_at`, `recheck_due_at`, `last_demoted_at`) and re-decided against the stored state on conflict: a demotion committed while the placement is being decided is never overwritten.
 - A placement, in chat or as a lesson, sets `estimated = false` on the skills it places. In chat, a skill still `pending` at the end of the session keeps `estimated = true` until it is placed late.
 - **Repeated diagnosis** (any placement that is not the first one): `level = max(level, min(placement, peak_level))`. A repeated diagnosis restores only the skills that were demoted; it never raises them above what was already gained.
 - In chat, if the follow-up slot is `void`, the skill is placed on the medium question alone, as for a pending medium question (`chat.md` §6.5).
@@ -198,6 +199,7 @@ Frequency: at most one surprise check per lesson, chosen when the lesson is gene
 
 - For a skill at level 4 with target 5, the surprise check uses the `probe` (`edge_case` or `teach_back`) still missing.
 - The missing probe is counted from the open, unprompted passes (reviews excluded) after `level_changed_at`; when neither or both probes are present, the check uses `edge_case`.
+- The backend's choice is authoritative: when a lesson is saved, the `skill` and `probe` of its `surprise_check` open_answer are overwritten with the skill and probe the backend chose, whatever the Generator wrote.
 - If no skill is a candidate, there is no surprise check.
 
 ### 7.8 Branch and final assessments
