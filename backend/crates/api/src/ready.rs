@@ -202,9 +202,15 @@ impl Readiness {
     }
 
     /// `ElevenLabs` state: the cap is known without a call, so it comes first
-    /// and a spent month does not probe the service.
+    /// and a spent month does not probe the service. `down` while the voice
+    /// list is empty.
     async fn external_tts(&self) -> Option<&'static str> {
         let (engine, seen) = self.tts_external.as_ref()?;
+        // No voice list yet (or none in Italian): the engine is not on offer,
+        // whatever the service says. Nothing is probed.
+        if engine.voices().is_empty() {
+            return Some("down");
+        }
         if let Some(clips) = &self.clips
             && clips.cap_reached().await.unwrap_or(false)
         {

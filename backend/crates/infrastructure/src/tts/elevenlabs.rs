@@ -10,6 +10,7 @@
 //! every stored clip has one format and its duration is exact.
 
 use std::collections::HashSet;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -59,8 +60,12 @@ pub struct ElevenLabsTtsConfig {
     /// Sent only in the `xi-api-key` header; `Debug` redacts it.
     pub api_key: Secret,
     pub model: String,
-    /// Ids are `elevenlabs.<ElevenLabs voice id>`.
+    /// The voices at start, usually none: the list is fetched and replaced at
+    /// runtime ([`SpeechSynthesizer::set_voices`]). Ids are
+    /// `elevenlabs.<ElevenLabs voice id>`.
     pub voices: Vec<Voice>,
+    /// The preferred default; used only while it is in the current list,
+    /// else the first voice is the default (ADR 0025 §3).
     pub default_voice: String,
     /// Best-effort determinism on the `ElevenLabs` side (0..=4294967295).
     pub seed: u32,
@@ -99,29 +104,29 @@ impl ElevenLabsTtsConfig {
         if self.model.trim().is_empty() {
             return Err(ElevenLabsTtsBuildError::EmptyModel);
         }
-        if self.voices.is_empty() {
-            return Err(ElevenLabsTtsBuildError::NoVoices);
-        }
         let mut seen = HashSet::new();
         for voice in &self.voices {
-            // The remote id ends up in the URL path: only letters and digits.
-            let id_ok = voice.id.strip_prefix(VOICE_PREFIX).is_some_and(|rest| {
-                !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric())
-            }) && voice.id.chars().count() <= 40;
-            if !id_ok || !seen.insert(voice.id.as_str()) {
+            if !is_valid_voice_id(&voice.id) || !seen.insert(voice.id.as_str()) {
                 return Err(ElevenLabsTtsBuildError::InvalidVoiceId(voice.id.clone()));
             }
-            if !(1..=40).contains(&voice.label.chars().count()) {
+            if !is_valid_label(&voice.label) {
                 return Err(ElevenLabsTtsBuildError::InvalidLabel(voice.id.clone()));
             }
         }
-        if !seen.contains(self.default_voice.as_str()) {
-            return Err(ElevenLabsTtsBuildError::UnknownDefaultVoice(
-                self.default_voice.clone(),
-            ));
-        }
         Ok(())
     }
+}
+
+/// `elevenlabs.` plus letters and digits, at most 40 characters in all: the
+/// remote id ends up in a URL path, so nothing else may pass.
+pub(crate) fn is_valid_voice_id(id: &str) -> bool {
+    id.strip_prefix(VOICE_PREFIX)
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+        && id.chars().count() <= 40
+}
+
+pub(crate) fn is_valid_label(label: &str) -> bool {
+    (1..=40).contains(&label.chars().count())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -132,14 +137,10 @@ pub enum ElevenLabsTtsBuildError {
     EmptyModel,
     #[error("the ElevenLabs API key is not a valid header value")]
     InvalidKey,
-    #[error("at least one voice is required")]
-    NoVoices,
     #[error("voice id `{0}` is not `elevenlabs.` plus letters and digits, or is listed twice")]
     InvalidVoiceId(String),
     #[error("the label of voice `{0}` must be 1-40 characters")]
     InvalidLabel(String),
-    #[error("the default voice `{0}` is not in the list of voices")]
-    UnknownDefaultVoice(String),
     #[error("cannot build the HTTP client: {0}")]
     Client(String),
 }
@@ -160,8 +161,10 @@ pub struct ElevenLabsSynthesizer {
     models_url: String,
     info: EngineInfo,
     model: String,
-    voices: Vec<Voice>,
-    default_voice: String,
+    /// Replaced as a whole by `set_voices`; a reader clones the `Arc`.
+    voices: RwLock<Arc<[Voice]>>,
+    /// The preferred default, honoured while it is in the list.
+    preferred_default: String,
     seed: u32,
     settings: VoiceSettings,
 }
@@ -206,8 +209,8 @@ impl ElevenLabsSynthesizer {
                 params,
             },
             model: config.model,
-            voices: config.voices,
-            default_voice: config.default_voice,
+            voices: RwLock::new(config.voices.into()),
+            preferred_default: config.default_voice,
             seed: config.seed,
             settings: s,
         })
@@ -234,12 +237,39 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
         &self.info
     }
 
-    fn voices(&self) -> &[Voice] {
-        &self.voices
+    fn voices(&self) -> Arc<[Voice]> {
+        self.voices
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
-    fn default_voice(&self) -> &str {
-        &self.default_voice
+    fn default_voice(&self) -> String {
+        let voices = self.voices();
+        voices
+            .iter()
+            .find(|v| v.id == self.preferred_default)
+            .or_else(|| voices.first())
+            .map_or_else(String::new, |v| v.id.clone())
+    }
+
+    /// Voices with an id or label the adapter would not take (the remote id
+    /// ends up in a URL path) and repeated ids are dropped.
+    fn set_voices(&self, voices: Vec<Voice>) {
+        let mut seen = HashSet::new();
+        let kept: Arc<[Voice]> = voices
+            .into_iter()
+            .filter(|v| {
+                is_valid_voice_id(&v.id) && is_valid_label(&v.label) && seen.insert(v.id.clone())
+            })
+            .collect();
+        *self.voices.write().unwrap_or_else(PoisonError::into_inner) = kept;
+    }
+
+    fn remove_voice(&self, voice: &str) {
+        let mut guard = self.voices.write().unwrap_or_else(PoisonError::into_inner);
+        let kept: Arc<[Voice]> = guard.iter().filter(|v| v.id != voice).cloned().collect();
+        *guard = kept;
     }
 
     async fn is_up(&self) -> bool {
@@ -259,8 +289,8 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
         voice: &str,
         language: ContentLanguage,
     ) -> Result<SynthesizedClip, SpeechError> {
-        let remote = self
-            .voices
+        let voices = self.voices();
+        let remote = voices
             .iter()
             .find(|v| v.id == voice)
             .and_then(|v| v.id.strip_prefix(VOICE_PREFIX))
@@ -300,15 +330,17 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
                 "tts call refused"
             );
             let message = format!("HTTP {status}");
-            // 401 (bad key) and 402 (quota used up) hit the whole account:
-            // every block would fail, so the worker must fall back at once.
-            return Err(
-                if matches!(status.as_u16(), 401 | 402 | 429) || status.is_server_error() {
-                    SpeechError::Unavailable(message)
-                } else {
-                    SpeechError::Failed(message)
-                },
-            );
+            // 402 is the plan refusing this voice (Voice Library voices on a
+            // free plan): only that voice is removed, the block falls back.
+            // 401 (bad key) and 429/5xx hit the whole account: every block
+            // would fail, so the worker must fall back at once.
+            return Err(if status.as_u16() == 402 {
+                SpeechError::VoiceNotAllowed(message)
+            } else if matches!(status.as_u16(), 401 | 429) || status.is_server_error() {
+                SpeechError::Unavailable(message)
+            } else {
+                SpeechError::Failed(message)
+            });
         }
         let bytes = response.bytes().await.map_err(|e| transport(&e))?;
         if bytes.len() % 2 != 0 {

@@ -112,10 +112,14 @@ pub struct Config {
     pub elevenlabs_stt: Option<ElevenLabsSttConfig>,
     /// `TEACH_ME_STT_PROVIDER`: the engine used when a request names none.
     pub stt_provider: SttEngineId,
-    /// The `ElevenLabs` speech engine; `Some` when the key and
-    /// `TEACH_ME_ELEVENLABS_TTS_VOICES` are set. It runs only together with
-    /// the local engine (`tts`), which is where its fallback goes.
+    /// The `ElevenLabs` speech engine; `Some` when `TEACH_ME_ELEVENLABS_API_KEY`
+    /// is set, with no voices: the server fetches the list at runtime. It runs
+    /// only together with the local engine (`tts`), which is where its fallback
+    /// goes.
     pub elevenlabs_tts: Option<ElevenLabsTtsConfig>,
+    /// `TEACH_ME_ELEVENLABS_TTS_VOICES` is still set: no longer read (the list
+    /// is fetched), so the binary warns once at startup.
+    pub elevenlabs_tts_voices_ignored: bool,
     /// `TEACH_ME_ELEVENLABS_TTS_MONTHLY_CHARS`.
     pub elevenlabs_tts_monthly_chars: u64,
     /// `TEACH_ME_TTS_PROVIDER`: whose default voice is the server default.
@@ -319,6 +323,8 @@ impl Config {
             elevenlabs_stt: merge_elevenlabs_stt(&var)?,
             stt_provider: merge_stt_provider(&var)?,
             elevenlabs_tts: merge_elevenlabs_tts(&var)?,
+            elevenlabs_tts_voices_ignored: var("TEACH_ME_ELEVENLABS_TTS_VOICES")
+                .is_some_and(|v| !v.trim().is_empty()),
             elevenlabs_tts_monthly_chars: merge_monthly_chars(&var)?,
             tts_provider: merge_tts_provider(&var)?,
         })
@@ -429,8 +435,8 @@ pub enum TtsProvider {
     ElevenLabs,
 }
 
-/// `TEACH_ME_ELEVENLABS_TTS_VOICES` (`id:Label,...`; unset or blank = off),
-/// `TEACH_ME_ELEVENLABS_TTS_MODEL`, `TEACH_ME_ELEVENLABS_TTS_DEFAULT_VOICE` and
+/// On with the key alone; the voices come from the account at runtime (they
+/// start empty). `TEACH_ME_ELEVENLABS_TTS_MODEL`, `TEACH_ME_ELEVENLABS_TTS_DEFAULT_VOICE` and
 /// the key and base URL shared with dictation. Whether the local engine is
 /// there too is decided at wiring time.
 fn merge_elevenlabs_tts(
@@ -442,9 +448,6 @@ fn merge_elevenlabs_tts(
     else {
         return Ok(None);
     };
-    let Some(raw) = var("TEACH_ME_ELEVENLABS_TTS_VOICES").filter(|v| !v.trim().is_empty()) else {
-        return Ok(None);
-    };
     // The prefix keeps the engines' voice ids apart; the owner writes bare ids.
     let prefixed = |id: &str| {
         if id.starts_with(VOICE_PREFIX) {
@@ -453,18 +456,13 @@ fn merge_elevenlabs_tts(
             format!("{VOICE_PREFIX}{id}")
         }
     };
-    let voices: Vec<_> = parse_voices(&raw)
-        .into_iter()
-        .map(|v| domain::Voice {
-            id: prefixed(&v.id),
-            label: v.label,
-        })
-        .collect();
+    // Empty means "the first voice of the fetched list"; a preferred one that
+    // the list lacks falls back to that too (ADR 0025 §3).
     let default_voice = match var("TEACH_ME_ELEVENLABS_TTS_DEFAULT_VOICE") {
         Some(v) if !v.trim().is_empty() => prefixed(v.trim()),
-        _ => voices.first().map_or_else(String::new, |v| v.id.clone()),
+        _ => String::new(),
     };
-    let mut config = ElevenLabsTtsConfig::new(key, voices, default_voice);
+    let mut config = ElevenLabsTtsConfig::new(key, Vec::new(), default_voice);
     if let Some(model) = var("TEACH_ME_ELEVENLABS_TTS_MODEL") {
         config.model = model;
     }
@@ -473,7 +471,7 @@ fn merge_elevenlabs_tts(
     }
     config.validate().map_err(|e| {
         invalid(
-            "TEACH_ME_ELEVENLABS_TTS_VOICES/TEACH_ME_ELEVENLABS_TTS_DEFAULT_VOICE/TEACH_ME_ELEVENLABS_TTS_MODEL",
+            "TEACH_ME_ELEVENLABS_URL/TEACH_ME_ELEVENLABS_TTS_MODEL",
             e.to_string(),
         )
     })?;
@@ -984,38 +982,33 @@ mod tests {
         assert_eq!(c.audio_dir, PathBuf::from("/srv/audio"));
     }
 
-    const EL_TTS: [(&str, &str); 3] = [
+    const EL_TTS: [(&str, &str); 2] = [
         ("TEACH_ME_SECRET_KEY", KEY),
         ("TEACH_ME_ELEVENLABS_API_KEY", "xi-secret"),
-        (
-            "TEACH_ME_ELEVENLABS_TTS_VOICES",
-            "abc123:Rachel, def456:Adam",
-        ),
     ];
 
     #[test]
-    fn elevenlabs_tts_needs_the_key_and_the_voices() {
+    fn elevenlabs_tts_is_on_with_the_key_alone() {
         let c = Config::load(None, env(&[("TEACH_ME_SECRET_KEY", KEY)])).unwrap();
         assert!(c.elevenlabs_tts.is_none());
         assert_eq!(c.elevenlabs_tts_monthly_chars, 100_000);
         assert_eq!(c.tts_provider, TtsProvider::Local);
-        // Key without voices (the dictation-only setup) and voices without key.
-        let key_only = [
+        assert!(!c.elevenlabs_tts_voices_ignored);
+        // The key alone (also the dictation-only setup) turns it on, with no
+        // voices yet: the list is fetched at runtime.
+        let el = Config::load(None, env(&EL_TTS))
+            .unwrap()
+            .elevenlabs_tts
+            .unwrap();
+        assert_eq!(el.voices.len(), 0);
+        assert_eq!(el.default_voice, "");
+        // An empty key is no key.
+        let empty = [
             ("TEACH_ME_SECRET_KEY", KEY),
-            ("TEACH_ME_ELEVENLABS_API_KEY", "k"),
+            ("TEACH_ME_ELEVENLABS_API_KEY", ""),
         ];
         assert!(
-            Config::load(None, env(&key_only))
-                .unwrap()
-                .elevenlabs_tts
-                .is_none()
-        );
-        let voices_only = [
-            ("TEACH_ME_SECRET_KEY", KEY),
-            ("TEACH_ME_ELEVENLABS_TTS_VOICES", "a:A"),
-        ];
-        assert!(
-            Config::load(None, env(&voices_only))
+            Config::load(None, env(&empty))
                 .unwrap()
                 .elevenlabs_tts
                 .is_none()
@@ -1023,14 +1016,20 @@ mod tests {
     }
 
     #[test]
-    fn elevenlabs_tts_voices_get_the_prefix_and_the_first_is_the_default() {
+    fn the_old_voices_variable_is_ignored_but_reported() {
+        let mut set = EL_TTS.to_vec();
+        set.push(("TEACH_ME_ELEVENLABS_TTS_VOICES", "bad id:A,a:B"));
+        let c = Config::load(None, env(&set)).unwrap();
+        assert!(c.elevenlabs_tts_voices_ignored);
+        assert_eq!(c.elevenlabs_tts.unwrap().voices.len(), 0);
+    }
+
+    #[test]
+    fn elevenlabs_tts_settings_are_read_and_the_default_voice_gets_the_prefix() {
         let c = Config::load(None, env(&EL_TTS)).unwrap();
         let el = c.elevenlabs_tts.unwrap();
-        assert_eq!(el.voices.len(), 2);
-        assert_eq!(el.voices[0].id, "elevenlabs.abc123");
-        assert_eq!(el.voices[0].label, "Rachel");
-        assert_eq!(el.default_voice, "elevenlabs.abc123");
         assert_eq!(el.model, ElevenLabsTtsConfig::DEFAULT_MODEL);
+        assert_eq!(el.base_url, ElevenLabsTtsConfig::DEFAULT_BASE_URL);
 
         let mut set = EL_TTS.to_vec();
         set.extend([
@@ -1055,9 +1054,8 @@ mod tests {
     #[test]
     fn a_wrong_elevenlabs_tts_setting_stops_the_start() {
         for (name, value) in [
-            ("TEACH_ME_ELEVENLABS_TTS_DEFAULT_VOICE", "ghost"),
-            ("TEACH_ME_ELEVENLABS_TTS_VOICES", "a:A,a:B"),
-            ("TEACH_ME_ELEVENLABS_TTS_VOICES", "bad-id:A"),
+            ("TEACH_ME_ELEVENLABS_TTS_MODEL", " "),
+            ("TEACH_ME_ELEVENLABS_URL", "not a url"),
             ("TEACH_ME_ELEVENLABS_TTS_MONTHLY_CHARS", "0"),
             ("TEACH_ME_ELEVENLABS_TTS_MONTHLY_CHARS", "-3"),
             ("TEACH_ME_ELEVENLABS_TTS_MONTHLY_CHARS", "many"),

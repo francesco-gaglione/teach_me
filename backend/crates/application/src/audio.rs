@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use domain::{
     CLIP_MAX_IDLE, Clip, ClipId, ClipRepository, ClipStore, Clock, ContentLanguage, EngineInfo,
@@ -18,6 +19,10 @@ use tokio::sync::{RwLock, RwLockReadGuard};
 /// A file without a row is swept only when it is older than this: the worker
 /// writes the file first and the row right after, so a young file may be a
 /// clip about to be recorded.
+/// How long after start an entry for a voice the external list does not name
+/// yet waits for the first list before it goes to the local voice (ADR 0025
+/// §4). Bounded so a bad key cannot stall every read-aloud.
+pub const EXTERNAL_LIST_GRACE: Duration = Duration::minutes(2);
 pub const ORPHAN_MIN_AGE: Duration = Duration::hours(24);
 
 /// What one cleanup pass did.
@@ -91,6 +96,7 @@ impl AudioError {
             Self::Speech(SpeechError::UnknownVoice) => "unknown voice".to_owned(),
             Self::Speech(SpeechError::Unavailable(_)) => "speech engine unavailable".to_owned(),
             Self::Speech(SpeechError::Failed(_)) => "speech synthesis failed".to_owned(),
+            Self::Speech(SpeechError::VoiceNotAllowed(_)) => "voice not allowed".to_owned(),
             Self::CapReached => "monthly character cap reached".to_owned(),
             other => other.to_string(),
         }
@@ -104,8 +110,6 @@ pub struct ClipCache {
     /// Whether the server default voice is the external engine's
     /// (`TEACH_ME_TTS_PROVIDER`).
     default_external: bool,
-    /// Local voices, then the external ones.
-    voices: Vec<Voice>,
     clips: Arc<dyn ClipRepository>,
     store: Arc<dyn ClipStore>,
     clock: Arc<dyn Clock>,
@@ -116,6 +120,11 @@ pub struct ClipCache {
     /// a clip is either gone before it is found, or used before it can be
     /// deleted, and the delete itself re-checks the last use.
     gate: RwLock<()>,
+    /// Set by the first [`Self::set_external_voices`]: until then an
+    /// external voice missing from the list only means it is not fetched yet.
+    external_list_loaded: AtomicBool,
+    /// When the cache was built: the start of [`EXTERNAL_LIST_GRACE`].
+    started_at: time::OffsetDateTime,
 }
 
 impl ClipCache {
@@ -127,17 +136,18 @@ impl ClipCache {
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
     ) -> Self {
-        let voices = synthesizer.voices().to_vec();
+        let started_at = clock.now();
         Self {
             synthesizer,
             external: None,
             default_external: false,
-            voices,
             clips,
             store,
             clock,
             ids,
             gate: RwLock::new(()),
+            external_list_loaded: AtomicBool::new(false),
+            started_at,
         }
     }
 
@@ -145,8 +155,6 @@ impl ClipCache {
     /// is the external engine's. Without it the cache is local-only.
     #[must_use]
     pub fn with_external(mut self, external: ExternalEngine, default_external: bool) -> Self {
-        self.voices
-            .extend(external.synthesizer.voices().iter().cloned());
         self.external = Some(external);
         self.default_external = default_external;
         self
@@ -193,11 +201,56 @@ impl ClipCache {
         self.route(voice) == Some(Which::External)
     }
 
+    /// Whether `voice` is listed by no engine: a voice of the external engine
+    /// that a refresh dropped, that was queued before the first list arrived,
+    /// or that persists after the engine was switched off (key removed). The
+    /// local engine must never be asked for it.
+    #[must_use]
+    pub fn is_unlisted_voice(&self, voice: &str) -> bool {
+        self.route(voice).is_none()
+    }
+
+    /// Whether the entries of the persistent queue for an external voice the
+    /// list does not name must still wait: no list has loaded since start and
+    /// [`EXTERNAL_LIST_GRACE`] has not run out.
+    #[must_use]
+    pub fn awaiting_first_external_list(&self) -> bool {
+        // Without an external engine there is no list to wait for.
+        self.external.is_some()
+            && !self.external_list_loaded.load(Ordering::SeqCst)
+            && self.clock.now() - self.started_at < EXTERNAL_LIST_GRACE
+    }
+
     /// The default voice of the local engine: where the fallback goes
     /// (ADR 0025 §4).
     #[must_use]
-    pub fn local_default_voice(&self) -> &str {
+    pub fn local_default_voice(&self) -> String {
         self.synthesizer.default_voice()
+    }
+
+    /// Replaces the voices of the external engine (the list it fetched). The
+    /// engine is on offer only while the list is not empty. No-op without an
+    /// external engine.
+    pub fn set_external_voices(&self, voices: Vec<Voice>) {
+        if let Some(e) = &self.external {
+            e.synthesizer.set_voices(voices);
+            self.external_list_loaded.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Drops `voice` from the external list until the next refresh (the engine
+    /// refused it with a 402). No-op without an external engine.
+    pub fn remove_external_voice(&self, voice: &str) {
+        if let Some(e) = &self.external {
+            e.synthesizer.remove_voice(voice);
+        }
+    }
+
+    /// The external engine, only while it has voices to offer.
+    fn active_external(&self) -> Option<&ExternalEngine> {
+        self.external
+            .as_ref()
+            .filter(|e| !e.synthesizer.voices().is_empty())
     }
 
     /// The active engines, the local one first.
@@ -206,13 +259,13 @@ impl ClipCache {
         let mut engines = vec![EngineSummary {
             id: ENGINE_LOCAL,
             external: false,
-            default_voice: self.synthesizer.default_voice().to_owned(),
+            default_voice: self.synthesizer.default_voice(),
         }];
-        if let Some(e) = &self.external {
+        if let Some(e) = self.active_external() {
             engines.push(EngineSummary {
                 id: ENGINE_ELEVENLABS,
                 external: true,
-                default_voice: e.synthesizer.default_voice().to_owned(),
+                default_voice: e.synthesizer.default_voice(),
             });
         }
         engines
@@ -237,8 +290,12 @@ impl ClipCache {
 
     /// The curated voices, in the order to show them.
     #[must_use]
-    pub fn voices(&self) -> &[Voice] {
-        &self.voices
+    pub fn voices(&self) -> Vec<Voice> {
+        let mut voices = self.synthesizer.voices().to_vec();
+        if let Some(e) = self.active_external() {
+            voices.extend(e.synthesizer.voices().iter().cloned());
+        }
+        voices
     }
 
     /// Whether `clip` is the sample of one of the listed voices.
@@ -288,8 +345,8 @@ impl ClipCache {
 
     /// The voice a user gets when they have not chosen one.
     #[must_use]
-    pub fn default_voice(&self) -> &str {
-        match &self.external {
+    pub fn default_voice(&self) -> String {
+        match self.active_external() {
             Some(e) if self.default_external => e.synthesizer.default_voice(),
             _ => self.synthesizer.default_voice(),
         }
@@ -557,11 +614,13 @@ pub(crate) mod tests {
         Never,
         Unavailable,
         Rejects,
+        UnknownVoice,
+        NotAllowed,
     }
 
     pub(crate) struct FakeTts {
         info: EngineInfo,
-        voices: Vec<Voice>,
+        voices: Mutex<Arc<[Voice]>>,
         pub(crate) calls: AtomicUsize,
         /// `(voice, text)` of every call, in order.
         pub(crate) spoken: Mutex<Vec<(String, String)>>,
@@ -583,12 +642,14 @@ pub(crate) mod tests {
                     model: model.into(),
                     params: "seed=1".into(),
                 },
-                voices: voices
-                    .map(|id| Voice {
-                        id: id.into(),
-                        label: id.to_uppercase(),
-                    })
-                    .to_vec(),
+                voices: Mutex::new(
+                    voices
+                        .map(|id| Voice {
+                            id: id.into(),
+                            label: id.to_uppercase(),
+                        })
+                        .into(),
+                ),
                 calls: AtomicUsize::new(0),
                 spoken: Mutex::default(),
                 languages: Mutex::default(),
@@ -602,11 +663,20 @@ pub(crate) mod tests {
         fn engine(&self) -> &EngineInfo {
             &self.info
         }
-        fn voices(&self) -> &[Voice] {
-            &self.voices
+        fn voices(&self) -> Arc<[Voice]> {
+            self.voices.lock().unwrap().clone()
         }
-        fn default_voice(&self) -> &str {
-            &self.voices[0].id
+        fn default_voice(&self) -> String {
+            self.voices()
+                .first()
+                .map_or_else(String::new, |v| v.id.clone())
+        }
+        fn set_voices(&self, voices: Vec<Voice>) {
+            *self.voices.lock().unwrap() = voices.into();
+        }
+        fn remove_voice(&self, voice: &str) {
+            let mut g = self.voices.lock().unwrap();
+            *g = g.iter().filter(|v| v.id != voice).cloned().collect();
         }
         async fn synthesize(
             &self,
@@ -624,6 +694,8 @@ pub(crate) mod tests {
                 FailMode::Never => {}
                 FailMode::Unavailable => return Err(SpeechError::Unavailable("down".into())),
                 FailMode::Rejects => return Err(SpeechError::Failed("no".into())),
+                FailMode::UnknownVoice => return Err(SpeechError::UnknownVoice),
+                FailMode::NotAllowed => return Err(SpeechError::VoiceNotAllowed("402".into())),
             }
             Ok(SynthesizedClip {
                 audio: format!("{voice}:{text}").into_bytes(),

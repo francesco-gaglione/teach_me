@@ -108,7 +108,7 @@ impl AudioService {
     pub fn effective_voice(&self, user: &User) -> Option<String> {
         self.audio
             .as_ref()
-            .map(|a| a.effective_voice(user.tts_voice.as_deref()).to_owned())
+            .map(|a| a.effective_voice(user.tts_voice.as_deref()))
     }
 
     pub async fn voices(&self) -> Result<VoiceList, AppError> {
@@ -136,7 +136,7 @@ impl AudioService {
         }
         Ok(VoiceList {
             available: true,
-            default_voice: Some(cache.default_voice().to_owned()),
+            default_voice: Some(cache.default_voice()),
             engines: cache.engines(),
             voices,
         })
@@ -188,7 +188,7 @@ impl AudioService {
         // local one is still on its way: the app must keep polling (ADR 0025 §4).
         let local_voice = cache.local_default_voice();
         let fallback = if cache.is_external_voice(&voice) {
-            audio.states(lesson, local_voice).await.map_err(storage)?
+            audio.states(lesson, &local_voice).await.map_err(storage)?
         } else {
             HashMap::default()
         };

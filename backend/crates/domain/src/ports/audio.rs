@@ -2,6 +2,7 @@
 //! metadata and the clip files.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use time::OffsetDateTime;
@@ -20,10 +21,17 @@ use crate::ports::RepositoryError;
 pub trait SpeechSynthesizer: Send + Sync {
     /// Identity of the engine, model and parameters: part of every cache key.
     fn engine(&self) -> &EngineInfo;
-    /// The curated voices, in the order to show them.
-    fn voices(&self) -> &[Voice];
-    /// One of [`Self::voices`].
-    fn default_voice(&self) -> &str;
+    /// The voices now on offer, in the order to show them. A snapshot: an
+    /// engine whose list changes at runtime (see [`Self::set_voices`]) may
+    /// return another one next time.
+    fn voices(&self) -> Arc<[Voice]>;
+    /// One of [`Self::voices`] (while that is not empty).
+    fn default_voice(&self) -> String;
+    /// Replaces the voices on offer. Engines with a fixed list ignore it.
+    fn set_voices(&self, _voices: Vec<Voice>) {}
+    /// Drops one voice from the list until the next [`Self::set_voices`]
+    /// (the engine refused it). Engines with a fixed list ignore it.
+    fn remove_voice(&self, _voice: &str) {}
     /// Whether the engine answers right now (a cheap probe, for readiness).
     /// Adapters without a way to ask assume it does.
     async fn is_up(&self) -> bool {

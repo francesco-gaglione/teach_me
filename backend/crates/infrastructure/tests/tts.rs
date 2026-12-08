@@ -289,6 +289,7 @@ async fn the_engine_identity_covers_model_voices_and_parameters() {
     assert_eq!(info.engine, "qwen3-tts");
     assert!(info.params.contains("seed=42") && info.params.contains("Italian"));
     assert_eq!(tts.default_voice(), "voice_a");
-    let ids: Vec<_> = tts.voices().iter().map(|v| v.id.as_str()).collect();
+    let voices = tts.voices();
+    let ids: Vec<_> = voices.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["voice_a", "voice_b"]);
 }

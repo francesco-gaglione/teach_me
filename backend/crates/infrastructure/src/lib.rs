@@ -60,7 +60,8 @@ pub use stt::{
     OpenAiSttConfig, OpenAiSttTranscriber,
 };
 pub use tts::{
-    ElevenLabsSynthesizer, ElevenLabsTtsBuildError, ElevenLabsTtsConfig, Qwen3TtsBuildError,
+    ElevenLabsSynthesizer, ElevenLabsTtsBuildError, ElevenLabsTtsConfig, ElevenLabsVoiceListConfig,
+    ElevenLabsVoiceListError, ElevenLabsVoiceLister, MAX_VOICES, Qwen3TtsBuildError,
     Qwen3TtsConfig, Qwen3TtsSynthesizer, VOICE_PREFIX, parse_voices,
 };
 pub use tts_usage::SqliteTtsUsage;

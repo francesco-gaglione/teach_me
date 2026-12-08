@@ -257,6 +257,46 @@ async fn the_voice_list_tags_each_voice_with_its_engine() {
     assert_eq!(user.tts_voice.as_deref(), Some("x2"));
 }
 
+#[tokio::test]
+async fn the_external_list_can_change_while_the_service_runs() {
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let a = env.audio.as_ref().unwrap();
+    let service = crate::AudioService::new(
+        Some(a.preparer.clone()),
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        a.users.clone(),
+    );
+    let owner = domain::UserId::OWNER;
+    service.set_voice(owner, "x2").await.unwrap();
+
+    // The engine's list comes back empty: it disappears, the saved voice is
+    // unlisted (the default stands in) and cannot be chosen again.
+    a.preparer.set_external_voices(vec![]).await.unwrap();
+    let list = service.voices().await.unwrap();
+    assert_eq!(list.default_voice.as_deref(), Some("a"));
+    assert_eq!(list.engines.len(), 1);
+    assert_eq!(list.voices.len(), 2);
+    let user = domain::UserRepository::get(&*a.users, owner)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(a.preparer.effective_voice(user.tts_voice.as_deref()), "a");
+    let err = service.set_voice(owner, "x2").await.unwrap_err();
+    assert!(matches!(err, crate::AppError::Validation(_)), "{err:?}");
+
+    // A new list: the voices are valid again.
+    a.preparer
+        .set_external_voices(vec![domain::Voice {
+            id: "x2".into(),
+            label: "X2".into(),
+        }])
+        .await
+        .unwrap();
+    assert_eq!(a.preparer.effective_voice(Some("x2")), "x2");
+    service.set_voice(owner, "x2").await.unwrap();
+}
+
 struct BrokenQueue;
 
 #[async_trait::async_trait]

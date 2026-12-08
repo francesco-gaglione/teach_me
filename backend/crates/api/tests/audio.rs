@@ -78,11 +78,11 @@ impl SpeechSynthesizer for FakeEngine {
     fn engine(&self) -> &EngineInfo {
         &self.info
     }
-    fn voices(&self) -> &[Voice] {
-        &self.voices
+    fn voices(&self) -> std::sync::Arc<[Voice]> {
+        self.voices.clone().into()
     }
-    fn default_voice(&self) -> &'static str {
-        "vivian"
+    fn default_voice(&self) -> String {
+        "vivian".to_owned()
     }
     async fn synthesize(
         &self,
@@ -97,9 +97,10 @@ impl SpeechSynthesizer for FakeEngine {
     }
 }
 
+/// Like the real engine: starts with no voices and takes the fetched list.
 struct FakeExternal {
     info: EngineInfo,
-    voices: Vec<Voice>,
+    voices: std::sync::RwLock<std::sync::Arc<[Voice]>>,
 }
 
 #[async_trait]
@@ -107,11 +108,16 @@ impl SpeechSynthesizer for FakeExternal {
     fn engine(&self) -> &EngineInfo {
         &self.info
     }
-    fn voices(&self) -> &[Voice] {
-        &self.voices
+    fn voices(&self) -> std::sync::Arc<[Voice]> {
+        self.voices.read().unwrap().clone()
     }
-    fn default_voice(&self) -> &'static str {
-        "elevenlabs.abc"
+    fn default_voice(&self) -> String {
+        self.voices()
+            .first()
+            .map_or_else(String::new, |v| v.id.clone())
+    }
+    fn set_voices(&self, voices: Vec<Voice>) {
+        *self.voices.write().unwrap() = voices.into();
     }
     async fn synthesize(
         &self,
@@ -170,10 +176,7 @@ impl App {
                             model: "m".into(),
                             params: "p".into(),
                         },
-                        voices: vec![Voice {
-                            id: "elevenlabs.abc".into(),
-                            label: "Rachel".into(),
-                        }],
+                        voices: std::sync::RwLock::new(std::sync::Arc::from(Vec::new())),
                     }),
                     usage: Arc::new(SqliteTtsUsage::new(pool.clone())),
                     monthly_chars: 1000,
@@ -730,9 +733,140 @@ async fn with_read_aloud_off_the_voice_cannot_be_set_and_the_answers_are_empty()
     assert_eq!(clip.status, StatusCode::NOT_FOUND);
 }
 
+fn rachel() -> Voice {
+    Voice {
+        id: "elevenlabs.abc".into(),
+        label: "Rachel".into(),
+    }
+}
+
+#[tokio::test]
+async fn elevenlabs_is_not_offered_until_its_voice_list_arrives() {
+    let app = App::build(vec![], true, true).await;
+    let before = app.get("/api/v1/tts/voices").await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.body["default_voice"], "vivian");
+    assert_eq!(
+        before.body["engines"],
+        json!([{"id": "local", "external": false, "default_voice": "vivian"}])
+    );
+    assert!(
+        before.body["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["engine"] == "local")
+    );
+    let refused = put_voice(&app, "elevenlabs.abc").await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        refused.body["error"]["details"],
+        json!([{"field": "voice", "issue": "unknown_voice"}])
+    );
+
+    let preparer = app.state.audio.clone().unwrap();
+    preparer.set_external_voices(vec![rachel()]).await.unwrap();
+    let after = app.get("/api/v1/tts/voices").await;
+    assert_eq!(after.body["engines"].as_array().unwrap().len(), 2);
+    assert!(
+        after.body["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["id"] == "elevenlabs.abc")
+    );
+    let accepted = put_voice(&app, "elevenlabs.abc").await;
+    assert_eq!(accepted.status, StatusCode::OK);
+    assert_eq!(accepted.body["tts_voice"], "elevenlabs.abc");
+
+    // An answer with no Italian voice empties the list: the saved choice is
+    // unlisted again and the default speaks.
+    preparer.set_external_voices(vec![]).await.unwrap();
+    assert_eq!(app.get("/api/v1/me").await.body["tts_voice"], "vivian");
+    let _ = std::fs::remove_dir_all(&app.dir);
+}
+
+/// A source that answers from a script, then repeats its last answer.
+struct Scripted {
+    answers: Mutex<Vec<Result<Vec<Voice>, &'static str>>>,
+    calls: AtomicU64,
+}
+
+#[async_trait]
+impl api::voice_refresh::VoiceSource for Scripted {
+    async fn fetch(&self) -> Result<Vec<Voice>, &'static str> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let mut answers = self.answers.lock().unwrap();
+        if answers.len() > 1 {
+            answers.remove(0)
+        } else {
+            answers[0].clone()
+        }
+    }
+}
+
+async fn engines_in(app: &App) -> usize {
+    app.get("/api/v1/tts/voices").await.body["engines"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn the_refresh_loop_retries_until_the_first_list_and_keeps_it_when_a_refresh_fails() {
+    use api::voice_refresh::VoiceRefresher;
+    let app = App::build(vec![], true, true).await;
+    let source = Arc::new(Scripted {
+        answers: Mutex::new(vec![
+            Err("network"),
+            Err("network"),
+            Ok(vec![rachel()]),
+            Err("network"),
+            Ok(vec![]),
+        ]),
+        calls: AtomicU64::new(0),
+    });
+    let refresher = VoiceRefresher::new(source.clone(), app.state.audio.clone().unwrap())
+        .with_intervals(Duration::from_millis(10), Duration::from_millis(400));
+    assert_eq!(engines_in(&app).await, 1, "nothing fetched yet");
+    assert!(!refresher.refresh_once().await);
+    assert_eq!(engines_in(&app).await, 1, "a failed fetch offers nothing");
+
+    let task = tokio::spawn(refresher.run());
+    for _ in 0..200 {
+        if engines_in(&app).await == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(engines_in(&app).await, 2, "the retry brought the list");
+    // After the success it waits for the refresh interval.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(source.calls.load(Ordering::SeqCst), 3);
+    // The refresh fails: the last list stays and the retry comes after the
+    // short interval, not the refresh one; the retry's empty answer empties it.
+    for _ in 0..200 {
+        if source.calls.load(Ordering::SeqCst) >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(source.calls.load(Ordering::SeqCst), 5);
+    assert_eq!(engines_in(&app).await, 1, "an empty answer empties it");
+    task.abort();
+    let _ = std::fs::remove_dir_all(&app.dir);
+}
+
 #[tokio::test]
 async fn the_voices_list_names_both_engines_and_the_engine_of_each_voice() {
     let app = App::build(vec![], true, true).await;
+    app.state
+        .audio
+        .clone()
+        .unwrap()
+        .set_external_voices(vec![rachel()])
+        .await
+        .unwrap();
     let v = app.get("/api/v1/tts/voices").await;
     assert_eq!(v.status, StatusCode::OK);
     assert_eq!(v.body["default_voice"], "vivian");

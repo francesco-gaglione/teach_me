@@ -5,6 +5,7 @@
 //! Ogg Opus so the rest of the system only ever sees the stored format.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -133,7 +134,7 @@ pub struct Qwen3TtsSynthesizer {
     url: String,
     health_url: String,
     info: EngineInfo,
-    voices: Vec<Voice>,
+    voices: Arc<[Voice]>,
     default_voice: String,
     seed: u32,
 }
@@ -166,7 +167,7 @@ impl Qwen3TtsSynthesizer {
                 model: config.model,
                 params,
             },
-            voices: config.voices,
+            voices: config.voices.into(),
             default_voice: config.default_voice,
             seed: config.seed,
         })
@@ -199,12 +200,12 @@ impl SpeechSynthesizer for Qwen3TtsSynthesizer {
         &self.info
     }
 
-    fn voices(&self) -> &[Voice] {
-        &self.voices
+    fn voices(&self) -> Arc<[Voice]> {
+        self.voices.clone()
     }
 
-    fn default_voice(&self) -> &str {
-        &self.default_voice
+    fn default_voice(&self) -> String {
+        self.default_voice.clone()
     }
 
     async fn is_up(&self) -> bool {
