@@ -437,8 +437,30 @@ async fn an_empty_plan_is_asked_again_with_the_same_request_without_a_repair() {
 }
 
 #[tokio::test]
-async fn an_empty_plan_after_the_retry_goes_to_one_repair() {
+async fn two_empty_plans_are_followed_by_a_second_resend_before_any_repair() {
     let env = LessonEnv::new(vec![
+        say(&empty_plan().to_string()),
+        say(&empty_plan().to_string()),
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let labels: Vec<_> = calls.iter().take(3).map(|c| c.trace_label).collect();
+    assert_eq!(labels, ["planner.plan", "planner.retry", "planner.retry"]);
+    assert_eq!(
+        format!("{:?}", calls[2].messages),
+        format!("{:?}", calls[0].messages)
+    );
+    assert!(calls.iter().all(|c| c.trace_label != "planner.repair"));
+}
+
+#[tokio::test]
+async fn three_empty_plans_go_to_one_last_repair() {
+    let env = LessonEnv::new(vec![
+        say(&empty_plan().to_string()),
         say(&empty_plan().to_string()),
         say(&empty_plan().to_string()),
         say(&plan_json().to_string()),
@@ -449,8 +471,16 @@ async fn an_empty_plan_after_the_retry_goes_to_one_repair() {
     assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
     {
         let calls = env.f.llm.requests.lock().unwrap();
-        let labels: Vec<_> = calls.iter().take(3).map(|c| c.trace_label).collect();
-        assert_eq!(labels, ["planner.plan", "planner.retry", "planner.repair"]);
+        let labels: Vec<_> = calls.iter().take(4).map(|c| c.trace_label).collect();
+        assert_eq!(
+            labels,
+            [
+                "planner.plan",
+                "planner.retry",
+                "planner.retry",
+                "planner.repair"
+            ]
+        );
     }
 
     // Still empty after the repair: rejected, nothing more is asked.
@@ -458,11 +488,31 @@ async fn an_empty_plan_after_the_retry_goes_to_one_repair() {
         say(&empty_plan().to_string()),
         say(&empty_plan().to_string()),
         say(&empty_plan().to_string()),
+        say(&empty_plan().to_string()),
     ])
     .await;
     let job = env.generate().await;
     assert_eq!(job.status, JobStatus::Failed);
-    assert_eq!(env.calls(), 3);
+    assert_eq!(job.error.unwrap().code, JobErrorCode::InvalidOutput);
+    assert_eq!(env.calls(), 4);
+}
+
+#[tokio::test]
+async fn a_non_empty_invalid_retry_answer_goes_to_the_repair() {
+    let mut bad = plan_json();
+    bad["primary_source_id"] = json!(Uuid::from_u128(COMMUNITY).to_string());
+    let env = LessonEnv::new(vec![
+        say(&empty_plan().to_string()),
+        say(&bad.to_string()),
+        say(&plan_json().to_string()),
+        say(&lesson_doc().to_string()),
+    ])
+    .await;
+    let job = env.generate().await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let calls = env.f.llm.requests.lock().unwrap();
+    let labels: Vec<_> = calls.iter().take(3).map(|c| c.trace_label).collect();
+    assert_eq!(labels, ["planner.plan", "planner.retry", "planner.repair"]);
 }
 
 #[tokio::test]

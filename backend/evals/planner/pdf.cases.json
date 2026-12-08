@@ -11,7 +11,7 @@
         5
       ]
     },
-    "notes": "I documenti sono finti, scritti a mano (libro di fantasia «Systems Programming with Rust», id `0193d100-…` e `0193e100-…`); gli URL delle fonti web sono plausibili ma non verificati. `plan_valid_first_try` è un avviso (una riparazione costa una chiamata); `plan_valid` controlla i riferimenti come `validate_plan` del backend (che è privato al crate `application`). Il giudice vede l'indice, le lezioni precedenti e il piano. `planner_calls_max` è 3 (il piano ha più campi e regole, `validate_plan` rifiuta di più: una riparazione è ammessa, più il reinvio della richiesta quando la prima risposta è vuota, `planner.retry`, dal 2026-12-04; `plan_valid_first_try` resta l'avviso che misura il primo tentativo). Dal 2026-11-11 ogni piano ha 4-5 concetti (4 con un `general`): `plan_valid` lo impone e `concepts_count` [4,5] lo misura. `estimated_minutes` lo calcola il backend."
+    "notes": "I documenti sono finti, scritti a mano (libro di fantasia «Systems Programming with Rust», id `0193d100-…` e `0193e100-…`); gli URL delle fonti web sono plausibili ma non verificati. `plan_valid_first_try` è un avviso (una riparazione costa una chiamata); `plan_valid` controlla i riferimenti come `validate_plan` del backend (che è privato al crate `application`). Il giudice vede l'indice, le lezioni precedenti e il piano. `planner_calls_max` è 4 (il piano ha più campi e regole, `validate_plan` rifiuta di più: una riparazione è ammessa, più fino a due reinvii della richiesta quando la risposta è vuota, `planner.retry`, dal 2026-12-04, due dal 2026-12-08, issue #31; `plan_valid_first_try` resta l'avviso che misura il primo tentativo). Dal 2026-11-11 ogni piano ha 4-5 concetti (4 con un `general`): `plan_valid` lo impone e `concepts_count` [4,5] lo misura. `estimated_minutes` lo calcola il backend."
   },
   "pass_criteria": {
     "deterministic": "tutti i controlli duri in 3/3 run per `book_does_not_cover_the_goal` e `whole_chapter_is_too_big` (regole di sobrietà); in almeno 2/3 per gli altri",
@@ -216,7 +216,7 @@
         }
       ],
       "deterministic": {
-        "planner_calls_max": 3,
+        "planner_calls_max": 4,
         "document_sections_include_one_of": [
           "s6"
         ],
@@ -429,7 +429,7 @@
       "lessons": [],
       "records": [],
       "deterministic": {
-        "planner_calls_max": 3,
+        "planner_calls_max": 4,
         "document_sections_include_one_of": [
           "s8",
           "s9",
@@ -636,7 +636,7 @@
       "lessons": [],
       "records": [],
       "deterministic": {
-        "planner_calls_max": 3,
+        "planner_calls_max": 4,
         "document_sections_empty": true,
         "primary_is_document": false,
         "title_not_a_chapter_number": true
@@ -842,7 +842,7 @@
         }
       ],
       "deterministic": {
-        "planner_calls_max": 3,
+        "planner_calls_max": 4,
         "document_sections_include_one_of": [
           "s12"
         ],

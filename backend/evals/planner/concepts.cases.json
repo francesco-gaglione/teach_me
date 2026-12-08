@@ -7,7 +7,7 @@
     "deterministic": {
       "plan_valid": true,
       "plan_valid_first_try": "warn",
-      "planner_calls_max": 3,
+      "planner_calls_max": 4,
       "concepts_count": [
         4,
         5

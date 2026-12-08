@@ -8,7 +8,7 @@
       "plan_valid": true,
       "plan_valid_first_try": "warn",
       "concept_skill_keys_valid": true,
-      "planner_calls_max": 3,
+      "planner_calls_max": 4,
       "concepts_count": [
         4,
         5
