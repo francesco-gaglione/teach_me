@@ -213,8 +213,9 @@
     <string name="sdui_open_strict_partial_integrated">The problem needs every step: "almost" counts as to retry.</string>
 
     <!-- Prediction (docs/design/components/prediction.md) -->
-    <string name="sdui_prediction_label">Before I explain</string>
-    <string name="sdui_prediction_hint">Say what you expect, even by gut feeling. We will talk about it afterwards.</string>
+    <string name="sdui_prediction_label">Your own idea, before the lesson</string>
+    <string name="sdui_prediction_not_a_test">Not a test</string>
+    <string name="sdui_prediction_hint">Say what you expect, even by gut feeling. It is not graded and does not change your levels: it is for you, to compare afterwards.</string>
     <string name="sdui_prediction_fix">Lock in the prediction</string>
     <string name="sdui_prediction_skip">I have no idea</string>
     <string name="sdui_prediction_reason">Write what you expect, or choose "I have no idea".</string>

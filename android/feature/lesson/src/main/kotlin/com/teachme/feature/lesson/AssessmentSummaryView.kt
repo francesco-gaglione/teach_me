@@ -264,6 +264,8 @@ private fun Placement(
             if (map == null) {
                 TeachText(stringResource(R.string.assessment_placement_on_map), style = TeachTheme.typography.ui.body)
                 TeachButton(stringResource(R.string.assessment_see_map), onSeeMap, variant = ButtonVariant.Text)
+                // The map could not be read: variant D, the path in its shortest form.
+                DiagnosticPathBlock(diagnosticPath(null, data.branchKey))
             } else {
                 val placed = placedSkills(map, data.skillKeys, data.branchKey)
                 placed.forEachIndexed { i, skill ->
@@ -282,6 +284,7 @@ private fun Placement(
                     style = TeachTheme.typography.ui.body,
                     color = colors.inkSoft,
                 )
+                DiagnosticPathBlock(diagnosticPath(map, data.branchKey))
             }
             if (data.answers.isNotEmpty()) {
                 TeachButton(
@@ -430,9 +433,15 @@ private fun Outcome(
                 TeachText(title, Modifier.semantics { heading() }, style = TeachTheme.typography.ui.title3)
             }
             TeachText(
-                stringResource(
-                    if (final) R.string.assessment_passed_final_body else R.string.assessment_passed_branch_body,
-                ),
+                if (final) {
+                    stringResource(R.string.assessment_passed_final_body)
+                } else {
+                    when (val next = passedNext(map, data.branchKey)) {
+                        is PassedNext.Branch -> stringResource(R.string.assessment_passed_branch_body_next, next.name)
+                        PassedNext.FinalCheck -> stringResource(R.string.assessment_passed_branch_body_last)
+                        PassedNext.Unknown -> stringResource(R.string.assessment_passed_branch_body_unknown)
+                    }
+                },
                 style = TeachTheme.typography.ui.body,
                 color = TeachTheme.colors.inkSoft,
             )

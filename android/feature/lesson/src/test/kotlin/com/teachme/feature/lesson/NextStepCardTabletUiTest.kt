@@ -1,8 +1,11 @@
 package com.teachme.feature.lesson
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -22,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
@@ -141,6 +145,11 @@ class NextStepCardTabletUiTest {
     fun `confirming the skills navigates, it never posts`() {
         h.ready(step(NextStepKind.ConfirmSkills, NextStepReason.SkillsToConfirm))
         rule.onNodeWithText("Conferma le abilità da imparare").assertIsDisplayed()
+        rule
+            .onNodeWithText(
+                "Ho scomposto l'argomento in abilità. Guardale e confermale prima di cominciare.",
+            ).assertIsDisplayed()
+        rule.onNodeWithText("poi parte la diagnosi", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Guarda le abilità").performClick()
         assertEquals(1, h.map)
         assertTrue(h.started.isEmpty())
@@ -187,11 +196,10 @@ class NextStepCardTabletUiTest {
     }
 
     @Test
-    fun `an unknown step asks to update the app, keeps no action and never shows the introduction trigger`() {
+    fun `an unknown step asks to update the app and keeps no action`() {
         h.ready(step(NextStepKind.Unknown, NextStepReason.Unknown))
         rule.onNodeWithText("Aggiorna l'app per vedere il prossimo passo.").assertIsDisplayed()
         rule.onNodeWithText("In chat").assertDoesNotExist()
-        assertEquals(0, h.shown)
     }
 
     @Test
@@ -219,17 +227,72 @@ class NextStepCardTabletUiTest {
     }
 
     @Test
-    fun `the card tells the owner once that a real step was drawn, never for the skeleton or the error`() {
+    fun `the skeleton asks for no focus move`() {
+        h.newStepFocus = true
         h.show(NextStepUiState())
         rule.onNodeWithTag("next-step-skeleton").assertIsDisplayed()
-        assertEquals(0, h.shown)
+        rule.mainClock.advanceTimeBy(1_000)
+        assertEquals(0, h.focused)
     }
 
     @Test
-    fun `a real step reports that the card was shown`() {
+    fun `after the landing a screen reader gets focus on the title and the step is announced once the card is drawn`() {
+        screenReader(true)
+        h.newStepFocus = true
         h.ready(diagnostic())
+        rule.mainClock.advanceTimeBy(NEW_STEP_FOCUS_DELAY_MS - 50)
+        assertEquals("nothing moves before the 300 ms", 0, h.focused)
+        rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
-        assertEquals(1, h.shown)
+        assertEquals(1, h.focused)
+        rule.onNodeWithTag("next-step-title").assertIsFocused()
+        assertTrue(
+            "Nuovo passo: Diagnosi: Fondamenti.",
+            spokenTexts().any { it.contains("Nuovo passo: Diagnosi: Fondamenti.") },
+        )
+    }
+
+    @Test
+    fun `without a screen reader nothing moves but the landing is still settled`() {
+        screenReader(false)
+        h.newStepFocus = true
+        h.ready(diagnostic())
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(1, h.focused)
+        assertTrue(spokenTexts().none { it.contains("Nuovo passo") })
+    }
+
+    @Test
+    fun `a recheck is never announced and takes no focus`() {
+        screenReader(true)
+        h.newStepFocus = true
+        h.ready(step(NextStepKind.Recheck, NextStepReason.RecheckDue, listOf(StepVia.Chat), branchKey = null))
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(1, h.focused)
+        assertTrue(spokenTexts().none { it.contains("Nuovo passo") })
+    }
+
+    @Test
+    fun `a card drawn with no landing does not move focus`() {
+        screenReader(true)
+        h.ready(diagnostic())
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertEquals(0, h.focused)
+        assertTrue(spokenTexts().none { it.contains("Nuovo passo") })
+    }
+
+    private fun screenReader(on: Boolean) {
+        val manager = rule.activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        shadowOf(manager).setEnabled(on)
+        shadowOf(manager).setTouchExplorationEnabled(on)
+    }
+
+    private fun spokenTexts(): List<String> {
+        val manager = rule.activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        return shadowOf(manager).sentAccessibilityEvents.flatMap { e -> e.text.map { it.toString() } }
     }
 
     @Test
@@ -239,7 +302,6 @@ class NextStepCardTabletUiTest {
         rule.onNodeWithText("Genera", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Riprova").performClick()
         assertEquals(1, h.retried)
-        assertEquals(0, h.shown)
     }
 
     @Test
@@ -248,7 +310,6 @@ class NextStepCardTabletUiTest {
         rule.onNodeWithText("Nessuna abilità da imparare").assertIsDisplayed()
         rule.onNodeWithText("Vedi la mappa").performClick()
         assertEquals(1, h.map)
-        assertEquals(0, h.shown)
     }
 
     @Test

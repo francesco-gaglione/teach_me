@@ -1,9 +1,12 @@
 package com.teachme.feature.lesson
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,11 +21,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +71,7 @@ import com.teachme.core.ui.LlmKeyContext
 import com.teachme.core.ui.LlmKeyNotice
 import com.teachme.core.ui.llmBudgetAvailability
 import com.teachme.core.ui.rememberBudgetRenewed
+import kotlinx.coroutines.delay
 import java.time.Instant
 import com.teachme.core.ui.R as UiR
 
@@ -90,8 +101,13 @@ class NextStepActions(
     val onOpenSettings: () -> Unit,
     /** "Parla con il Tutor": the chat tab. */
     val onTalkToTutor: () -> Unit,
-    /** The card of a real step was drawn: the host opens the introduction the first time (topic-settings.md section 5). */
-    val onShown: () -> Unit = {},
+    /**
+     * The learner just landed on this tab after confirming the skills and nothing is over it: the card takes TalkBack
+     * focus on its title after [NEW_STEP_FOCUS_DELAY_MS] and announces "Nuovo passo: {titolo}." (socratic-flow.md 4.4).
+     */
+    val newStepFocus: Boolean = false,
+    /** The focus move was done, or there was nothing to say for this step. */
+    val onNewStepFocused: () -> Unit = {},
 )
 
 /** What [LessonsTab] needs to draw the guided flow instead of the card "Prossima lezione". */
@@ -188,9 +204,9 @@ private fun StepCard(
     modifier: Modifier,
 ) {
     val row = rowOf(step)
-    val onShown = rememberUpdatedState(actions.onShown)
-    // Only a real step counts as "the card appeared": not the skeleton, the error or a step this app cannot read.
-    if (row != StepRow.Unknown) LaunchedEffect(Unit) { onShown.value() }
+    val titleFocus = remember { FocusRequester() }
+    var titleFocusable by remember { mutableStateOf(false) }
+    NewStepFocusEffect(row, step, state, actions, titleFocus) { titleFocusable = true }
     val eyebrow = stringResource(R.string.nextstep_eyebrow)
     val colors = TeachTheme.colors
     TeachCard(
@@ -202,7 +218,7 @@ private fun StepCard(
             verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
         ) {
             TeachText(eyebrow, style = TeachTheme.typography.ui.labelS, color = colors.ink)
-            StepHeader(row, step, state)
+            StepHeader(row, step, state, titleFocus, titleFocusable)
             StepBody(row, step, state, actions)
         }
     }
@@ -213,39 +229,12 @@ private fun StepHeader(
     row: StepRow,
     step: NextStep,
     state: NextStepUiState,
+    titleFocus: FocusRequester,
+    titleFocusable: Boolean,
 ) {
     val colors = TeachTheme.colors
     val branch = state.branchName
-    val title =
-        when (row) {
-            StepRow.SkillsGenerating -> stringResource(R.string.nextstep_skills_generating_title)
-            StepRow.ConfirmSkills -> stringResource(R.string.nextstep_confirm_title)
-            StepRow.Reviews -> stringResource(R.string.nextstep_reviews_title)
-            StepRow.Recheck -> stringResource(R.string.nextstep_recheck_title)
-            StepRow.LessonGenerating -> stringResource(R.string.nextstep_lesson_generating_title)
-            StepRow.Completed -> stringResource(R.string.nextstep_completed_title)
-            StepRow.Diagnostic ->
-                if (branch != null) {
-                    stringResource(R.string.nextstep_diagnostic_title_branch, branch)
-                } else {
-                    stringResource(R.string.nextstep_diagnostic_title)
-                }
-            StepRow.Lesson -> stringResource(R.string.nextstep_lesson_title)
-            StepRow.BranchAssessment ->
-                if (branch != null) {
-                    stringResource(R.string.nextstep_branch_assessment_title_branch, branch)
-                } else {
-                    stringResource(R.string.nextstep_branch_assessment_title)
-                }
-            StepRow.Cooldown ->
-                if (step.branchKey != null && branch != null) {
-                    stringResource(R.string.nextstep_branch_assessment_title_branch, branch)
-                } else {
-                    stringResource(R.string.nextstep_cooldown_title)
-                }
-            StepRow.FinalAssessment, StepRow.FinalAssessmentRecheck -> stringResource(R.string.nextstep_final_title)
-            StepRow.Unknown -> stringResource(R.string.nextstep_eyebrow)
-        }
+    val title = stepTitle(row, step, branch)
     val reason: String =
         if (!row.knowsReason(step)) {
             stringResource(R.string.nextstep_unknown_reason)
@@ -296,7 +285,11 @@ private fun StepHeader(
         }
         TeachText(
             title,
-            Modifier.semantics { heading() }.testTag("next-step-title"),
+            Modifier
+                .semantics { heading() }
+                .focusRequester(titleFocus)
+                .then(if (titleFocusable) Modifier.focusable() else Modifier)
+                .testTag("next-step-title"),
             style = TeachTheme.typography.ui.title3,
             color = colors.ink,
         )
@@ -308,6 +301,84 @@ private fun StepHeader(
         color = colors.ink,
     )
 }
+
+/** Wait before moving focus after the landing, so the card is drawn and read first (socratic-flow.md 8). */
+internal const val NEW_STEP_FOCUS_DELAY_MS = 300L
+
+/** Whether a screen reader is exploring by touch: the only case where the landing moves focus (nothing else moves). */
+private fun screenReaderOn(context: Context): Boolean =
+    (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled ==
+        true
+
+/**
+ * After the landing from "Conferma le abilità" (socratic-flow.md 4.4): once the card is drawn and no sheet is over it,
+ * TalkBack focus goes to the title with the polite announcement "Nuovo passo: {titolo}." Not for a recheck. Without a
+ * screen reader nothing moves. [onFocusable] makes the title focusable only now, so it is not an extra Tab stop before.
+ */
+@Composable
+private fun NewStepFocusEffect(
+    row: StepRow,
+    step: NextStep,
+    state: NextStepUiState,
+    actions: NextStepActions,
+    titleFocus: FocusRequester,
+    onFocusable: () -> Unit,
+) {
+    if (!actions.newStepFocus) return
+    val view = LocalView.current
+    val said = stringResource(R.string.nextstep_announce_new, stepTitle(row, step, state.branchName))
+    val saidNow = rememberUpdatedState(said)
+    val handled = rememberUpdatedState(actions.onNewStepFocused)
+    val makeFocusable = rememberUpdatedState(onFocusable)
+    LaunchedEffect(row) {
+        delay(NEW_STEP_FOCUS_DELAY_MS)
+        if (row.announcesNewStep() && screenReaderOn(view.context)) {
+            makeFocusable.value()
+            withFrameNanos { }
+            runCatching { titleFocus.requestFocus() }
+            @Suppress("DEPRECATION")
+            view.announceForAccessibility(saidNow.value)
+        }
+        handled.value()
+    }
+}
+
+/** The title of the card for [row] (next-step.md section 3): also what "Nuovo passo: {titolo}." says. */
+@Composable
+private fun stepTitle(
+    row: StepRow,
+    step: NextStep,
+    branch: String?,
+): String =
+    when (row) {
+        StepRow.SkillsGenerating -> stringResource(R.string.nextstep_skills_generating_title)
+        StepRow.ConfirmSkills -> stringResource(R.string.nextstep_confirm_title)
+        StepRow.Reviews -> stringResource(R.string.nextstep_reviews_title)
+        StepRow.Recheck -> stringResource(R.string.nextstep_recheck_title)
+        StepRow.LessonGenerating -> stringResource(R.string.nextstep_lesson_generating_title)
+        StepRow.Completed -> stringResource(R.string.nextstep_completed_title)
+        StepRow.Diagnostic ->
+            if (branch != null) {
+                stringResource(R.string.nextstep_diagnostic_title_branch, branch)
+            } else {
+                stringResource(R.string.nextstep_diagnostic_title)
+            }
+        StepRow.Lesson -> stringResource(R.string.nextstep_lesson_title)
+        StepRow.BranchAssessment ->
+            if (branch != null) {
+                stringResource(R.string.nextstep_branch_assessment_title_branch, branch)
+            } else {
+                stringResource(R.string.nextstep_branch_assessment_title)
+            }
+        StepRow.Cooldown ->
+            if (step.branchKey != null && branch != null) {
+                stringResource(R.string.nextstep_branch_assessment_title_branch, branch)
+            } else {
+                stringResource(R.string.nextstep_cooldown_title)
+            }
+        StepRow.FinalAssessment, StepRow.FinalAssessmentRecheck -> stringResource(R.string.nextstep_final_title)
+        StepRow.Unknown -> stringResource(R.string.nextstep_eyebrow)
+    }
 
 @Composable
 private fun StepBody(

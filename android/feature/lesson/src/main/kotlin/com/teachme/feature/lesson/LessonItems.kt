@@ -54,6 +54,8 @@ sealed interface LessonItem {
         val kind: LessonKind,
         val title: String,
         val minutes: Int,
+        /** The lesson belongs to a branch of a branched map (`branch_key` set): the diagnostic says the others come later. */
+        val branched: Boolean = false,
     ) : LessonItem {
         override val key = "assessment_intro"
     }

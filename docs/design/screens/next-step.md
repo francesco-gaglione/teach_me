@@ -55,7 +55,7 @@ The call has the intended side effect of starting `skill_backfill`; the tab show
 | # | `kind` / `reason` | Fields used | Title · reason (copy) | Action |
 |---|---|---|---|---|
 | 1 | `wait` / `skills_generating` | `job_id` | **Sto scomponendo l'argomento in abilità** · «Prima di cominciare preparo l'elenco di ciò che devi imparare. Puoi lasciare l'app.» `progress` panel as F3.C, a single current phase, no percent | none (the card explains why) |
-| 2 | `confirm_skills` / `skills_to_confirm` | – | **Conferma le abilità da imparare** · «Ho scomposto l'argomento in abilità. Guardale e confermale: poi parte la diagnosi.» | **Primary «Guarda le abilità»** → tab «Cosa sai» › Mappa (`skill-map.md` §3.3). No `POST` |
+| 2 | `confirm_skills` / `skills_to_confirm` | – | **Conferma le abilità da imparare** · «Ho scomposto l'argomento in abilità. Guardale e confermale prima di cominciare.» | **Primary «Guarda le abilità»** → tab «Cosa sai» › Mappa (`skill-map.md` §3.3). No `POST` |
 | 3 | `reviews` / `reviews_due` | `due_count` | **Prima ripassa** · «Hai {due_count} schede da ripassare su questo argomento: richiamarle adesso le fissa. La prossima lezione si sblocca dopo.» (1: «Hai 1 scheda…»). Note: «Circa {n} minuti» only if `estimated_minutes` from `GET /reviews/due?topic_id=` is available (as F3.B2) | **Primary «Ripassa ora»** (icon `layers`) → `review.md` with `topic_id`, title «Ripasso · {argomento}». No `POST`. Back returns to the tab and the step is recomputed. Below, the **escape line** (rules under this table) |
 | 4 | `recheck` / `recheck_due` | `skill_key` (**never shown**), `via = ["chat"]` | **Continua con il Tutor** · «Il Tutor ha una domanda per te, in chat.» Neutral on purpose: nothing about a check, memory or an earlier explanation (§1, no cues) | **One** button, the `via` of the contract is only chat: primary «Vai alla chat» (icon `message-circle`). No choice, so no `ViaChoice`. `POST start` `{kind:"recheck", branch_key, via:"chat"}`. Below, the **escape line** (rules under this table). **No «Nuovo passo» announcement** for this kind (§8) |
 | 5 | `wait` / `lesson_generating` | `job_id` | **Sto preparando la prossima lezione** · as `topic.md` F3.C | none |
@@ -133,7 +133,7 @@ Only in standard mode, only when `GET /topics/{id}/skills` says `final_assessmen
 
 ## 7. Intro screen: where it is triggered (summary)
 
-The «Introduzione al metodo» is specified in `topic-settings.md` §5. From this tab: after a successful switch to socratic, and **by itself the first time the next-step card appears in a Topic** (app-local flag per Topic and user, set when the intro opens; never repeated automatically; owner, 2026-11-29). It opens over the tab Lezioni and is dismissible; afterwards it stays re-readable from the map.
+The «Introduzione al metodo» is specified in `topic-settings.md` §5. From this tab: after a successful switch to socratic, and **by itself the first time the next-step card appears in a Topic** (app-local flag per Topic and user, set when the intro opens; never repeated automatically; owner, 2026-11-29). It opens over the tab Lezioni and is dismissible; afterwards it stays re-readable from the map. **Amended (issue #57):** the trigger is now an event of the flow (right after «Conferma le abilità», which also switches to this tab by itself), not the first card of any kind; the waiting and «Conferma le abilità» cards no longer open it. Details and the chat-side pointer for those two cards: `socratic-flow.md` §2-§5.
 
 ## 8. Accessibility
 
@@ -147,7 +147,7 @@ The «Introduzione al metodo» is specified in `topic-settings.md` §5. From thi
 
 ## 9. Avoid
 
-A list of upcoming steps («poi, poi…»), a counter of remaining steps, a progress bar of the path, a visible schedule of surprise checks, the skill name on a recheck, a pre-selected primary when `default_via = null`, two equal buttons when `default_via` is set, «più veloce» or any ranking of chat versus lesson, any word on a recheck card that says it is a check or a memory test, a «Nuovo passo» announcement for a recheck, a disabled «Genera un'altra lezione», a «Salta il passo», a rating of the person («sei in ritardo»), a streak, any celebration on `completed`.
+A list of upcoming steps («poi, poi…»), a counter of remaining steps, a progress bar of the path (the one allowed statement of the **method cycle** diagnosi, lezioni, verifica del ramo, ramo successivo is in the method sheet, the diagnostic intro and summary and the branch summary, `socratic-flow.md` §6: it names stages, never quantities or surprise checks), a visible schedule of surprise checks, the skill name on a recheck, a pre-selected primary when `default_via = null`, two equal buttons when `default_via` is set, «più veloce» or any ranking of chat versus lesson, any word on a recheck card that says it is a check or a memory test, a «Nuovo passo» announcement for a recheck, a disabled «Genera un'altra lezione», a «Salta il passo», a rating of the person («sei in ritardo»), a streak, any celebration on `completed`.
 
 ## 10. Constants (code, no change to `tokens.json`)
 

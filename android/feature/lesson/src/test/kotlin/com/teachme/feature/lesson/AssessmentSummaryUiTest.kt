@@ -3,15 +3,20 @@ package com.teachme.feature.lesson
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.model.AssessmentResult
 import com.teachme.core.model.AssessmentStatus
+import com.teachme.core.model.BranchStatus
 import com.teachme.core.model.JobStatus
 import com.teachme.core.model.LessonKind
+import com.teachme.core.model.SkillBranch
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.model.LessonDocument
 import com.teachme.sdui.render.ExerciseStates
@@ -30,6 +35,23 @@ import java.time.Instant
 
 private val DONE = CompletionUi.Done(emptyList(), emptyList(), 0)
 
+/** "types" is the last branch left: the backend picks the first open branch by position, and "fundamentals" is passed. */
+private fun lastBranchSkills() =
+    SummarySkills.Loaded(
+        sampleTreeMap().let { map ->
+            map.copy(
+                branches =
+                    map.branches.map {
+                        if (it.key == "fundamentals") it.passedAtTarget(map.targetLevel) else it
+                    },
+            )
+        },
+    )
+
+/** A passed branch has every active skill at the target, as the backend keeps it. */
+private fun SkillBranch.passedAtTarget(target: Int) =
+    copy(status = BranchStatus.Passed, skills = skills.map { if (it.isActive) it.copy(level = target) else it })
+
 private fun data(
     kind: LessonKind,
     result: AssessmentResult? = null,
@@ -37,6 +59,7 @@ private fun data(
     zero: Boolean = false,
     resultChecked: Boolean = false,
     repeat: SummaryRepeat = SummaryRepeat.Known(null),
+    branchKey: String = "types",
 ) = AssessmentSummaryData(
     resultChecked = resultChecked,
     repeat = repeat,
@@ -44,7 +67,7 @@ private fun data(
     objective = "Capire il move.",
     result = result,
     skills = skills,
-    branchKey = "types",
+    branchKey = branchKey,
     skillKeys = if (zero) listOf("own", "traits") else listOf("own", "ref"),
     rows =
         listOf(
@@ -158,6 +181,62 @@ class AssessmentSummaryUiTest {
         assertFalse(exists("Da rivedere"))
     }
 
+    @Test fun `the diagnostic of a branch that is not the last says the others come later, with the strip`() {
+        show(data(LessonKind.Diagnostic, branchKey = "fundamentals"))
+        assertTrue(
+            exists(
+                "Questa era la diagnosi del ramo «Fondamenti del linguaggio». " +
+                    "Ora le lezioni di questo ramo, poi la sua verifica. " +
+                    "Gli altri rami li diagnostichi quando ci arrivi, uno alla volta.",
+            ),
+        )
+        strip("Diagnosi, fatta. Lezioni, ora. Verifica del ramo, dopo. Ramo successivo, dopo.")
+    }
+
+    @Test fun `the diagnostic of the last branch ends the path with the final check`() {
+        show(data(LessonKind.Diagnostic, skills = lastBranchSkills()))
+        assertTrue(
+            exists(
+                "Questa era la diagnosi del ramo «Tipi e tratti». Ora le lezioni di questo ramo, poi la sua verifica e la verifica finale.",
+            ),
+        )
+        strip("Diagnosi, fatta. Lezioni, ora. Verifica del ramo, dopo. Verifica finale, dopo.")
+    }
+
+    @Test fun `the diagnostic of a flat map goes lessons then the final check`() {
+        show(data(LessonKind.Diagnostic, skills = SummarySkills.Loaded(sampleFlatMap())))
+        assertTrue(exists("Ora le lezioni, poi la verifica finale."))
+        assertFalse(exists("ramo"))
+        strip("Diagnosi, fatta. Lezioni, ora. Verifica finale, dopo.")
+    }
+
+    @Test fun `a diagnostic whose branch is not in the map gets the short path, with no count and no bar`() {
+        show(data(LessonKind.Diagnostic, branchKey = "gone"))
+        assertTrue(exists("Ora le lezioni partono da qui. Il resto del percorso è sulla mappa."))
+        strip("Diagnosi, fatta. Lezioni, ora. Verifica del ramo, dopo.")
+    }
+
+    @Test fun `when the skills cannot be read the path is still stated in its short form`() {
+        show(data(LessonKind.Diagnostic, skills = SummarySkills.Failed))
+        assertTrue(exists("Ora le lezioni partono da qui. Il resto del percorso è sulla mappa."))
+        strip("Diagnosi, fatta. Lezioni, ora. Verifica del ramo, dopo.")
+    }
+
+    @Test fun `each stage of the strip is its own node, under one description`() {
+        show(data(LessonKind.Diagnostic))
+        val unmerged = rule.onAllNodesWithTag("path-stage-Lessons", useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(1, unmerged.size)
+    }
+
+    @Test fun `the path block is drawn for the diagnostic in the dark theme too`() {
+        show(data(LessonKind.Diagnostic), dark = true)
+        rule.onNodeWithTag("path-block").assertExists()
+    }
+
+    private fun strip(spoken: String) {
+        rule.onNodeWithTag("path-strip").assertContentDescriptionEquals(spoken)
+    }
+
     @Test fun `a level 0 gets the reassuring note`() {
         show(data(LessonKind.Diagnostic, zero = true))
         assertTrue(exists("Un livello 0 non è un voto: è il punto da cui si parte."))
@@ -192,16 +271,51 @@ class AssessmentSummaryUiTest {
     }
 
     @Test fun `a passed branch names the branch and lists the questions`() {
-        show(data(LessonKind.BranchAssessment, AssessmentResult(AssessmentStatus.Passed, emptyList(), true)))
+        show(
+            data(
+                LessonKind.BranchAssessment,
+                AssessmentResult(AssessmentStatus.Passed, emptyList(), true),
+                skills = lastBranchSkills(),
+            ),
+        )
         assertTrue(exists("Verifica del ramo completata"))
         assertTrue(exists("Ramo «Tipi e tratti» superato"))
-        assertTrue(exists("Hai dimostrato tutte le abilità del ramo."))
+        // "types" is the last open branch: only the final check is left.
+        assertTrue(exists("Hai dimostrato tutte le abilità del ramo. Resta la verifica finale."))
+        assertFalse(exists("comincia con la sua diagnosi"))
         assertTrue(exists("Cosa hai fatto"))
         assertTrue(exists("Ownership e borrowing"))
         // A question whose skill is unknown is a plain number.
         assertTrue(exists("Domanda 3"))
         assertTrue(exists("Problema che mette insieme le abilità"))
         assertFalse(exists("Cosa succede ora"))
+    }
+
+    @Test fun `a passed branch names the next branch, which starts with its diagnosis`() {
+        show(
+            data(
+                LessonKind.BranchAssessment,
+                AssessmentResult(AssessmentStatus.Passed, emptyList(), true),
+                branchKey = "fundamentals",
+            ),
+        )
+        assertTrue(exists("Ramo «Fondamenti del linguaggio» superato"))
+        assertTrue(
+            exists(
+                "Hai dimostrato tutte le abilità del ramo. Il prossimo ramo, «Tipi e tratti», comincia con la sua diagnosi.",
+            ),
+        )
+    }
+
+    @Test fun `a passed branch with the skills unread only says the next branch starts with its diagnosis`() {
+        show(
+            data(
+                LessonKind.BranchAssessment,
+                AssessmentResult(AssessmentStatus.Passed, emptyList(), true),
+                skills = SummarySkills.Failed,
+            ),
+        )
+        assertTrue(exists("Il prossimo ramo comincia con la sua diagnosi."))
     }
 
     @Test fun `a passed final assessment completes the topic`() {

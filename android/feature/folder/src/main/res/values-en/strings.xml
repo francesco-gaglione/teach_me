@@ -124,8 +124,14 @@
     <string name="consequence_target_down_recheck">Lowering the target does not complete the topic by itself: the final assessment is needed.</string>
     <string name="method_intro_title">How the Socratic mode works</string>
     <string name="method_intro_subtitle">Four ideas, then we start.</string>
-    <string name="method_intro_item_1_title">Diagnosis</string>
-    <string name="method_intro_item_1_body">You start from what you know. Before explaining anything I ask you a few questions, from the easiest to the hardest. It finds the starting point, it does not judge you.</string>
+    <string name="method_intro_item_1_title_branched">One branch at a time</string>
+    <string name="method_intro_item_1_title_flat">The path</string>
+    <string name="method_intro_item_1_branched_lead">The topic is split into branches. Every branch has the same path:</string>
+    <string name="method_intro_item_1_branched_step_1">1. Diagnosis, a few questions from the easiest to the hardest, to start from the right point (it is not there to judge you).</string>
+    <string name="method_intro_item_1_branched_step_2">2. Lessons, until the skills of the branch reach the goal.</string>
+    <string name="method_intro_item_1_branched_step_3">3. Branch check.</string>
+    <string name="method_intro_item_1_branched_outro">Then you move to the next branch and start again from its diagnosis: the other branches are diagnosed later, not now. At the end, a final check.</string>
+    <string name="method_intro_item_1_body_flat">First a diagnosis, a few questions from the easiest to the hardest, to start from the right point (it is not there to judge you). Then the lessons, until the skills reach the goal. At the end, a final check.</string>
     <string name="method_intro_item_2_title">Follow-ups, not answers</string>
     <string name="method_intro_item_2_body">If you get it wrong I do not give you the solution: I ask a smaller question, up to three times. The fourth time I explain and ask again later, from another angle.</string>
     <string name="method_intro_item_3_title">Surprise checks</string>

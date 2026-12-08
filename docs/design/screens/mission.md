@@ -138,7 +138,7 @@ La pill «Nuovo» e la sua resa accessibile sono quelle già specificate (`ui.la
 
 1. Tocco su «Conferma la mission» → stato *in conferma* → `200`: la card passa a **confermata** (crossfade `fast` 120 ms); il focus accessibile si sposta sulla banda della card (altrimenti sparisce insieme al bottone).
 2. Il chip diventa quello di `researching` (§5); il `ContextPane` mostra la mission (§4.5); il Toast non serve (l'esito è visibile nella card).
-3. **Nessun messaggio nuovo in chat** (contratto). Nessuna transizione automatica di tab o di schermata: l'utente decide se guardare la tab Mission («Vedi la mission» nella card).
+3. **Nessun messaggio nuovo in chat** (contratto). Nessuna transizione automatica di tab o di schermata: l'utente decide se guardare la tab Mission («Vedi la mission» nella card). In modalità socratica la card dice anche che cosa viene dopo le fonti (§5); il puntatore verso la mappa compare più tardi, quando la mappa è in preparazione o pronta (`socratic-flow.md` §3).
 4. Finché la ricerca è in corso: riga sulla ricerca nella card e nella tab Mission (§5).
 5. Il composer resta attivo: se il Tutor vede dalla chat qualcosa da cambiare, proporrà un cambio (`propose_mission_change`) e comparirà una nuova card «Proposta di modifica».
 
@@ -261,7 +261,7 @@ Il chip è non interattivo. Testi (sostituiscono le righe corrispondenti di `top
 | `researching` | Cerco le fonti… | `search` | neutral | — |
 | `ready` | Pronto per le lezioni | `check-circle` | accent | invariato |
 
-**Ricerca in corso** (card confermata *più recente* e pannello «Cosa succede ora» nella tab Mission, mentre `state = researching`): la card mostra, sotto «Confermata il …», `ui.body` `inkSoft` «Sto cercando le fonti per la tua mission.» + Button testuale «Vedi l'avanzamento» (cambia tab su Fonti); il pannello `StatusPanel info` ha titolo «Cerco le fonti…», corpo «Le scelgo in base alla tua mission. Di solito ci vogliono pochi minuti.» + «Vedi l'avanzamento». A ricerca finita la card dice «Ho trovato 8 fonti.» + «Vedi le fonti» e il pannello sparisce (le fonti hanno la loro tab; resta solo la riga «Le fonti sono della versione N» se serve, `resources.md` §6.1). Nessuna data promessa, nessuna barra indeterminata: l'avanzamento reale è nella tab Fonti (`resources.md` §4.2, §7).
+**Ricerca in corso** (card confermata *più recente* e pannello «Cosa succede ora» nella tab Mission, mentre `state = researching`): la card mostra, sotto «Confermata il …», `ui.body` `inkSoft` «Sto cercando le fonti per la tua mission.» + Button testuale «Vedi l'avanzamento» (cambia tab su Fonti); il pannello `StatusPanel info` ha titolo «Cerco le fonti…», corpo «Le scelgo in base alla tua mission. Di solito ci vogliono pochi minuti.» + «Vedi l'avanzamento». A ricerca finita la card dice «Ho trovato 8 fonti.» + «Vedi le fonti» e il pannello sparisce (le fonti hanno la loro tab; resta solo la riga «Le fonti sono della versione N» se serve, `resources.md` §6.1). In **modalità socratica** la card aggiunge, sotto la riga della ricerca, `ui.bodyS` `inkSoft`: «Poi scompongo l'argomento in abilità: le confermi tu prima di cominciare.» (assente in standard). Nessuna data promessa, nessuna barra indeterminata: l'avanzamento reale è nella tab Fonti (`resources.md` §4.2, §7).
 
 ## 6. Accessibilità
 

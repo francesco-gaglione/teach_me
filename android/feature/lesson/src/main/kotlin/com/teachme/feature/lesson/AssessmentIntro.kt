@@ -56,6 +56,14 @@ internal fun AssessmentIntroPanel(
             }
         body.forEach { TeachText(stringResource(it), style = TeachTheme.typography.ui.bodyL, color = colors.ink) }
         if (item.kind == LessonKind.Diagnostic) {
+            // Branched maps only: the other branches have their own diagnosis later (socratic-flow.md 6).
+            if (item.branched) {
+                TeachText(
+                    stringResource(R.string.assessment_intro_diagnostic_branch),
+                    style = TeachTheme.typography.ui.bodyS,
+                    color = colors.inkSoft,
+                )
+            }
             TeachText(
                 stringResource(R.string.assessment_intro_diagnostic_note),
                 style = TeachTheme.typography.ui.bodyS,
@@ -96,6 +104,17 @@ private fun IntroSample(
 @Preview(name = "Intro diagnostic", widthDp = 600, showBackground = true)
 @Composable
 private fun IntroDiagnosticPreview() = IntroSample(LessonKind.Diagnostic, false)
+
+@Preview(name = "Intro diagnostic, branched map, dark", widthDp = 600, showBackground = true)
+@Composable
+private fun IntroDiagnosticBranchedPreview() =
+    TeachTheme(darkTheme = true) {
+        Column(Modifier.background(TeachTheme.colors.bg).padding(TeachTheme.spacing.md)) {
+            AssessmentIntroPanel(
+                LessonItem.AssessmentIntro(LessonKind.Diagnostic, "Diagnosi: Ownership", 10, branched = true),
+            )
+        }
+    }
 
 @Preview(name = "Intro branch assessment", widthDp = 600, showBackground = true)
 @Composable

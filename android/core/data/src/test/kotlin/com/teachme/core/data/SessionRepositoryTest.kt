@@ -15,7 +15,9 @@ import com.teachme.core.model.SignedOutReason
 import com.teachme.core.model.UserScope
 import com.teachme.core.model.clearFlashesOnSessionChange
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -226,17 +228,31 @@ internal class SessionRepositoryTest : DataStoreTest() {
             val repo = repo()
             repo.awaitReady()
             val inbox = InMemoryFlashInbox()
-            val guard = backgroundScope.launch { repo.state.clearFlashesOnSessionChange(inbox) }
+            // The state changes on the repository's IO threads, so the guard may run after the call that changed it
+            // returns: `handled` tells when the guard is done with a state, before the inbox is looked at.
+            val handled = MutableStateFlow<AuthState>(AuthState.Loading)
+            val guard =
+                backgroundScope.launch {
+                    flow {
+                        repo.state.collect {
+                            emit(it)
+                            handled.value = it
+                        }
+                    }.clearFlashesOnSessionChange(inbox)
+                }
             repo.signIn("http://teach.test", "t1", user)
+            handled.first { (it as? AuthState.SignedIn)?.session?.token == "t1" }
             val scopeOfA = repo.current()
 
             // A toast of A is pending when the session dies by itself (401): nobody announced the sign-out.
             inbox.post(Flash(FlashKind.FolderDeleted, "Lavoro di A"))
             assertTrue(repo.expire("t1"))
+            handled.first { it is AuthState.SignedOut }
             assertNull(inbox.take(FlashKind.FolderDeleted))
 
             inbox.post(Flash(FlashKind.TopicGone, "Rust di A"))
             repo.signIn("http://teach.test", "t2", other)
+            handled.first { (it as? AuthState.SignedIn)?.session?.token == "t2" }
             assertNull(inbox.take(FlashKind.TopicGone))
             assertNotEquals(scopeOfA, repo.current())
             assertEquals(UserScope("u2", "http://teach.test"), repo.current())

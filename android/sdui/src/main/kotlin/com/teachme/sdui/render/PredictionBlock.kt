@@ -1,14 +1,16 @@
 package com.teachme.sdui.render
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,9 +21,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -31,8 +41,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.teachme.core.designsystem.TeachIcons
 import com.teachme.core.designsystem.TeachTheme
@@ -55,12 +67,16 @@ private const val PREDICTION_MIN_LINES = 3
 private const val PREDICTION_MAX_LINES = 8
 private val PREDICTION_STACK_WIDTH = 400.dp
 private const val PREDICTION_STACK_FONT_SCALE = 1.3f
+private val PREDICTION_DASH_ON = 6.dp
+private val PREDICTION_DASH_OFF = 4.dp
+private val PREDICTION_PILL_HEIGHT = 24.dp
 
 /**
  * `prediction` (docs/design/components/prediction.md): a guess written before the explanation. Local only: the text lives in
  * the lesson's saved state and nothing is sent. It is not an exercise: no verdict, no feedback, no Tutor button. Until it
  * is fixed or skipped the lesson screen hides the rest of its section (see [PredictionLogic.pending]).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PredictionBlock(block: Prediction) {
     val env = LocalSdui.current
@@ -106,7 +122,7 @@ internal fun PredictionBlock(block: Prediction) {
         Modifier
             .fillMaxWidth()
             .background(colors.surface, TeachTheme.shapes.md)
-            .border(BorderStroke(TeachTheme.stroke.hairline, colors.line), TeachTheme.shapes.md)
+            .dashedBorder(colors.border, TeachTheme.stroke.control, TeachTheme.shapes.md)
             .onFocusChanged { env.focusInExercise = it.hasFocus }
             .onPreviewKeyEvent { event ->
                 val ctrlEnter =
@@ -122,13 +138,16 @@ internal fun PredictionBlock(block: Prediction) {
             }.padding(padding),
         verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm),
     ) {
-        // Not the exercise header: no "Risposta aperta", no pen, no "Facoltativo" chip.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Not the exercise header: no "Risposta aperta", no "Facoltativo" chip. A note-to-self icon, a "not a test" pill,
+        // one heading for TalkBack: "Un'idea tua, prima della lezione. Non è un test." (prediction.md).
+        FlowRow(
+            Modifier.semantics(mergeDescendants = true) { heading() },
             horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xxs),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             TeachIcon(
-                TeachIcons.MessageCircleQuestion,
+                TeachIcons.NotebookPen,
                 contentDescription = null,
                 tint = colors.inkSoft,
                 size = TeachTheme.layout.iconSizeSmall,
@@ -138,10 +157,11 @@ internal fun PredictionBlock(block: Prediction) {
                 style = TeachTheme.typography.ui.label,
                 color = colors.inkSoft,
             )
+            NotATestPill()
         }
         InlineText(
             block.prompt,
-            TeachTheme.typography.reading.question,
+            TeachTheme.typography.reading.body,
             interactive = false,
             lang = block.lang,
         )
@@ -179,6 +199,51 @@ internal fun PredictionBlock(block: Prediction) {
         }
     }
 }
+
+/** Not interactive; words, not colour: it says the card is not graded. */
+@Composable
+private fun NotATestPill() {
+    val colors = TeachTheme.colors
+    Box(
+        Modifier
+            .heightIn(min = PREDICTION_PILL_HEIGHT)
+            .background(colors.surfaceSunken, TeachTheme.shapes.full)
+            .padding(horizontal = TeachTheme.spacing.xs),
+        contentAlignment = Alignment.Center,
+    ) {
+        TeachText(
+            stringResource(R.string.sdui_prediction_not_a_test),
+            style = TeachTheme.typography.ui.labelS,
+            color = colors.inkSoft,
+        )
+    }
+}
+
+/** A dashed outline (a note to self, not a practice card with its solid one): token `border`, stroke `control`, 6 dp / 4 dp. */
+private fun Modifier.dashedBorder(
+    color: Color,
+    width: Dp,
+    shape: Shape,
+): Modifier =
+    drawBehind {
+        val strokePx = width.toPx()
+        val inset = strokePx / 2
+        val outline = shape.createOutline(Size(size.width - strokePx, size.height - strokePx), layoutDirection, this)
+        translate(inset, inset) {
+            drawOutline(
+                outline = outline,
+                color = color,
+                style =
+                    Stroke(
+                        width = strokePx,
+                        pathEffect =
+                            PathEffect.dashPathEffect(
+                                floatArrayOf(PREDICTION_DASH_ON.toPx(), PREDICTION_DASH_OFF.toPx()),
+                            ),
+                    ),
+            )
+        }
+    }
 
 /** "Fissa la previsione" and "Non ne ho idea": side by side, stacked and full width on a narrow card or a large font. */
 @Composable

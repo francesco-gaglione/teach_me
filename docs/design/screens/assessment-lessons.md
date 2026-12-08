@@ -36,6 +36,7 @@ The three kinds contain a level-1 title as first block, then only `open_answer` 
 `Surface static`, title `ui.title3` `ink` = `Lesson.title`; body `ui.bodyL` `ink`:
 - «Qualche domanda per capire che cosa sai già, dalla più facile alla più difficile. Rispondi con parole tue, anche a intuito.»
 - «Non ti dico com'è andata finché non finiamo: serve a partire dal punto giusto, non a giudicarti. Se non sai una cosa, va bene dirlo.»
+- `ui.bodyS` `inkSoft`, **only when the map has more than one branch**: «Riguarda solo questo ramo: gli altri hanno la loro diagnosi più avanti.» (`socratic-flow.md` §6)
 - `ui.bodyS` `inkSoft`: «Ogni domanda ha una sola risposta. Se esci, riprendi da dove eri.» (about 10 minutes, only if `estimated_minutes` ≥ 1: «Circa {n} minuti.»)
 
 The sentence «dalla più facile alla più difficile» is the copy of `next-step.md` §3 row 7; the fixed set has a medium and a hard question per skill (`skills.md` §7.4), so the Generator must order the blocks **by ascending difficulty** (§10) to keep the sentence true. The app never shows `difficulty`.
@@ -128,11 +129,16 @@ When the job `succeeded` the app reads `GET /topics/{id}/skills` (the job `resul
 │ [□□□□]  Livello 0 · Non lo conosci                     │
 │ Un livello 0 non è un voto: è il punto da cui si parte.│  ui.bodyS inkSoft, only if some skill is at 0
 │ Le prossime lezioni partono da qui.                    │  ui.body inkSoft
+│ ✓ Diagnosi › ● Lezioni › ○ Verifica del ramo › ○ …     │  path strip, see below
+│ Questa era la diagnosi del ramo «Fondamenti». Ora le   │  ui.body inkSoft, variant A-D
+│ lezioni di questo ramo, poi la sua verifica. Gli altri │
+│ rami li diagnostichi quando ci arrivi, uno alla volta. │
 │ [ Rivedi le tue risposte ]                             │  text button 48 dp
 └────────────────────────────────────────────────────────┘
 [ Vai al prossimo passo ]  primary 56 dp (tab Lezioni, where the next step is)
 [ Vedi la mappa ] [ Chiedi al Tutor ]   secondary
 ```
+- **Path block** (decided from issue #57; wording and strip rules in `socratic-flow.md` §6): states the per-branch cycle **Diagnosi → Lezioni → Verifica del ramo → ramo successivo**, so the person knows the other branches are diagnosed later, one at a time, not now. Variants by the map read after the job: **A** branched, not the last branch: «Questa era la diagnosi del ramo «{nome}». Ora le lezioni di questo ramo, poi la sua verifica. Gli altri rami li diagnostichi quando ci arrivi, uno alla volta.» **B** last branch: «Questa era la diagnosi del ramo «{nome}». Ora le lezioni di questo ramo, poi la sua verifica e la verifica finale.» **C** flat: «Ora le lezioni, poi la verifica finale.» **D** skills request failed or branch unknown: «Ora le lezioni partono da qui. Il resto del percorso è sulla mappa.» The strip is a `FlowRow` (horizontal from 480 dp, wraps under large fonts, no font-scale cutoff; variant D shows only Diagnosi, Lezioni, Verifica del ramo), words plus icon (done `check` «fatta», now `circle-dot` «ora», later `circle` «dopo»), no progress bar, no percent, no count. Not drawn when the job failed (§6.4).
 - Same `LevelMeter` and level words as `skill-map.md` §4.1-§4.2, without «all'obiettivo» ticks and without the estimate/peak lines (it is a snapshot, not the map). No bars on a topic total (P9 revised).
 - Neutral on a repeated diagnosis too: the screen shows the *current* levels, never "you went up/down" (the app cannot know; `skills.md` §7.4: a repetition only restores).
 - If the skills request fails: «Il punto di partenza è sulla mappa.» + «Vedi la mappa».
@@ -146,7 +152,7 @@ Summary title (TopBar and `paneTitle`) of branch and final assessments: «Esito 
 
 | Outcome | Hero (`Surface static` unless noted) | Body |
 |---|---|---|
-| `passed`, branch | icon `check-circle` `correct` (icon + words), title «Ramo «{nome}» superato» (name unknown: «Ramo superato») | «Hai dimostrato tutte le abilità del ramo. Il percorso continua dall'argomento.» |
+| `passed`, branch | icon `check-circle` `correct` (icon + words), title «Ramo «{nome}» superato» (name unknown: «Ramo superato») | «Hai dimostrato tutte le abilità del ramo. Il prossimo ramo, «{nome}», comincia con la sua diagnosi.» Last branch: «Hai dimostrato tutte le abilità del ramo. Resta la verifica finale.» Next branch unknown (skills request failed): «Il prossimo ramo comincia con la sua diagnosi.» (`socratic-flow.md` §6) |
 | `passed`, final | icon `check-circle` `correct`, title «Argomento completato» | «Hai dimostrato tutte le abilità e superato la verifica finale. I ripassi continueranno a tenerle allenate.» (no confetti, no animation, as `next-step.md` row 6) |
 | `failed` | `StatusPanel info` (icon `info`; never `danger`/`warning`: it is not a fault), title «Verifica da ripetere» | «Alcune risposte non hanno ancora retto. Succede: la verifica serve a trovare dove rinforzare.» |
 

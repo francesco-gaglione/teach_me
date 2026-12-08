@@ -11,11 +11,13 @@ import com.teachme.core.model.ChatEvent
 import com.teachme.core.model.JobStatus
 import com.teachme.core.model.KeyNotice
 import com.teachme.core.model.KeyNoticeSource
+import com.teachme.core.model.LessonRepository
 import com.teachme.core.model.LlmKeyMonitor
 import com.teachme.core.model.LlmKeyVariant
 import com.teachme.core.model.LoadError
 import com.teachme.core.model.NextStep
 import com.teachme.core.model.NextStepKind
+import com.teachme.core.model.NextStepReason
 import com.teachme.core.model.NextStepRefusal
 import com.teachme.core.model.NextStepRepository
 import com.teachme.core.model.NoLlmKeyMonitor
@@ -33,6 +35,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +44,23 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
+
+/** skill-map.md section 3.2: with no job behind a generating map the step is read again twice, 3 s apart, then it stalls. */
+private val RELOAD_WHILE_NO_JOB = 3.seconds
+private const val MAX_RELOADS_WITHOUT_JOB = 2
+
+/** What the decomposition job behind a `wait` / `skills_generating` step says (the `PathStepCard` states, socratic-flow.md 3.2). */
+enum class GenerationJob {
+    /** Not read yet, queued or running: the card says the list is being prepared. */
+    Active,
+
+    /** The job failed: the retry lives on the map. */
+    Failed,
+
+    /** `job_id` stayed null after the bounded reloads: no model key, no job started. */
+    Stalled,
+}
 
 sealed interface NextStepLoad {
     data object Loading : NextStepLoad
@@ -72,6 +92,13 @@ data class NextStepUiState(
     val keyNotice: KeyNotice? = null,
     /** The last start was refused because the daily budget is used up: when it comes back (llm-key.md 10.1). */
     val budgetResetAt: Instant? = null,
+    /** The decomposition job of a `wait` / `skills_generating` step; [GenerationJob.Active] for any other step. */
+    val generation: GenerationJob = GenerationJob.Active,
+    /**
+     * The learner just landed here from "Conferma le abilità": the card, once drawn and once no sheet is over it, takes
+     * TalkBack focus and announces "Nuovo passo: {titolo}." (socratic-flow.md 4, point 4).
+     */
+    val landingPending: Boolean = false,
 ) {
     /** "Genera lezione" is on the card (Alt+G): a lesson step with nothing to resume, and no request in flight. */
     val canGenerateLesson: Boolean
@@ -112,14 +139,21 @@ sealed interface NextStepEffect {
     /** `409 assessment_locked`: "La verifica non è ancora sbloccata." */
     data object AssessmentLocked : NextStepEffect
 
+    /**
+     * The decomposition finished while the learner was elsewhere: the step went from `wait` / `skills_generating` to
+     * `confirm_skills` on a refresh (never on a cold open). Once per job (socratic-flow.md T3).
+     */
+    data object ProposalReady : NextStepEffect
+
     /** The temporary `501 not_implemented`: that way of doing the step is not there yet. */
     data object NotAvailableYet : NextStepEffect
 }
 
 /**
  * The next step of one Topic (docs/design/screens/next-step.md, contract skills.md sections 9-10). The backend is the only
- * source: nothing is derived from the map or the lessons. Only read while the Lessons tab of a ready, socratic Topic is on
- * screen (the `GET` has a side effect: it may start `skill_backfill`), and read again on return to the foreground, on
+ * source: nothing is derived from the map or the lessons. Only read while the Topic is ready and socratic, whatever tab is open
+ * (the `GET` has a side effect: it starts `skill_backfill` / `skill_decomposition`, so a learner who stays in the chat after
+ * the research must still trigger it; socratic-flow.md 2), and read again on return to the foreground, on
  * `job_updated` / `topic_updated` and whenever the tab comes back.
  */
 @HiltViewModel(assistedFactory = NextStepViewModel.Factory::class)
@@ -129,6 +163,7 @@ class NextStepViewModel
         @Assisted private val topicId: String,
         private val steps: NextStepRepository,
         private val skills: SkillsRepository,
+        private val lessons: LessonRepository,
         private val llmKey: LlmKeyMonitor = NoLlmKeyMonitor,
         private val clock: AppClock = AppClock { System.currentTimeMillis() },
     ) : ViewModel() {
@@ -146,6 +181,11 @@ class NextStepViewModel
         private val notices = KeyNoticeSource(llmKey)
         private var loadJob: Job? = null
         private var visible = false
+        private var reloadsWithoutJob = 0
+        private val announcedProposals = mutableSetOf<String>()
+
+        /** Counts the generations that started without a job id, so that their dedupe keys never collide. */
+        private var generationsSeen = 0
 
         /** A `409 conflict` said the step already has a lesson or a job: after the next read it is opened directly. */
         private var openResumeAfterLoad = false
@@ -154,7 +194,11 @@ class NextStepViewModel
         fun setVisible(value: Boolean) {
             if (value == visible) return
             visible = value
-            if (!value) openResumeAfterLoad = false
+            if (!value) {
+                openResumeAfterLoad = false
+                // Nobody will draw the card to announce: the focus must not be stolen when the step is read again later.
+                onLandingHandled()
+            }
             if (value) refresh() else loadJob?.cancel()
         }
 
@@ -163,6 +207,30 @@ class NextStepViewModel
             if (!visible) return
             loadJob?.cancel()
             loadJob = viewModelScope.launch { load() }
+        }
+
+        /**
+         * The learner confirmed the skills (here or on another device): the step shown is the old one, so it goes away and
+         * the card shows its skeleton until the `GET` answers (socratic-flow.md 4, point 2). [landing] is true when this
+         * device switched to Lessons by itself: the new card is then announced once.
+         */
+        fun onMapConfirmed(landing: Boolean = false) {
+            _state.update {
+                it.copy(
+                    load = NextStepLoad.Loading,
+                    step = null,
+                    branchName = null,
+                    generation = GenerationJob.Active,
+                    landingPending = landing,
+                )
+            }
+            reloadsWithoutJob = 0
+            refresh()
+        }
+
+        /** The card took focus and said the new step (or has nothing to say: a recheck, a step this app cannot read). */
+        fun onLandingHandled() {
+            _state.update { if (it.landingPending) it.copy(landingPending = false) else it }
         }
 
         fun retry() {
@@ -266,6 +334,11 @@ class NextStepViewModel
             when (val result = steps.getNextStep(topicId)) {
                 is ApiResult.Success -> {
                     val step = result.value
+                    val before = _state.value.step
+                    if (step.isGenerating() && !before.isGenerating()) generationsSeen++
+                    val proposalKey =
+                        (before?.jobId ?: "none#$generationsSeen")
+                            .takeIf { before.isGenerating() && step.kind == NextStepKind.ConfirmSkills }
                     // The branch name stays while the step is about the same branch: no flicker on a refresh.
                     _state.update {
                         val same = it.step?.branchKey == step.branchKey
@@ -274,13 +347,20 @@ class NextStepViewModel
                             step = step,
                             noActiveSkills = false,
                             branchName = it.branchName.takeIf { same },
+                            // Another job (a retried decomposition) starts as active: the old failure must not flash.
+                            generation = if (it.step?.jobId == step.jobId) it.generation else GenerationJob.Active,
                         )
                     }
+                    // The toast is told only once the state shows the proposal.
+                    if (proposalKey != null) announceProposal(proposalKey)
                     resumeIfAsked(step)
                     resolveBranchName(step)
+                    followGeneration(step)
                 }
                 is ApiResult.Failure -> {
                     openResumeAfterLoad = false
+                    // No card will be drawn for this landing: an announcement days later would be a surprise.
+                    onLandingHandled()
                     if (NextStepRefusal.of(result.failure) == NextStepRefusal.NoActiveSkills) {
                         _state.update {
                             it.copy(load = NextStepLoad.Ready, step = null, noActiveSkills = true, branchName = null)
@@ -294,6 +374,48 @@ class NextStepViewModel
                             }
                         }
                     }
+                }
+            }
+        }
+
+        private fun announceProposal(key: String) {
+            if (announcedProposals.add(key)) effectChannel.trySend(NextStepEffect.ProposalReady)
+        }
+
+        /**
+         * Reads the decomposition job behind a generating step: failed, or still going. With no job the step is read again
+         * twice, 3 s apart (that read is also what starts the decomposition), then it is stalled.
+         */
+        private suspend fun followGeneration(step: NextStep) {
+            if (!step.isGenerating()) {
+                reloadsWithoutJob = 0
+                _state.update { it.copy(generation = GenerationJob.Active) }
+                return
+            }
+            val jobId = step.jobId
+            val job =
+                jobId?.let { id ->
+                    (lessons.listJobs(topicId) as? ApiResult.Success)?.value?.firstOrNull {
+                        it.id ==
+                            id
+                    }
+                }
+            when {
+                job?.status == JobStatus.Failed -> _state.update { it.copy(generation = GenerationJob.Failed) }
+                jobId == null || job?.status == JobStatus.Succeeded -> {
+                    if (reloadsWithoutJob >= MAX_RELOADS_WITHOUT_JOB) {
+                        val stalled = if (jobId == null) GenerationJob.Stalled else GenerationJob.Active
+                        _state.update { it.copy(generation = stalled) }
+                    } else {
+                        reloadsWithoutJob++
+                        _state.update { it.copy(generation = GenerationJob.Active) }
+                        delay(RELOAD_WHILE_NO_JOB)
+                        load()
+                    }
+                }
+                else -> {
+                    reloadsWithoutJob = 0
+                    _state.update { it.copy(generation = GenerationJob.Active) }
                 }
             }
         }
@@ -319,7 +441,10 @@ class NextStepViewModel
         }
     }
 
-/** The ViewModel of the next step of [topicId]; the Topic screen shares it with the Lessons tab. */
+private fun NextStep?.isGenerating() =
+    this != null && kind == NextStepKind.Wait && reason == NextStepReason.SkillsGenerating
+
+/** The ViewModel of the next step of [topicId]; the Topic screen shares it with the Lessons tab and the chat. */
 @Composable
 fun rememberNextStepViewModel(topicId: String): NextStepViewModel =
     hiltViewModel<NextStepViewModel, NextStepViewModel.Factory>(key = "next-step-$topicId") { it.create(topicId) }

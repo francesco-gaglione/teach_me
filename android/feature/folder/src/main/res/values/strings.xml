@@ -124,8 +124,14 @@
     <string name="consequence_target_down_recheck">Abbassare l\'obiettivo non completa l\'argomento da solo: serve la verifica finale.</string>
     <string name="method_intro_title">Come funziona la modalità socratica</string>
     <string name="method_intro_subtitle">Quattro idee, poi si comincia.</string>
-    <string name="method_intro_item_1_title">Diagnosi</string>
-    <string name="method_intro_item_1_body">Parti da ciò che sai. Prima di spiegarti qualcosa ti faccio qualche domanda, dalla più facile alla più difficile. Serve a trovare il punto di partenza, non a giudicarti.</string>
+    <string name="method_intro_item_1_title_branched">Un ramo alla volta</string>
+    <string name="method_intro_item_1_title_flat">Il percorso</string>
+    <string name="method_intro_item_1_branched_lead">L\'argomento è diviso in rami. Ogni ramo ha lo stesso percorso:</string>
+    <string name="method_intro_item_1_branched_step_1">1. Diagnosi, qualche domanda dalla più facile alla più difficile, per partire dal punto giusto (non serve a giudicarti).</string>
+    <string name="method_intro_item_1_branched_step_2">2. Lezioni, finché le abilità del ramo arrivano all\'obiettivo.</string>
+    <string name="method_intro_item_1_branched_step_3">3. Verifica del ramo.</string>
+    <string name="method_intro_item_1_branched_outro">Poi passi al ramo successivo e ricominci dalla sua diagnosi: gli altri rami li diagnostichi più avanti, non adesso. Alla fine, una verifica finale.</string>
+    <string name="method_intro_item_1_body_flat">Prima una diagnosi, qualche domanda dalla più facile alla più difficile, per partire dal punto giusto (non serve a giudicarti). Poi le lezioni, finché le abilità arrivano all\'obiettivo. Alla fine, una verifica finale.</string>
     <string name="method_intro_item_2_title">Rilanci, non risposte</string>
     <string name="method_intro_item_2_body">Se sbagli, non ti do la soluzione: ti faccio una domanda più piccola, fino a tre volte. Alla quarta ti spiego e ti rifaccio la domanda più avanti, da un\'altra angolazione.</string>
     <string name="method_intro_item_3_title">Verifiche a sorpresa</string>

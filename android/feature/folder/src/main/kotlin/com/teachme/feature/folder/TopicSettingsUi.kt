@@ -512,18 +512,52 @@ internal fun ModeOption(
 
 // --- introduction ------------------------------------------------------------------------------------------------------
 
+/** One idea of the sheet: [body] is one paragraph, or several lines (the numbered path of item 1). */
 private data class IntroItem(
     val icon: Int,
     val title: Int,
-    val body: Int,
+    val body: List<Int>,
+    /** The last item takes the target level of the Topic. */
+    val takesTarget: Boolean = false,
 )
 
-private val IntroItems =
+/**
+ * The four ideas (topic-settings.md section 5). Item 1 is the path (socratic-flow.md 5): the cycle of a branch, or, on a flat
+ * map, the plain sequence; a map still unknown is drawn as branched.
+ */
+private fun introItems(flat: Boolean) =
     listOf(
-        IntroItem(TeachIcons.Compass, R.string.method_intro_item_1_title, R.string.method_intro_item_1_body),
-        IntroItem(TeachIcons.CornerDownRight, R.string.method_intro_item_2_title, R.string.method_intro_item_2_body),
-        IntroItem(TeachIcons.Zap, R.string.method_intro_item_3_title, R.string.method_intro_item_3_body),
-        IntroItem(TeachIcons.Signal, R.string.method_intro_item_4_title, R.string.method_intro_item_4_body),
+        if (flat) {
+            IntroItem(
+                TeachIcons.Route,
+                R.string.method_intro_item_1_title_flat,
+                listOf(R.string.method_intro_item_1_body_flat),
+            )
+        } else {
+            IntroItem(
+                TeachIcons.Route,
+                R.string.method_intro_item_1_title_branched,
+                listOf(
+                    R.string.method_intro_item_1_branched_lead,
+                    R.string.method_intro_item_1_branched_step_1,
+                    R.string.method_intro_item_1_branched_step_2,
+                    R.string.method_intro_item_1_branched_step_3,
+                    R.string.method_intro_item_1_branched_outro,
+                ),
+            )
+        },
+        IntroItem(
+            TeachIcons.CornerDownRight,
+            R.string.method_intro_item_2_title,
+            listOf(R.string.method_intro_item_2_body),
+        ),
+        IntroItem(TeachIcons.Zap, R.string.method_intro_item_3_title, listOf(R.string.method_intro_item_3_body)),
+        IntroItem(
+            TeachIcons.Signal,
+            R.string.method_intro_item_4_title,
+            listOf(R.string.method_intro_item_4_body),
+            true,
+        ),
     )
 
 /**
@@ -536,6 +570,8 @@ internal fun MethodIntroOverlay(
     origin: IntroOrigin,
     onDone: () -> Unit,
     onRevert: () -> Unit,
+    /** The map has one branch with no key: item 1 is "Il percorso" and says the plain sequence. */
+    flat: Boolean = false,
 ) {
     val title = stringResource(R.string.method_intro_title)
     TopicOverlayShell(
@@ -544,7 +580,7 @@ internal fun MethodIntroOverlay(
         onClose = onDone,
         footer = { IntroFooter(origin, onDone, onRevert) },
     ) {
-        IntroBody(title, targetLevel)
+        IntroBody(title, targetLevel, flat)
     }
 }
 
@@ -552,6 +588,7 @@ internal fun MethodIntroOverlay(
 private fun ColumnScope.IntroBody(
     title: String,
     targetLevel: Int,
+    flat: Boolean = false,
 ) {
     val colors = TeachTheme.colors
     TeachText(
@@ -565,7 +602,8 @@ private fun ColumnScope.IntroBody(
         style = TeachTheme.typography.ui.bodyL,
         color = colors.inkSoft,
     )
-    IntroItems.forEachIndexed { index, item ->
+    val items = introItems(flat)
+    items.forEachIndexed { index, item ->
         Row(
             Modifier.padding(top = TeachTheme.spacing.xs),
             horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm),
@@ -583,17 +621,13 @@ private fun ColumnScope.IntroBody(
                     style = TeachTheme.typography.ui.title3,
                     color = colors.ink,
                 )
-                TeachText(
-                    if (index ==
-                        IntroItems.lastIndex
-                    ) {
-                        stringResource(item.body, targetLevel)
-                    } else {
-                        stringResource(item.body)
-                    },
-                    style = TeachTheme.typography.reading.body,
-                    color = colors.ink,
-                )
+                item.body.forEach { body ->
+                    TeachText(
+                        if (item.takesTarget) stringResource(body, targetLevel) else stringResource(body),
+                        style = TeachTheme.typography.reading.body,
+                        color = colors.ink,
+                    )
+                }
             }
         }
     }
@@ -698,12 +732,12 @@ private fun ModeOptionLightPreview() = TeachTheme(darkTheme = false) { ModeOptio
 private fun ModeOptionDarkPreview() = TeachTheme(darkTheme = true) { ModeOptionSamples() }
 
 @Composable
-private fun IntroPreviewBody() {
+private fun IntroPreviewBody(flat: Boolean = false) {
     Column(
         Modifier.background(TeachTheme.colors.surfaceRaised).padding(TeachTheme.spacing.lg),
         verticalArrangement = Arrangement.spacedBy(TeachTheme.layout.blockGapTight),
     ) {
-        IntroBody(stringResource(R.string.method_intro_title), 4)
+        IntroBody(stringResource(R.string.method_intro_title), 4, flat)
         IntroFooter(IntroOrigin.Switch, {}, {})
     }
 }
@@ -715,3 +749,7 @@ private fun IntroLightPreview() = TeachTheme(darkTheme = false) { IntroPreviewBo
 @Preview(name = "Intro dark", showBackground = true, widthDp = 480, heightDp = 1400)
 @Composable
 private fun IntroDarkPreview() = TeachTheme(darkTheme = true) { IntroPreviewBody() }
+
+@Preview(name = "Intro flat map light", showBackground = true, widthDp = 480, heightDp = 1400)
+@Composable
+private fun IntroFlatLightPreview() = TeachTheme(darkTheme = false) { IntroPreviewBody(flat = true) }

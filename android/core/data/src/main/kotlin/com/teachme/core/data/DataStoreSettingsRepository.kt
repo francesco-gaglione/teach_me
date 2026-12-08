@@ -137,17 +137,6 @@ class DataStoreLibraryStateRepository(
         val key = introKey(topicId) ?: return
         store.edit { it[key] = true }
     }
-
-    override suspend fun claimMethodIntro(topicId: String): Boolean {
-        val key = introKey(topicId) ?: return false
-        var claimed = false
-        // One edit: the read and the write cannot be split by another caller.
-        store.edit {
-            claimed = it[key] != true
-            it[key] = true
-        }
-        return claimed
-    }
 }
 
 internal val Context.lessonDataStore: DataStore<Preferences> by preferencesDataStore(name = "lesson_state")

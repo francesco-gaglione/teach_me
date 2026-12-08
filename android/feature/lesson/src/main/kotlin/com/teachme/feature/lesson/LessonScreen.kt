@@ -229,6 +229,7 @@ internal fun LessonContent(
                                         ready.kind,
                                         ready.document.title,
                                         ready.document.estimatedMinutes,
+                                        isBranchedKey(ready.lesson?.branchKey),
                                     )
                                 },
                             lateNote = ready.lateReopenNote && ready.assessmentHeld,

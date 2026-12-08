@@ -483,8 +483,8 @@
     <string name="skillmap_unconfirmed_settings">Topic settings</string>
     <string name="skillmap_proposal_confirm">Confirm the skills</string>
     <string name="skillmap_proposal_confirming">Confirming…</string>
-    <string name="skillmap_proposal_after">After you confirm, the diagnosis of the first branch starts.</string>
-    <string name="skillmap_proposal_after_flat">After you confirm, the diagnosis starts.</string>
+    <string name="skillmap_proposal_after">After you confirm, I take you to the next step.</string>
+    <string name="skillmap_proposal_after_flat">After you confirm, I take you to the next step.</string>
     <string name="skillmap_proposal_change">I want to change something</string>
     <string name="skillmap_proposal_failed_title">I could not confirm the skills</string>
     <string name="skillmap_proposal_branch_a11y">Branch %1$d: %2$s. %3$s.</string>
@@ -591,8 +591,9 @@
     <string name="nextstep_skills_generating_title">I\'m breaking the topic down into skills</string>
     <string name="nextstep_skills_generating_reason">Before starting I prepare the list of what you have to learn. You can leave the app.</string>
     <string name="nextstep_confirm_title">Confirm the skills to learn</string>
-    <string name="nextstep_confirm_reason">I broke the topic down into skills. Look at them and confirm them: then the diagnosis starts.</string>
+    <string name="nextstep_confirm_reason">I broke the topic down into skills. Look at them and confirm them before we start.</string>
     <string name="nextstep_confirm_action">See the skills</string>
+    <string name="nextstep_announce_new">New step: %1$s.</string>
     <string name="nextstep_reviews_title">Review first</string>
     <plurals name="nextstep_reviews_reason">
         <item quantity="one">You have %1$d card to review on this topic: recalling it now makes it stick. The next lesson unlocks afterwards.</item>
@@ -640,7 +641,7 @@
 
     <!-- Prediction (docs/design/components/prediction.md, docs/design/screens/lesson.md section 7.1) -->
     <string name="lesson_block_kind_prediction">Prediction</string>
-    <string name="lesson_locked_prediction">Write your prediction, or choose "I have no idea", to continue.</string>
+    <string name="lesson_locked_prediction">To continue, write what you expect, even by gut feeling, or choose "I have no idea". No answer is wrong.</string>
     <string name="lesson_summary_prediction_title">At the start you thought…</string>
     <string name="lesson_summary_prediction_text">"%1$s"</string>
     <!-- Diagnostic and assessment lessons: paged presentation (assessment-lessons.md sections 2-5) -->
@@ -651,6 +652,7 @@
     <string name="lesson_subtitle_question">Question %1$d of %2$d</string>
     <string name="assessment_intro_diagnostic_1">A few questions to see what you already know, from the easiest to the hardest. Answer in your own words, even by instinct.</string>
     <string name="assessment_intro_diagnostic_2">I will not tell you how it went until we are done: it serves to start from the right point, not to judge you. If you do not know something, it is fine to say so.</string>
+    <string name="assessment_intro_diagnostic_branch">This is only about this branch: the others have their own diagnosis later.</string>
     <string name="assessment_intro_diagnostic_note">Each question has a single answer. If you leave, you pick up where you were.</string>
     <plurals name="assessment_intro_minutes">
         <item quantity="one">About %d minute.</item>
@@ -684,13 +686,27 @@
     <string name="assessment_placement_title">Your starting point</string>
     <string name="assessment_placement_zero_note">Level 0 is not a mark: it is the point you start from.</string>
     <string name="assessment_placement_next">The next lessons start from here.</string>
+    <string name="assessment_path_diagnostic">Diagnosis</string>
+    <string name="assessment_path_lessons">Lessons</string>
+    <string name="assessment_path_branch">Branch check</string>
+    <string name="assessment_path_next">Next branch</string>
+    <string name="assessment_path_final">Final check</string>
+    <string name="assessment_path_done">done</string>
+    <string name="assessment_path_now">now</string>
+    <string name="assessment_path_later">later</string>
+    <string name="assessment_path_a">That was the diagnosis of the branch “%1$s”. Now the lessons of this branch, then its check. You diagnose the other branches when you get to them, one at a time.</string>
+    <string name="assessment_path_b">That was the diagnosis of the branch “%1$s”. Now the lessons of this branch, then its check and the final check.</string>
+    <string name="assessment_path_c">Now the lessons, then the final check.</string>
+    <string name="assessment_path_d">Now the lessons start from here. The rest of the path is on the map.</string>
     <string name="assessment_placement_on_map">Your starting point is on the map.</string>
     <string name="assessment_review_answers">Review your answers</string>
     <string name="assessment_review_hide">Hide your answers</string>
     <string name="assessment_your_answer">Your answer</string>
     <string name="assessment_passed_branch_title">Branch “%1$s” passed</string>
     <string name="assessment_passed_branch_title_unnamed">Branch passed</string>
-    <string name="assessment_passed_branch_body">You showed every skill of the branch. The path continues from the topic.</string>
+    <string name="assessment_passed_branch_body_next">You showed every skill of the branch. The next branch, “%1$s”, starts with its diagnosis.</string>
+    <string name="assessment_passed_branch_body_last">You showed every skill of the branch. The final check is left.</string>
+    <string name="assessment_passed_branch_body_unknown">The next branch starts with its diagnosis.</string>
     <string name="assessment_passed_final_title">Topic completed</string>
     <string name="assessment_passed_final_body">You showed every skill and passed the final check. Reviews will keep them in training.</string>
     <string name="assessment_retry_title">Check to repeat</string>
@@ -708,4 +724,18 @@
     <string name="assessment_next_step">Go to the next step</string>
     <string name="assessment_see_map">See the map</string>
     <string name="assessment_ask_done">I just finished the check “%1$s”. Can you help me review the points that aren\'t clear to me?</string>
+    <string name="pathstep_eyebrow">Next step</string>
+    <string name="pathstep_generating_title">Breaking the topic down into skills</string>
+    <string name="pathstep_generating_body">I found the sources. I am preparing the list of what you need to learn, then I will show it to you to confirm. You can leave the app.</string>
+    <string name="pathstep_see_map">See the map</string>
+    <string name="pathstep_proposed_title">Confirm the skills to learn</string>
+    <string name="pathstep_proposed_body">I broke the topic down into skills. Look at them and confirm them before you start.</string>
+    <string name="pathstep_proposed_action">See the skills</string>
+    <string name="pathstep_stalled_title">The map has not started yet</string>
+    <string name="pathstep_stalled_body">I cannot prepare it right now. Check that the model key is set and try again.</string>
+    <string name="pathstep_failed_title">I could not break the topic down</string>
+    <string name="pathstep_failed_body">You can try again from the map.</string>
+    <string name="pathstep_announce_generating">Breaking the topic down into skills.</string>
+    <string name="pathstep_announce_proposed">The skills are ready to confirm. The “See the skills” button is available.</string>
+    <string name="skillmap_toast_ready">The skills are ready to confirm.</string>
 </resources>

@@ -53,7 +53,7 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 - [`components/paragraph.md`](components/paragraph.md) · 6.4 KB — Blocco paragrafo e markdown inline dei campi testo.
   - Titoli: Scopo didattico · Anatomia e misure · Markdown inline (campi *md* di tutti i blocchi) · Stati · Interazioni · Contenuti al limite · Linee guida per il Generator
 - [`components/primary_source.md`](components/primary_source.md) · 4.3 KB — Blocco della fonte primaria in chiusura, anche per il PDF dell'utente.
-- [`components/prediction.md`](components/prediction.md) · 10.2 KB — Blocco `prediction` delle lezioni socratiche: previsione scritta prima della spiegazione, non valutata; «Continua» della sezione resta bloccato finché non è fissata o saltata; riga nel riepilogo.
+- [`components/prediction.md`](components/prediction.md) · 11.6 KB — Blocco `prediction` delle lezioni socratiche: previsione scritta prima della spiegazione, non valutata; «Continua» della sezione resta bloccato finché non è fissata o saltata; riga nel riepilogo.
   - Titoli: Prediction block · Didactic purpose · Anatomy · States · Gating of «Continua» · Revisiting the prediction · Behaviour and accessibility · What the Generator must do and avoid · Contract status
 - [`components/quiz_multi.md`](components/quiz_multi.md) · 5.4 KB — Quiz a più risposte corrette: differenze rispetto a quiz_single.
   - Titoli: Scopo didattico · Anatomia · Differenze di stato/misura rispetto a `quiz_single` · Contenuti al limite · Linee guida per il Generator
@@ -62,10 +62,10 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
 
 ## Schermate (`screens/`)
 
-- [`screens/assessment-lessons.md`](screens/assessment-lessons.md) · 29.4 KB — Lezioni di verifica (`diagnostic`, `branch_assessment`, `final_assessment`): una domanda per passo, feedback trattenuto nella verifica finale, riepilogo con esito.
+- [`screens/assessment-lessons.md`](screens/assessment-lessons.md) · 32.3 KB — Lezioni di verifica (`diagnostic`, `branch_assessment`, `final_assessment`): una domanda per passo, feedback trattenuto nella verifica finale, riepilogo con esito.
   - Titoli: 1. Didactic purpose and principles · 2. Shared presentation: one question per step · 3. Diagnostic lesson · 4. Branch assessment · 5. Final assessment and the integrated problem · 6. Summary after «Termina…» · 7. Standard mode · 7b. Phone (compact) · 8. Accessibility · 9. What these screens must not do · 10. Rules for the Generator · 11. Decisions, contract status, notes for android-dev
-- [`screens/chat.md`](screens/chat.md) · 74.3 KB — Schermata Chat con il Tutor dentro l'Argomento: layout, messaggi, streaming, composer, Tutor exam sessions (indicator, abandon, resume).
-  - Titoli: 1. Scopo didattico · 2. Layout expanded (tablet orizzontale, riferimento 1280 × 800 dp) · 3. Layout compact (telefono) · 4. Lista dei messaggi · 5. Markdown del Tutor · 6. Risposta in arrivo e streaming · 7. Scroll · 8. Composer · 9. Stato vuoto, errori e casi limite · 10. Card nativa di proposta della mission · 10b. Card della lezione richiesta (`LessonRequestCard`) · 11. Accessibilità · 12. Indicazioni per il Generator/Tutor (da passare a llm-engineer) · 13. Costanti (non in `tokens.json`; metterle in codice con questi nomi) · Aggiunte del tech lead
+- [`screens/chat.md`](screens/chat.md) · 73.1 KB — Schermata Chat con il Tutor dentro l'Argomento: layout, messaggi, streaming, composer, Tutor exam sessions (indicator, abandon, resume).
+  - Titoli: 1. Scopo didattico · 2. Layout expanded (tablet orizzontale, riferimento 1280 × 800 dp) · 3. Layout compact (telefono) · 4. Lista dei messaggi · 5. Markdown del Tutor · 6. Risposta in arrivo e streaming · 7. Scroll · 8. Composer · 9. Stato vuoto, errori e casi limite · 10. Card nativa di proposta della mission · 10b. Card della lezione richiesta (`LessonRequestCard`) · 10c. Puntatore al passo successivo (`PathStepCard`) · 11. Accessibilità · 12. Indicazioni per il Generator/Tutor (da passare a llm-engineer) · 13. Costanti (non in `tokens.json`; metterle in codice con questi nomi) · Aggiunte del tech lead
 - [`screens/folder.md`](screens/folder.md) · 13.1 KB — Schermata Cartella: argomenti con stato in parole, creazione, rinomina, eliminazione.
   - Titoli: Scopo didattico · Layout (compact, 360 dp) · Stati · Crea argomento · Rinomina argomento · Elimina argomento · Elimina / rinomina la cartella da qui · Spostare un argomento in un'altra cartella: **rimandato** · Accessibilità · Evitare · Expanded / tablet orizzontale (layout principale)
 - [`screens/home.md`](screens/home.md) · 26.7 KB — Schermata Home: cartelle, ripasso di oggi (con filtro per argomento); layout tablet e telefono.
@@ -76,9 +76,9 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: 1. Scopo didattico · 2. Modello: documento → sezioni · 3. Layout expanded (≥ 840 dp) di riferimento: 1280 × 800 dp · 4. Regole di flusso · 5. Obbligatorietà e sblocco · 6. Tastiera fisica (tablet con tastiera) · 7. Riepilogo (dopo «Completa lezione») · 8. Stati della schermata · 9. Accessibilità · 10. Proposte ai contratti (per il tech lead; non applicate)
 - [`screens/login.md`](screens/login.md) · 20.3 KB — Schermata di accesso: primo accesso, campi, errori, sessione finita.
   - Titoli: Scopo · Quando si vede · Layout (compact, 360 dp), primo accesso · Campi · Pulsante «Accedi» · Stati ed errori (testi definitivi) · Variante *Sessione finita* e *Aggiornamento*: l'avviso del motivo · Focus e tastiera: riepilogo · Accessibilità · Cosa non c'è (di proposito)
-- [`screens/mission.md`](screens/mission.md) · 39.9 KB — Card di proposta della mission, vista Mission e testi definitivi.
+- [`screens/mission.md`](screens/mission.md) · 39.5 KB — Card di proposta della mission, vista Mission e testi definitivi.
   - Titoli: 1. Scopo didattico · 2. La card di proposta (`MissionCard`) · 3. Cosa succede dopo la conferma · 4. Vista Mission dell'argomento · 5. Chip di stato e ricerca delle fonti per `researching` · 6. Accessibilità · 7. Testi definitivi (riepilogo) · 8. Cosa evitare
-- [`screens/next-step.md`](screens/next-step.md) · 25.0 KB — Prossimo passo nel tab Lezioni (socratica): tabella kind × reason, scelta chat o lezione, avvio del passo.
+- [`screens/next-step.md`](screens/next-step.md) · 25.5 KB — Prossimo passo nel tab Lezioni (socratica): tabella kind × reason, scelta chat o lezione, avvio del passo.
   - Titoli: 1. Didactic purpose · 2. Screen composition (tab Lezioni) · 3. Every `kind` x `reason` pair · 4. `ViaChoice`: chat or lesson · 5. Starting a step: `POST next-step/start` · 6. Standard mode: `StandardAssessmentHint` · 7. Intro screen: where it is triggered (summary) · 8. Accessibility · 9. Avoid · 10. Constants (code, no change to `tokens.json`) · 11. Notes for android-dev · 12. Open (for the tech lead / owner)
 
 - [`screens/progress.md`](screens/progress.md) · 20.8 KB — Tab «Cosa sai»: Registro delle competenze dimostrate e Glossario.
@@ -89,15 +89,17 @@ Apri il file alla sezione che serve (`grep -n '^#' <file>` per i numeri di riga)
   - Titoli: 1. Scopo didattico · 2. Flusso · 3. Misure comuni · 4. Fronte, rivelazione, retro · 5. Dopo il voto: annulla (`UndoRow`) · 6. Menu ⋮ (azioni della scheda) · 7. Sessione, arretrato e fine · 8. Voti offline: coda locale · 9. Responsive · 10. Tastiera fisica e accessibilità · 11. Stati e testi · 12. Cosa evitare
 - [`screens/settings.md`](screens/settings.md) · 28.9 KB — Impostazioni: account, chiave LLM, password, connessione, ripasso, licenze.
   - Titoli: Scopo · Layout (compact, 360 dp) · Sezione Account · Sezione Chiave LLM · Sezione Password → sotto-schermata «Cambia password» · Sezione Connessione · Righe di servizio · Stati dei controlli · Accessibilità · Casi particolari · Cosa non c'è (di proposito) · Sotto-schermata: Componenti mancanti · Sotto-schermata: Licenze open source
-- [`screens/skill-map.md`](screens/skill-map.md) · 35.6 KB — Mappa delle abilità (terza voce del tab «Cosa sai»): stati da proposta a confermata, rami, livelli, verifica finale.
+- [`screens/skill-map.md`](screens/skill-map.md) · 35.9 KB — Mappa delle abilità (terza voce del tab «Cosa sai»): stati da proposta a confermata, rami, livelli, verifica finale.
   - Titoli: 1. Didactic purpose · 2. Where it lives · 3. States of the screen · 4. Anatomy · 5. Layout · 6. Final assessment block («Verifica finale») · 7. Standard versus socratic: what differs on the map · 8. Interactions · 9. Accessibility · 10. What the generator and the app must avoid · 11. Constants (code, no change to `tokens.json`) · 12. Notes for android-dev · 13. Open (for the tech lead / owner)
 
+- [`screens/socratic-flow.md`](screens/socratic-flow.md) · 26.3 KB — Flusso guidato della modalità socratica (issue #57): tabella delle transizioni (missione salvata, mappa in preparazione/proposta/confermata, diagnosi, ramo completato), `PathStepCard` nativa in chat, atterraggio automatico in Lezioni dopo la conferma, trigger del foglio del metodo, testo del ciclo per ramo.
+  - Titoli: 1. Didactic purpose · 2. Transitions · 3. `PathStepCard` · 4. After «Conferma le abilità» · 5. Method sheet · 6. The per-branch cycle in the lessons · 7. Prediction block (summary) · 8. Constants · 9. Notes for android-dev · 10. Open
 - [`screens/suspended.md`](screens/suspended.md) · 10.0 KB — Schede sospese dall'utente e loro riattivazione.
   - Titoli: 1. Scopo e accesso · 2. Layout · 3. Riattivazione · 4. Stati della lista · 5. Accessibilità e stringhe · 6. Evitare
 - [`screens/topic.md`](screens/topic.md) · 37.1 KB — Schermata Argomento con tab (Lezioni, Chat, Cosa sai, Fonti, Mission): struttura, chip di stato, tab Lezioni.
   - Titoli: Struttura della schermata · Scopo didattico · Contenuto delle tab · Accessibilità · Evitare · Fonti nella schermata Argomento · Struttura delle tab: Lezioni e «Cosa sai» · Lezioni che seguono il tuo PDF
 
-- [`screens/topic-settings.md`](screens/topic-settings.md) · 21.1 KB — Impostazioni dell'argomento: modalità socratica o standard, livello obiettivo, «Cosa cambia», introduzione al metodo.
+- [`screens/topic-settings.md`](screens/topic-settings.md) · 22.0 KB — Impostazioni dell'argomento: modalità socratica o standard, livello obiettivo, «Cosa cambia», introduzione al metodo.
   - Titoli: 1. Didactic purpose · 2. Entry points · 3. Settings screen · 4. «Cosa cambia» · 5. Introduction to the method («Come funziona») · 6. Saving · 7. Accessibility · 8. What the generator and the app must avoid · 9. Constants (code, no change to `tokens.json`) · 10. Notes for android-dev · 11. Open (for the tech lead / owner)
 
 ## Strumenti (`tools/`)

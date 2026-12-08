@@ -123,6 +123,7 @@
 
     <!-- Pointers to the research (resources.md section 7) -->
     <string name="mission_research_card_progress">Sto cercando le fonti per la tua mission.</string>
+    <string name="mission_research_card_next_socratic">Poi scompongo l\'argomento in abilità: le confermi tu prima di cominciare.</string>
     <string name="mission_research_card_failed">La ricerca delle fonti non è riuscita.</string>
     <string name="mission_research_card_done">Ho finito di cercare le fonti.</string>
     <plurals name="mission_research_card_found">

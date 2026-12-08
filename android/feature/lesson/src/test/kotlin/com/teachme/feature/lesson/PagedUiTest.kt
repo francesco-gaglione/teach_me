@@ -148,6 +148,38 @@ class PagedUiTest {
         assertFalse(exists("Vedrai l'esito delle domande alla fine."))
     }
 
+    @Test fun `the diagnostic intro of a branched map says the other branches come later`() {
+        rule.setContent {
+            TeachTheme(darkTheme = false) {
+                AssessmentIntroPanel(LessonItem.AssessmentIntro(LessonKind.Diagnostic, "Diagnosi", 10, branched = true))
+            }
+        }
+        assertTrue(exists("Riguarda solo questo ramo: gli altri hanno la loro diagnosi più avanti."))
+        assertTrue(exists("Qualche domanda per capire che cosa sai già"))
+    }
+
+    @Test fun `the diagnostic intro of a flat map has no line about branches`() {
+        rule.setContent {
+            TeachTheme(darkTheme = false) {
+                AssessmentIntroPanel(
+                    LessonItem.AssessmentIntro(LessonKind.Diagnostic, "Diagnosi", 10, branched = false),
+                )
+            }
+        }
+        assertFalse(exists("Riguarda solo questo ramo"))
+    }
+
+    @Test fun `the branch assessment intro never carries the branch line`() {
+        rule.setContent {
+            TeachTheme(darkTheme = false) {
+                AssessmentIntroPanel(
+                    LessonItem.AssessmentIntro(LessonKind.BranchAssessment, "Verifica", 8, branched = true),
+                )
+            }
+        }
+        assertFalse(exists("Riguarda solo questo ramo"))
+    }
+
     @Test fun `the assessment intro says the outcome comes at the end`() {
         rule.setContent {
             TeachTheme(darkTheme = false) {

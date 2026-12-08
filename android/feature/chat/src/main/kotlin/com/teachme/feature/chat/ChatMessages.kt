@@ -77,6 +77,15 @@ private const val FONT_SCALE_WIDE_BUBBLE = 1.3f
 private const val BUBBLE_FRACTION = 0.8f
 
 /**
+ * The pointer to the next step, drawn as the last item of the list (not a message; socratic-flow.md 3). [key] changes with
+ * its state; [content] is the card.
+ */
+class PathStepSlot(
+    val key: Any,
+    val content: @Composable () -> Unit,
+)
+
+/**
  * Draws the card of a `lesson_request` part for a job id; the Boolean says whether this card is the one that announces
  * (the most recent of that job). Provided by the Topic screen, which owns the lessons state.
  */

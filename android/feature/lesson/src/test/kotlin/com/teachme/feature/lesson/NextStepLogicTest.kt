@@ -88,4 +88,27 @@ class NextStepLogicTest {
             assertFalse(row.name, row.hasEscapeLine())
         }
     }
+
+    @Test
+    fun `the method sheet fallback ignores the waiting card, the confirm card and what the app cannot read`() {
+        assertFalse(StepRow.SkillsGenerating.opensMethodSheet())
+        assertFalse(StepRow.ConfirmSkills.opensMethodSheet())
+        assertFalse(StepRow.Unknown.opensMethodSheet())
+        for (row in StepRow.entries - setOf(StepRow.SkillsGenerating, StepRow.ConfirmSkills, StepRow.Unknown)) {
+            assertTrue("$row opens the sheet", row.opensMethodSheet())
+        }
+        assertFalse(step(NextStepKind.Wait, NextStepReason.SkillsGenerating).opensMethodSheet())
+        assertFalse(step(NextStepKind.ConfirmSkills, NextStepReason.SkillsToConfirm).opensMethodSheet())
+        assertFalse(step(NextStepKind.Unguided, NextStepReason.StandardMode).opensMethodSheet())
+        assertTrue(step(NextStepKind.Diagnostic, NextStepReason.BranchStart, BOTH_WAYS).opensMethodSheet())
+        assertTrue(step(NextStepKind.Wait, NextStepReason.LessonGenerating).opensMethodSheet())
+    }
+
+    @Test
+    fun `the new step is announced for every readable row except a recheck`() {
+        assertFalse(StepRow.Recheck.announcesNewStep())
+        assertFalse(StepRow.Unknown.announcesNewStep())
+        assertTrue(StepRow.Diagnostic.announcesNewStep())
+        assertTrue(StepRow.Lesson.announcesNewStep())
+    }
 }

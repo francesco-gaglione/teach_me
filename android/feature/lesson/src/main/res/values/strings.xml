@@ -483,8 +483,8 @@
     <string name="skillmap_unconfirmed_settings">Impostazioni dell\'argomento</string>
     <string name="skillmap_proposal_confirm">Conferma le abilità</string>
     <string name="skillmap_proposal_confirming">Confermo…</string>
-    <string name="skillmap_proposal_after">Dopo la conferma parte la diagnosi del primo ramo.</string>
-    <string name="skillmap_proposal_after_flat">Dopo la conferma parte la diagnosi.</string>
+    <string name="skillmap_proposal_after">Dopo la conferma ti porto al prossimo passo.</string>
+    <string name="skillmap_proposal_after_flat">Dopo la conferma ti porto al prossimo passo.</string>
     <string name="skillmap_proposal_change">Voglio cambiare qualcosa</string>
     <string name="skillmap_proposal_failed_title">Non sono riuscito a confermare le abilità</string>
     <string name="skillmap_proposal_branch_a11y">Ramo %1$d: %2$s. %3$s.</string>
@@ -591,8 +591,9 @@
     <string name="nextstep_skills_generating_title">Sto scomponendo l\'argomento in abilità</string>
     <string name="nextstep_skills_generating_reason">Prima di cominciare preparo l\'elenco di ciò che devi imparare. Puoi lasciare l\'app.</string>
     <string name="nextstep_confirm_title">Conferma le abilità da imparare</string>
-    <string name="nextstep_confirm_reason">Ho scomposto l\'argomento in abilità. Guardale e confermale: poi parte la diagnosi.</string>
+    <string name="nextstep_confirm_reason">Ho scomposto l\'argomento in abilità. Guardale e confermale prima di cominciare.</string>
     <string name="nextstep_confirm_action">Guarda le abilità</string>
+    <string name="nextstep_announce_new">Nuovo passo: %1$s.</string>
     <string name="nextstep_reviews_title">Prima ripassa</string>
     <plurals name="nextstep_reviews_reason">
         <item quantity="one">Hai %1$d scheda da ripassare su questo argomento: richiamarla adesso la fissa. La prossima lezione si sblocca dopo.</item>
@@ -640,7 +641,7 @@
 
     <!-- Prediction (docs/design/components/prediction.md, docs/design/screens/lesson.md section 7.1) -->
     <string name="lesson_block_kind_prediction">Previsione</string>
-    <string name="lesson_locked_prediction">Scrivi la tua previsione, o scegli «Non ne ho idea», per continuare.</string>
+    <string name="lesson_locked_prediction">Per continuare scrivi cosa ti aspetti, anche a intuito, o scegli «Non ne ho idea». Nessuna risposta è sbagliata.</string>
     <string name="lesson_summary_prediction_title">All\'inizio avevi pensato…</string>
     <string name="lesson_summary_prediction_text">«%1$s»</string>
     <!-- Diagnostic and assessment lessons: paged presentation (assessment-lessons.md sections 2-5) -->
@@ -651,6 +652,7 @@
     <string name="lesson_subtitle_question">Domanda %1$d di %2$d</string>
     <string name="assessment_intro_diagnostic_1">Qualche domanda per capire che cosa sai già, dalla più facile alla più difficile. Rispondi con parole tue, anche a intuito.</string>
     <string name="assessment_intro_diagnostic_2">Non ti dico com\'è andata finché non finiamo: serve a partire dal punto giusto, non a giudicarti. Se non sai una cosa, va bene dirlo.</string>
+    <string name="assessment_intro_diagnostic_branch">Riguarda solo questo ramo: gli altri hanno la loro diagnosi più avanti.</string>
     <string name="assessment_intro_diagnostic_note">Ogni domanda ha una sola risposta. Se esci, riprendi da dove eri.</string>
     <plurals name="assessment_intro_minutes">
         <item quantity="one">Circa %d minuto.</item>
@@ -684,13 +686,27 @@
     <string name="assessment_placement_title">Il tuo punto di partenza</string>
     <string name="assessment_placement_zero_note">Un livello 0 non è un voto: è il punto da cui si parte.</string>
     <string name="assessment_placement_next">Le prossime lezioni partono da qui.</string>
+    <string name="assessment_path_diagnostic">Diagnosi</string>
+    <string name="assessment_path_lessons">Lezioni</string>
+    <string name="assessment_path_branch">Verifica del ramo</string>
+    <string name="assessment_path_next">Ramo successivo</string>
+    <string name="assessment_path_final">Verifica finale</string>
+    <string name="assessment_path_done">fatta</string>
+    <string name="assessment_path_now">ora</string>
+    <string name="assessment_path_later">dopo</string>
+    <string name="assessment_path_a">Questa era la diagnosi del ramo «%1$s». Ora le lezioni di questo ramo, poi la sua verifica. Gli altri rami li diagnostichi quando ci arrivi, uno alla volta.</string>
+    <string name="assessment_path_b">Questa era la diagnosi del ramo «%1$s». Ora le lezioni di questo ramo, poi la sua verifica e la verifica finale.</string>
+    <string name="assessment_path_c">Ora le lezioni, poi la verifica finale.</string>
+    <string name="assessment_path_d">Ora le lezioni partono da qui. Il resto del percorso è sulla mappa.</string>
     <string name="assessment_placement_on_map">Il punto di partenza è sulla mappa.</string>
     <string name="assessment_review_answers">Rivedi le tue risposte</string>
     <string name="assessment_review_hide">Nascondi le tue risposte</string>
     <string name="assessment_your_answer">La tua risposta</string>
     <string name="assessment_passed_branch_title">Ramo «%1$s» superato</string>
     <string name="assessment_passed_branch_title_unnamed">Ramo superato</string>
-    <string name="assessment_passed_branch_body">Hai dimostrato tutte le abilità del ramo. Il percorso continua dall\'argomento.</string>
+    <string name="assessment_passed_branch_body_next">Hai dimostrato tutte le abilità del ramo. Il prossimo ramo, «%1$s», comincia con la sua diagnosi.</string>
+    <string name="assessment_passed_branch_body_last">Hai dimostrato tutte le abilità del ramo. Resta la verifica finale.</string>
+    <string name="assessment_passed_branch_body_unknown">Il prossimo ramo comincia con la sua diagnosi.</string>
     <string name="assessment_passed_final_title">Argomento completato</string>
     <string name="assessment_passed_final_body">Hai dimostrato tutte le abilità e superato la verifica finale. I ripassi continueranno a tenerle allenate.</string>
     <string name="assessment_retry_title">Verifica da ripetere</string>
@@ -708,4 +724,18 @@
     <string name="assessment_next_step">Vai al prossimo passo</string>
     <string name="assessment_see_map">Vedi la mappa</string>
     <string name="assessment_ask_done">Ho appena finito la verifica «%1$s». Puoi aiutarmi a ripassare i punti che non mi sono chiari?</string>
+    <string name="pathstep_eyebrow">Prossimo passo</string>
+    <string name="pathstep_generating_title">Sto scomponendo l\'argomento in abilità</string>
+    <string name="pathstep_generating_body">Ho trovato le fonti. Preparo l\'elenco di ciò che devi imparare, poi te lo mostro da confermare. Puoi lasciare l\'app.</string>
+    <string name="pathstep_see_map">Vedi la mappa</string>
+    <string name="pathstep_proposed_title">Conferma le abilità da imparare</string>
+    <string name="pathstep_proposed_body">Ho scomposto l\'argomento in abilità. Guardale e confermale prima di cominciare.</string>
+    <string name="pathstep_proposed_action">Guarda le abilità</string>
+    <string name="pathstep_stalled_title">La mappa non è ancora partita</string>
+    <string name="pathstep_stalled_body">Non riesco a prepararla adesso. Controlla che la chiave del modello sia impostata e riprova.</string>
+    <string name="pathstep_failed_title">Non sono riuscito a scomporre l\'argomento</string>
+    <string name="pathstep_failed_body">Puoi riprovare dalla mappa.</string>
+    <string name="pathstep_announce_generating">Sto scomponendo l\'argomento in abilità.</string>
+    <string name="pathstep_announce_proposed">Le abilità sono pronte da confermare. Il pulsante «Guarda le abilità» è disponibile.</string>
+    <string name="skillmap_toast_ready">Le abilità sono pronte da confermare.</string>
 </resources>
