@@ -365,11 +365,13 @@ impl TutorSession {
     }
 
     /// The preparation job succeeded: `preparing` becomes `active`.
-    pub fn activate(&mut self) -> Result<(), TutorRuleError> {
+    /// Activation also touches `last_message_at`.
+    pub fn activate(&mut self, now: OffsetDateTime) -> Result<(), TutorRuleError> {
         if self.status != TutorSessionStatus::Preparing {
             return Err(TutorRuleError::NotPreparing);
         }
         self.status = TutorSessionStatus::Active;
+        self.last_message_at = now;
         Ok(())
     }
 
@@ -798,8 +800,8 @@ mod tests {
         )
         .unwrap();
         assert!(s.is_open());
-        s.activate().unwrap();
-        assert_eq!(s.activate().unwrap_err(), TutorRuleError::NotPreparing);
+        s.activate(T0).unwrap();
+        assert_eq!(s.activate(T0).unwrap_err(), TutorRuleError::NotPreparing);
         assert!(!s.is_idle(T0 + Duration::hours(24)));
         assert!(s.is_idle(T0 + Duration::hours(24) + Duration::seconds(1)));
         let result = SessionResult {

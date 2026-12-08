@@ -351,13 +351,16 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
         user: UserId,
         id: TutorSessionId,
         problem: &IntegratedProblem,
+        now: OffsetDateTime,
     ) -> Result<(), RepositoryError> {
         let done = sqlx::query(
             "UPDATE tutor_sessions SET status = 'active', integrated_text = ?, \
-             integrated_points = ? WHERE user_id = ? AND id = ? AND status = 'preparing'",
+             integrated_points = ?, \
+             last_message_at = ? WHERE user_id = ? AND id = ? AND status = 'preparing'",
         )
         .bind(&problem.text)
         .bind(points_to_json(&problem.points))
+        .bind(format_ts(now))
         .bind(user.to_string())
         .bind(id.to_string())
         .execute(&self.pool)
@@ -795,7 +798,7 @@ mod tests {
             Some(s.clone())
         );
 
-        s.activate().unwrap();
+        s.activate(T0).unwrap();
         f.repo.update_session(ALICE, &s).await.unwrap();
         assert_eq!(
             f.repo
@@ -858,7 +861,7 @@ mod tests {
         assert_eq!(back.preparation_job_id, Some(job));
 
         // Kept when the session becomes active.
-        s.activate().unwrap();
+        s.activate(T0).unwrap();
         f.repo.update_session(ALICE, &s).await.unwrap();
         let back = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
         assert_eq!(back.preparation_job_id, Some(job));
@@ -1330,7 +1333,7 @@ mod tests {
         )
         .unwrap();
         f.repo.create_session(ALICE, &s).await.unwrap();
-        s.activate().unwrap();
+        s.activate(T0).unwrap();
         f.repo.update_session(ALICE, &s).await.unwrap();
         // Writing `active` again, from a copy that still thinks it is
         // preparing, must not be accepted.
@@ -1378,22 +1381,27 @@ mod tests {
         };
         // Another user's session does not exist.
         assert!(matches!(
-            f.repo.activate_with_problem(bob(), s.id, &problem).await,
+            f.repo
+                .activate_with_problem(bob(), s.id, &problem, T0)
+                .await,
             Err(RepositoryError::NotFound)
         ));
         f.repo
-            .activate_with_problem(ALICE, s.id, &problem)
+            .activate_with_problem(ALICE, s.id, &problem, T0 + time::Duration::hours(5))
             .await
             .unwrap();
         let stored = f.repo.get_session(ALICE, s.id).await.unwrap().unwrap();
         assert_eq!(stored.status, domain::TutorSessionStatus::Active);
+        assert_eq!(stored.last_message_at, T0 + time::Duration::hours(5));
         assert_eq!(
             f.repo.integrated_problem(ALICE, s.id).await.unwrap(),
             Some(problem.clone())
         );
         // Only a `preparing` session takes the problem: not again, not once closed.
         assert!(matches!(
-            f.repo.activate_with_problem(ALICE, s.id, &problem).await,
+            f.repo
+                .activate_with_problem(ALICE, s.id, &problem, T0)
+                .await,
             Err(RepositoryError::Conflict)
         ));
     }

@@ -567,6 +567,11 @@ async fn a_pending_slot_graded_wrong_later_fails_the_assessment_from_its_finish(
 
     assert!(runner(&e).run_next().await.unwrap());
     let stored = e.session(session.id);
+    // The cooldown reader counts it from `finished_at` too, not from the grading.
+    let sessions = e.repo.finished_assessments(USER, topic_id()).await.unwrap();
+    let failed = domain::failed_chat_assessments(&sessions);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(Some(failed[0].ended_at), finished_at);
     assert_eq!(stored.result.as_ref().unwrap().passed, Some(false));
     assert_eq!(
         stored.finished_at, finished_at,

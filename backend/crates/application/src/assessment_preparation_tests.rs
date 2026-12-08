@@ -299,20 +299,83 @@ async fn a_session_closed_while_the_problem_is_stored_ends_the_job_quietly() {
 }
 
 #[tokio::test]
-async fn a_start_refused_for_an_active_job_leaves_no_session() {
+async fn a_restart_after_abandoning_a_preparing_session_adopts_the_active_job() {
     let e = env(vec![], Duration::from_millis(50)).await;
     let first = start(&e).await;
     e.sessions
         .abandon(USER, topic_id(), first.id)
         .await
         .unwrap();
-    // The first job is still queued: a second one would break the one-active-job rule.
+    let second = start(&e).await;
+    assert_eq!(second.status, TutorSessionStatus::Preparing);
+    let jobs_now = jobs(&e);
+    assert_eq!(jobs_now.len(), 1, "no second job is enqueued");
+    assert_eq!(second.preparation_job_id, Some(jobs_now[0].id));
+    assert_eq!(second.preparation_job_id, first.preparation_job_id);
+
+    let (runner, _) = runner(&e, vec![GOOD]);
+    assert!(runner.run_next().await.unwrap());
+    assert_eq!(e.session(first.id).status, TutorSessionStatus::Abandoned);
+    assert_eq!(e.session(second.id).status, TutorSessionStatus::Active);
+    assert!(
+        e.repo
+            .integrated_problem(USER, second.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_finished_job_is_not_adopted_by_a_new_start() {
+    let e = env(vec![], Duration::from_millis(50)).await;
+    let first = start(&e).await;
+    let (runner, _) = runner(&e, vec![GOOD]);
+    assert!(runner.run_next().await.unwrap());
+    e.sessions
+        .abandon(USER, topic_id(), first.id)
+        .await
+        .unwrap();
+    let second = start(&e).await;
+    assert_eq!(jobs(&e).len(), 2);
+    assert_ne!(second.preparation_job_id, first.preparation_job_id);
+}
+
+#[tokio::test]
+async fn activation_counts_as_activity_for_the_idle_limit() {
+    let e = env(vec![], Duration::from_millis(50)).await;
+    let session = start(&e).await;
+    // The job runs just before the 24 h idle mark (a late retry).
+    e.advance(time::Duration::hours(24) - time::Duration::minutes(1));
+    let (runner, _) = runner(&e, vec![GOOD]);
+    assert!(runner.run_next().await.unwrap());
+    assert_eq!(e.session(session.id).status, TutorSessionStatus::Active);
+    assert_eq!(
+        e.session(session.id).last_message_at,
+        crate::exam_tools_tests::NOW + time::Duration::hours(24) - time::Duration::minutes(1)
+    );
+    e.advance(time::Duration::hours(2));
+    let live = e.sessions.live_session(USER, topic_id()).await.unwrap();
+    assert_eq!(live.map(|s| s.id), Some(session.id));
+}
+
+#[tokio::test]
+async fn a_start_refused_for_an_active_job_leaves_no_session() {
+    let e = env(vec![], Duration::from_millis(50)).await;
+    // A concurrent start enqueued its job after this one looked: the store refuses.
+    e.repo.0.lock().unwrap().job_insert_fault = Some(true);
     let err = e
         .sessions
         .start_final_assessment(USER, topic_id())
         .await
         .unwrap_err();
-    assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            AppError::Conflict(crate::ConflictReason::SessionActive)
+        ),
+        "{err:?}"
+    );
     assert!(
         e.sessions
             .live_session(USER, topic_id())
@@ -322,7 +385,7 @@ async fn a_start_refused_for_an_active_job_leaves_no_session() {
     );
     // The abandoned session does not point at the job that was never stored.
     let stored = e.repo.0.lock().unwrap().tutor_sessions.clone();
-    let abandoned: Vec<_> = stored.iter().filter(|(_, s)| s.id != first.id).collect();
+    let abandoned: Vec<_> = stored.iter().collect();
     assert_eq!(abandoned.len(), 1);
     assert_eq!(abandoned[0].1.status, TutorSessionStatus::Abandoned);
     assert_eq!(abandoned[0].1.preparation_job_id, None);

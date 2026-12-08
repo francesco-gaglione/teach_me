@@ -533,7 +533,7 @@ impl SessionSeed {
         // The job of a final assessment is done: its problem is stored and the
         // session is active, as `finish_preparation` leaves it.
         if let Some(problem) = self.assessment.as_ref().and_then(|a| a.problem.as_ref()) {
-            repo.activate_with_problem(UserId::OWNER, session.id, problem)
+            repo.activate_with_problem(UserId::OWNER, session.id, problem, now)
                 .await
                 .map_err(|e| anyhow!("problem: {e:?}"))?;
         }
