@@ -584,6 +584,29 @@ async fn a_final_assessment_session_carries_its_job_id_for_life() {
 }
 
 #[tokio::test]
+async fn a_restart_after_abandoning_a_preparing_final_adopts_the_active_job() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    at_target(&f).await;
+    f.branch_status(BranchStatus::Passed).await;
+    let first = f
+        .start(json!({"kind": "final_assessment", "via": "chat"}))
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let first_id = first.body["session"]["id"].as_str().unwrap().to_owned();
+    let job_id = first.body["session"]["preparation_job_id"].clone();
+    assert_eq!(f.abandon(&first_id).await.status, StatusCode::OK);
+
+    let second = f
+        .start(json!({"kind": "final_assessment", "via": "chat"}))
+        .await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
+    assert_eq!(second.body["session"]["status"], "preparing");
+    assert_eq!(second.body["session"]["preparation_job_id"], job_id);
+    assert_ne!(second.body["session"]["id"], first_id.as_str());
+}
+
+#[tokio::test]
 async fn retrying_a_failed_reply_while_the_session_is_preparing_is_refused() {
     let f = Fixture::with_scripts(vec![vec![Step::Fail(domain::llm::LlmError::RateLimited {
         retry_after: None,

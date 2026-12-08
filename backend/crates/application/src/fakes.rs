@@ -1123,6 +1123,7 @@ impl domain::TutorSessionRepository for MemRepo {
         user: UserId,
         id: domain::TutorSessionId,
         problem: &domain::IntegratedProblem,
+        now: time::OffsetDateTime,
     ) -> Result<(), RepositoryError> {
         let mut s = self.0.lock().unwrap();
         if let Some(hook) = s.before_session_update.take() {
@@ -1137,6 +1138,7 @@ impl domain::TutorSessionRepository for MemRepo {
             return Err(RepositoryError::Conflict);
         }
         row.1.status = domain::TutorSessionStatus::Active;
+        row.1.last_message_at = now;
         s.integrated_problems.push((id, problem.clone()));
         Ok(())
     }

@@ -1,6 +1,7 @@
 # Contract: Skills (Socratic mode)
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.19** (2026-12-06).
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.20** (2026-12-08).
+> **v1.20:** cooldown of a chat assessment finished with a slot still `pending`: if the slot is later graded wrong, the cooldown runs 24 hours from `finished_at`, not from the grading time (§7.8) (`chat.md` §6.1); `start` via chat for `final_assessment` adopts a still-active preparation job and a race between two starts answers `409 session_active`, and the session that the losing start had already created is abandoned with `preparation_job_id = null` (§10) (decided for #55).
 > **v1.19:** socratic `start` with `via = chat` answers `409 assessment_locked` by the branch's state (below target, diagnosis pending, cooldown) or the final's state, before check 4, and `not_next_step` for a branch the Topic does not have (§10 check 3) (decided for #40).
 > **v1.18:** an unanswered chat assessment slot goes into `failed_skill_keys` and creates no `fail` evidence row (§7.8) (`chat.md` §6.1, v1.9).
 > **v1.17:** chat assessments wired as decided for #40: result as the assessment lessons, first graded attempt of each slot, unanswered slot failed (§7.8); cooldown from `finished_at` (§7.8); `assessment_locked` also for socratic `start` of the two assessments (§10 check 3); `501 not_implemented` no longer applies to `via = chat` for them (§10) (`chat.md` §6.1).
@@ -207,7 +208,7 @@ Frequency: at most one surprise check per lesson, chosen when the lesson is gene
 - Each wrong answer creates its `fail` evidence immediately, so the demotion happens at evaluation time, even if the assessment is abandoned.
 - Correct answers in an assessment count as spontaneous recall (`unprompted`) for their skill, even when the assessment as a whole is not passed.
 - Answers from surprise checks, branch assessments and final assessments are always `unprompted`, even when the same session contains an explanation of the skill.
-- After a failed assessment: `cooldown` of 24 hours from its `finished_at` (decided for #40: the same for chat assessments); it is repeated when the skills are at `target_level` again.
+- After a failed assessment: `cooldown` of 24 hours from its `finished_at` (decided for #40: the same for chat assessments; decided for #55: for a chat assessment that finished with a slot still `pending`, `passed` = null and no cooldown yet, if the slot is later graded wrong and `passed` becomes `false`, the cooldown still runs 24 hours from the session's `finished_at`, not from the grading time, so it may already be over); it is repeated when the skills are at `target_level` again.
 - The integrated problem is graded with a points rubric generated with the problem. Partial = not passed. It does not change levels.
 
 ## 8. Topic completion
@@ -295,6 +296,8 @@ Checks of `start`, in this order; the first one that fails gives the answer:
 8. success: `202` (lesson) or `201` (chat).
 
 - A refused start, at any of the checks above, writes nothing.
+- (decided for #55) `via = chat`, `kind = final_assessment`: a start after abandoning a `preparing` final assessment adopts the `assessment_preparation` job still active (queued or running) (`chat.md` §6.1) and is accepted. A start that loses a race with a concurrent start answers `409 session_active`.
+- The one exception is a `final_assessment` start via chat that loses the enqueue race with a concurrent start: by then it has already closed the session it replaces and created its own, so it abandons that new session (with `preparation_job_id = null`) and answers `409 session_active`. Every refusal before the enqueue writes nothing.
 - For a `recheck` step, `branch_key` in the body is the branch of the skill to recheck (§9).
 - In standard mode `start` accepts only `final_assessment`, when it is unlocked; otherwise `409 assessment_locked`.
 - **Temporary: `501 not_implemented`.** Until the remaining flows are wired, `start` that passes all the checks above answers `501 not_implemented`, instead of the `202` or `201` result of the table, in this case: a `recheck` without `via = chat` (a recheck is a chat-only step). `via = lesson` is wired for `lesson`, `diagnostic`, `branch_assessment` and `final_assessment` (`202`); `via = chat` for `diagnostic`, for `recheck` (surprise session, `chat.md` §6.1) and, as decided for #40, for `branch_assessment` and `final_assessment` answers `201` with the `TutorSession`. The rule is temporary and is removed when those flows are implemented.

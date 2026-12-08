@@ -43,7 +43,8 @@ pub trait TutorSessionRepository: Send + Sync {
         session: &TutorSession,
     ) -> Result<(), RepositoryError>;
     /// Stores the integrated problem of a final assessment and moves the
-    /// session `preparing` -> `active` in one write, so a session never is
+    /// session `preparing` -> `active` in one write (touching
+    /// `last_message_at` with `now`), so a session never is
     /// active without its problem. [`RepositoryError::NotFound`] when the
     /// session is gone; [`RepositoryError::Conflict`] when it is not
     /// `preparing` (abandoned meanwhile, or already activated).
@@ -52,6 +53,7 @@ pub trait TutorSessionRepository: Send + Sync {
         user: UserId,
         id: TutorSessionId,
         problem: &IntegratedProblem,
+        now: OffsetDateTime,
     ) -> Result<(), RepositoryError>;
     /// The problem stored by [`Self::activate_with_problem`], if any.
     async fn integrated_problem(

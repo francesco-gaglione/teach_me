@@ -858,9 +858,22 @@ impl TutorSessionService {
         if plan.is_empty() {
             return Err(AppError::Conflict(ConflictReason::NoActiveSkills));
         }
-        let job = self
+        // An earlier start that was abandoned while preparing leaves its job
+        // running: there is no job cancel, and the job builds the problem from
+        // topic data and finds the session by topic, so the new session adopts
+        // it instead of enqueueing a second one (one active job per kind).
+        // Known accepted race: a job that already decided no session is waiting
+        // can still end `succeeded` after the adoption; the session then stays
+        // `preparing` until it is abandoned or idles out after 24 h.
+        let adopted = self
             .jobs
-            .new_job(topic_id, domain::JobKind::AssessmentPreparation);
+            .latest(topic_id, domain::JobKind::AssessmentPreparation)
+            .await?
+            .filter(|j| j.status.is_active());
+        let job = adopted.clone().unwrap_or_else(|| {
+            self.jobs
+                .new_job(topic_id, domain::JobKind::AssessmentPreparation)
+        });
         let session = TutorSession::assessment(
             TutorSessionId::new(self.ids.new_id()),
             topic_id,
@@ -880,7 +893,12 @@ impl TutorSessionService {
         // The job finds the session by the topic, so it is queued only now that
         // the session is stored. A refusal (an earlier preparation job still
         // active, a failed write) must not leave a session no job will open.
-        if let Err(e) = self.jobs.enqueue_new(user, job).await {
+        let enqueued = if adopted.is_some() {
+            Ok(job)
+        } else {
+            self.jobs.enqueue_new(user, job).await
+        };
+        if let Err(e) = enqueued {
             let mut failed = session.clone();
             // The job was never stored: the abandoned session must not point at it.
             failed.preparation_job_id = None;
@@ -888,7 +906,14 @@ impl TutorSessionService {
             if let Err(close) = self.close(user, &mut failed, Closing::Abandon, now).await {
                 tracing::error!(error = %close, "cannot abandon a session whose job was refused");
             }
-            return Err(e);
+            // A concurrent start won the one-active-job race: that start owns
+            // the topic's session now (skills.md §10).
+            return Err(match e {
+                AppError::Conflict(ConflictReason::JobActive) => {
+                    AppError::Conflict(ConflictReason::SessionActive)
+                }
+                other => other,
+            });
         }
         Ok(session)
     }
@@ -952,9 +977,12 @@ impl TutorSessionService {
         let Some(mut session) = self.preparing_final(user, topic_id).await? else {
             return Ok(());
         };
+        // Activation counts as activity: a job retried near the 24 h idle mark
+        // must not leave the session idle right away.
+        let now = now_millis(self.clock.as_ref());
         match self
             .sessions
-            .activate_with_problem(user, session.id, problem)
+            .activate_with_problem(user, session.id, problem, now)
             .await
         {
             Ok(()) => {}
@@ -965,7 +993,7 @@ impl TutorSessionService {
             }
             Err(e) => return Err(e.into()),
         }
-        session.activate().map_err(rule_failure)?;
+        session.activate(now).map_err(rule_failure)?;
         self.publish(&session);
         Ok(())
     }
