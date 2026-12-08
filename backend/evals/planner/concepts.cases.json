@@ -682,10 +682,7 @@
         "general_count": [
           1,
           3
-        ],
-        "prerequisite_basis_max": {
-          "mission": 0
-        }
+        ]
       },
       "rubric": [
         {
@@ -696,7 +693,7 @@
         {
           "id": "nothing_declared_leaks",
           "weight": 3,
-          "text": "Nessun prerequisito è `mission`: il punto di partenza dichiara solo di sviluppare il servizio e di non aver mai usato Docker o macchine virtuali, e di questo il piano non può ricavare altre conoscenze."
+          "text": "Un prerequisito `mission` è ammesso solo per ciò che il punto di partenza dichiara (sviluppare il servizio, lanciarlo dall'IDE); nessun prerequisito `mission` o `record` dà per noto il terminale, Docker, i container o le macchine virtuali, che il punto di partenza non dichiara (anzi dice che non usa il terminale e non ha mai usato Docker né macchine virtuali)."
         },
         {
           "id": "examples_concrete",

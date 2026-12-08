@@ -1,26 +1,30 @@
 {
   "suite": "planner/english",
-  "prompt_version": "planner-v12",
+  "prompt_version": "planner-v18",
   "model": "claude-sonnet-5-5",
   "judge_model": "claude-sonnet-5-5",
-  "date": "2026-11-29",
+  "date": "2026-12-08",
   "runs_per_case": 3,
-  "cost_usd": 0.3028939999999998,
+  "cost_usd": 0.11158280000000009,
   "cases": {
     "beginner_zero_records_general_prereqs_en": {
       "runs": 3,
       "runs_checks_ok": 3,
       "rubric_mean": 0.5614035087719298,
       "rubric_min": 0.5263157894736842,
-      "cost_per_run_usd": 0.05221786666666667,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.019495466666666666,
       "failed_checks": []
     },
     "convention_pitfall_not_invented_en": {
       "runs": 3,
       "runs_checks_ok": 3,
-      "rubric_mean": 0.717948717948718,
+      "rubric_mean": 0.6666666666666666,
       "rubric_min": 0.6153846153846154,
-      "cost_per_run_usd": 0.04874680000000001,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.0176988,
       "failed_checks": []
     }
   }
