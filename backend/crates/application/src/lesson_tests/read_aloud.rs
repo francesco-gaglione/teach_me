@@ -125,6 +125,138 @@ async fn opening_a_lesson_moves_it_ahead_of_the_others() {
     assert_eq!(next.request.lesson_id, second.id);
 }
 
+#[tokio::test]
+async fn a_failed_external_block_plays_its_local_clip_through_the_manifest() {
+    use crate::{ManifestStatus, audio::tests::FailMode};
+    let owner = domain::UserId::OWNER;
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let a = env.audio.as_ref().unwrap();
+    *a.ext.as_ref().unwrap().fail.lock().unwrap() = FailMode::Unavailable;
+    env.lessons().view(owner, lesson.id).await.unwrap();
+    let service = crate::AudioService::new(
+        Some(a.preparer.clone()),
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        a.users.clone(),
+    );
+    let first = domain::readable_blocks(&lesson_doc())[0].block_id.clone();
+
+    // The default voice is the external one: everything is pending, no clip.
+    let manifest = service.manifest(owner, lesson.id).await.unwrap();
+    assert_eq!(manifest.voice.as_deref(), Some("x1"));
+    assert!(
+        manifest
+            .blocks
+            .iter()
+            .all(|b| b.status == ManifestStatus::Pending && b.clip.is_none())
+    );
+
+    // The first block fails at once and is made by the local engine.
+    assert_eq!(
+        a.worker.step().await.unwrap(),
+        crate::audio_queue::Step::Failed(domain::BlockAudioState::Failed)
+    );
+    assert_eq!(
+        a.worker.step().await.unwrap(),
+        crate::audio_queue::Step::Made
+    );
+    let manifest = service.manifest(owner, lesson.id).await.unwrap();
+    let block = manifest
+        .blocks
+        .iter()
+        .find(|b| b.block_id == first)
+        .unwrap();
+    assert_eq!(block.status, ManifestStatus::Failed);
+    let clip = block.clip.as_ref().expect("the local clip stands in");
+    assert_eq!(clip.voice, "a");
+    // The user may read it: the manifest granted it.
+    assert!(service.clip(owner, clip.id).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_block_failed_at_once_stays_pending_until_its_local_clip_exists() {
+    use crate::ManifestStatus;
+    let owner = domain::UserId::OWNER;
+    // A cap of 0 characters: every external call is refused.
+    let env = LessonEnv::new(vec![]).await.with_external_audio(0, true);
+    let lesson = env.store_lesson(lesson_doc()).await;
+    let a = env.audio.as_ref().unwrap();
+    env.lessons().view(owner, lesson.id).await.unwrap();
+    let service = crate::AudioService::new(
+        Some(a.preparer.clone()),
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        a.users.clone(),
+    );
+    let first = domain::readable_blocks(&lesson_doc())[0].block_id.clone();
+    let status_of = |m: &crate::Manifest| {
+        let b = m.blocks.iter().find(|b| b.block_id == first).unwrap();
+        (b.status, b.clip.is_some())
+    };
+
+    // The external entry fails, the local one is queued ahead of the line.
+    assert_eq!(
+        a.worker.step().await.unwrap(),
+        crate::audio_queue::Step::Failed(domain::BlockAudioState::Failed)
+    );
+    let manifest = service.manifest(owner, lesson.id).await.unwrap();
+    assert_eq!(status_of(&manifest), (ManifestStatus::Pending, false));
+
+    // The local clip is made: it stands in, the block is failed for good.
+    assert_eq!(
+        a.worker.step().await.unwrap(),
+        crate::audio_queue::Step::Made
+    );
+    let manifest = service.manifest(owner, lesson.id).await.unwrap();
+    assert_eq!(status_of(&manifest), (ManifestStatus::Failed, true));
+    let clip = manifest
+        .blocks
+        .iter()
+        .find(|b| b.block_id == first)
+        .unwrap();
+    assert_eq!(clip.clip.as_ref().unwrap().voice, "a");
+}
+
+#[tokio::test]
+async fn the_voice_list_tags_each_voice_with_its_engine() {
+    let env = LessonEnv::new(vec![]).await.with_external_audio(1000, true);
+    let a = env.audio.as_ref().unwrap();
+    let service = crate::AudioService::new(
+        Some(a.preparer.clone()),
+        env.f.repo.clone(),
+        env.f.repo.clone(),
+        a.users.clone(),
+    );
+    let list = service.voices().await.unwrap();
+    assert_eq!(list.default_voice.as_deref(), Some("x1"));
+    assert_eq!(
+        list.engines
+            .iter()
+            .map(|e| (e.id, e.external, e.default_voice.as_str()))
+            .collect::<Vec<_>>(),
+        [("local", false, "a"), ("elevenlabs", true, "x1")]
+    );
+    assert_eq!(
+        list.voices
+            .iter()
+            .map(|v| (v.voice.id.as_str(), v.engine))
+            .collect::<Vec<_>>(),
+        [
+            ("a", "local"),
+            ("b", "local"),
+            ("x1", "elevenlabs"),
+            ("x2", "elevenlabs")
+        ]
+    );
+    // Choosing an external voice is allowed like any listed voice.
+    let user = service
+        .set_voice(domain::UserId::OWNER, "x2")
+        .await
+        .unwrap();
+    assert_eq!(user.tts_voice.as_deref(), Some("x2"));
+}
+
 struct BrokenQueue;
 
 #[async_trait::async_trait]
@@ -135,6 +267,14 @@ impl domain::AudioQueue for BrokenQueue {
         _: &str,
         _: &[domain::AudioRequest],
         _: bool,
+    ) -> Result<(), domain::RepositoryError> {
+        Err(domain::RepositoryError::Storage("down".into()))
+    }
+    async fn enqueue_fallback(
+        &self,
+        _: LessonId,
+        _: &str,
+        _: &[domain::AudioRequest],
     ) -> Result<(), domain::RepositoryError> {
         Err(domain::RepositoryError::Storage("down".into()))
     }

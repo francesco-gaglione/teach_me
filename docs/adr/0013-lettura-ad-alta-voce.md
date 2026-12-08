@@ -4,6 +4,7 @@
 - Data: 2026-11-13
 - Il proprietario ha deciso i punti 1-7 il 2026-11-13, dopo aver ascoltato i campioni; i punti 8-14 sono scelte del tech lead che ne derivano. Contratto: `docs/contracts/audio.md`.
 - Aggiornata il 2026-11-16: il punto 1 passa al modello 1.7B (sezione «Aggiornamento 2026-11-16» in fondo).
+- Emendata il 2026-12-08 dall'[ADR 0025](0025-external-text-to-speech-engine.md): accanto a Qwen3-TTS è ammesso un motore esterno opzionale (ElevenLabs), dietro la stessa porta `SpeechSynthesizer`; la frase «generata in casa e non da un servizio esterno a pagamento» del Problema vale per il motore locale.
 
 ## Problema
 

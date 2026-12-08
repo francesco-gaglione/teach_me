@@ -7,15 +7,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use api::app::{Limits, build_router};
 use api::state::{AppOptions, AppState, AudioSetup, DocumentSetup};
-use application::AudioSettings;
+use application::{AudioSettings, ExternalEngine};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use domain::TtsUsage;
 use domain::{Clock, IdGenerator};
 use domain::{ContentLanguage, EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
 use domain::{SpeechTranscriber, TranscribeError, Transcription};
 use http_body_util::BodyExt;
 use infrastructure::FsClipStore;
+use infrastructure::SqliteTtsUsage;
 use infrastructure::sqlite;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -106,6 +108,8 @@ impl App {
                     synthesizer: engine.clone(),
                     store: Arc::new(store),
                     settings: AudioSettings::default(),
+                    external: None,
+                    default_external: false,
                 })
             }
             None => None,
@@ -216,6 +220,112 @@ async fn the_speech_probe_is_cached_for_a_few_seconds() {
     app.beat();
     app.ready().await;
     assert_eq!(probes(), 2);
+}
+
+/// Both speech engines; `used` is how many characters this month already
+/// counts (the cap is 100).
+async fn with_two_engines(local_up: bool, el_up: bool, used: u64) -> App {
+    let engine = |id: &str, up| {
+        Arc::new(Engine {
+            info: EngineInfo {
+                engine: id.into(),
+                model: "m".into(),
+                params: "p".into(),
+            },
+            voices: vec![Voice {
+                id: format!("{id}.v"),
+                label: "V".into(),
+            }],
+            up,
+            probes: AtomicUsize::new(0),
+        })
+    };
+    let local = engine("local", local_up);
+    let external = engine("elevenlabs", el_up);
+    let pool = sqlite::connect("sqlite::memory:").await.unwrap();
+    sqlite::migrate(&pool).await.unwrap();
+    let clock = Arc::new(TestClock(Mutex::new(datetime!(2026-11-22 10:00 UTC))));
+    let usage = SqliteTtsUsage::new(pool.clone());
+    usage.add_chars("2026-11", used).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("teach_me_ready_{}", Uuid::now_v7()));
+    let store = FsClipStore::new(dir);
+    store.prepare().await.unwrap();
+    let state = AppState::with_audio(
+        clock.clone(),
+        Arc::new(Ids),
+        common::auth(),
+        &pool,
+        common::ScriptedLlm::with(vec![]),
+        AppOptions::default(),
+        DocumentSetup::unavailable(),
+        Some(AudioSetup {
+            synthesizer: local.clone(),
+            store: Arc::new(store),
+            settings: AudioSettings::default(),
+            external: Some(ExternalEngine {
+                synthesizer: external.clone(),
+                usage: Arc::new(usage),
+                monthly_chars: 100,
+            }),
+            default_external: false,
+        }),
+    );
+    state.heartbeat.beat(clock.now());
+    App {
+        router: build_router(state.clone(), Limits::default()),
+        state,
+        pool,
+        clock,
+        engine: Some(external),
+    }
+}
+
+#[tokio::test]
+async fn tts_engines_reports_each_engine_and_never_blocks_readiness() {
+    for (local_up, el_up, used, local, el) in [
+        (true, true, 0, "ok", "ok"),
+        (false, true, 99, "down", "ok"),
+        (true, false, 0, "ok", "down"),
+        (true, true, 100, "ok", "cap_reached"),
+        (false, false, 250, "down", "cap_reached"),
+    ] {
+        let app = with_two_engines(local_up, el_up, used).await;
+        let (status, body) = app.ready().await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["status"], "ready");
+        assert_eq!(
+            body["checks"]["tts_engines"],
+            json!({"local": local, "elevenlabs": el})
+        );
+        assert_eq!(
+            body["checks"]["tts"], local,
+            "checks.tts is the local engine"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_spent_month_does_not_probe_elevenlabs() {
+    let app = with_two_engines(true, true, 100).await;
+    app.ready().await;
+    assert_eq!(
+        app.engine.as_ref().unwrap().probes.load(Ordering::SeqCst),
+        0
+    );
+}
+
+#[tokio::test]
+async fn tts_engines_has_only_the_local_entry_without_elevenlabs_and_is_absent_when_off() {
+    let app = App::new(Some(true)).await;
+    app.beat();
+    let (_, body) = app.ready().await;
+    assert_eq!(body["checks"]["tts_engines"], json!({"local": "ok"}));
+
+    let off = App::new(None).await;
+    off.beat();
+    let (_, body) = off.ready().await;
+    assert!(body["checks"].get("tts_engines").is_none());
+    assert_eq!(body["checks"]["tts"], "disabled");
 }
 
 struct Dictation {

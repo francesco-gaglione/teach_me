@@ -159,7 +159,7 @@ private fun EngineChoice(
 
 /** Where the audio goes now (follows the effective engine). Info, never a warning; a polite live region. */
 @Composable
-private fun EngineNotice(text: String) {
+internal fun EngineNotice(text: String) {
     Row(
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
@@ -201,7 +201,7 @@ private fun LanguageChoice(
 
 /** Selected is shown by the radio icon, an `accentSoft` fill and the spoken state, not by color alone. */
 @Composable
-private fun ChoiceRow(
+internal fun ChoiceRow(
     label: String,
     selected: Boolean,
     spoken: String? = null,

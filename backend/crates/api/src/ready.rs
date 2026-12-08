@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use application::Heartbeat;
-use application::SttEngines;
+use application::{ClipCache, SttEngines};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -35,6 +35,10 @@ pub struct Readiness {
     stt: Vec<SttProbe>,
     clock: Arc<dyn Clock>,
     tts_seen: Seen,
+    /// The `ElevenLabs` engine and its probe cache; `checks.tts_engines`.
+    tts_external: Option<(Arc<dyn SpeechSynthesizer>, Seen)>,
+    /// Knows the monthly cap of the `ElevenLabs` engine.
+    clips: Option<Arc<ClipCache>>,
 }
 
 struct SttProbe {
@@ -52,6 +56,16 @@ pub struct Checks {
     /// One entry per configured engine; absent when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     stt_engines: Option<SttEngineChecks>,
+    /// One entry per speech engine; absent when read-aloud is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tts_engines: Option<TtsEngineChecks>,
+}
+
+#[derive(Serialize)]
+pub struct TtsEngineChecks {
+    local: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elevenlabs: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -87,7 +101,23 @@ impl Readiness {
             stt: Vec::new(),
             clock,
             tts_seen: Mutex::new(None),
+            tts_external: None,
+            clips: None,
         }
+    }
+
+    /// Adds the `ElevenLabs` speech engine to `checks.tts_engines`.
+    #[must_use]
+    pub fn with_external_tts(mut self, engine: Arc<dyn SpeechSynthesizer>) -> Self {
+        self.tts_external = Some((engine, Mutex::new(None)));
+        self
+    }
+
+    /// The cache that knows whether the monthly cap is used up.
+    #[must_use]
+    pub fn with_clip_cache(mut self, clips: Arc<ClipCache>) -> Self {
+        self.clips = Some(clips);
+        self
     }
 
     /// The same checks plus the dictation engines, with fresh probe caches.
@@ -108,6 +138,11 @@ impl Readiness {
                 .collect(),
             clock: self.clock.clone(),
             tts_seen: Mutex::new(None),
+            tts_external: self
+                .tts_external
+                .as_ref()
+                .map(|(engine, _)| (engine.clone(), Mutex::new(None))),
+            clips: self.clips.clone(),
         }
     }
 
@@ -119,6 +154,13 @@ impl Readiness {
         let tts = match &self.tts {
             None => "disabled",
             Some(engine) => ok_or_down(self.cached(&self.tts_seen, engine.is_up()).await),
+        };
+        let tts_engines = match &self.tts {
+            None => None,
+            Some(_) => Some(TtsEngineChecks {
+                local: tts,
+                elevenlabs: self.external_tts().await,
+            }),
         };
         let mut stt_engines = SttEngineChecks {
             local: None,
@@ -153,9 +195,22 @@ impl Readiness {
                 tts,
                 stt,
                 stt_engines,
+                tts_engines,
             },
         };
         (status, body)
+    }
+
+    /// `ElevenLabs` state: the cap is known without a call, so it comes first
+    /// and a spent month does not probe the service.
+    async fn external_tts(&self) -> Option<&'static str> {
+        let (engine, seen) = self.tts_external.as_ref()?;
+        if let Some(clips) = &self.clips
+            && clips.cap_reached().await.unwrap_or(false)
+        {
+            return Some("cap_reached");
+        }
+        Some(ok_or_down(self.cached(seen, engine.is_up()).await))
     }
 
     /// Answer of `probe`, reused for a few seconds (the probe itself is not

@@ -227,4 +227,16 @@
     <string name="settings_dictation_lang_de">Deutsch</string>
     <string name="settings_dictation_lang_pt">Português</string>
     <string name="settings_dictation_language_note">Con «Automatica» il server riconosce la lingua da solo. Se parli poco o mischi le lingue, scegli quella che usi. Solo su questo dispositivo.</string>
+    <string name="settings_listen_engine">Motore</string>
+    <string name="settings_listen_engine_local">Sul tuo server</string>
+    <string name="settings_listen_engine_elevenlabs">ElevenLabs (cloud)</string>
+    <string name="settings_listen_engine_elevenlabs_name">ElevenLabs</string>
+    <string name="settings_listen_engine_unknown_cloud">%1$s (cloud)</string>
+    <string name="settings_listen_engine_default">Predefinito</string>
+    <string name="settings_listen_engine_default_cd">%1$s, predefinito</string>
+    <string name="settings_listen_engine_external_cd">%1$s, servizio esterno nel cloud</string>
+    <string name="settings_listen_notice_elevenlabs">Il testo delle lezioni viene inviato a ElevenLabs, un servizio esterno, per essere letto ad alta voce.</string>
+    <string name="settings_listen_notice_elevenlabs_fallback">Il testo delle lezioni viene inviato a ElevenLabs, un servizio esterno, per essere letto ad alta voce. Se non risponde o il limite mensile è finito, la lettura passa alla voce del tuo server.</string>
+    <string name="settings_listen_notice_external">Il testo delle lezioni viene inviato a un servizio esterno per essere letto ad alta voce.</string>
+    <string name="settings_listen_notice_external_fallback">Il testo delle lezioni viene inviato a un servizio esterno per essere letto ad alta voce. Se non risponde o il limite mensile è finito, la lettura passa alla voce del tuo server.</string>
 </resources>

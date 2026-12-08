@@ -1,12 +1,15 @@
 # Contratto: lettura ad alta voce
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1** (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.2.1** (2026-12-08: ripiego ElevenLabs su 401 e 402 subito, stato `pending` durante il ripiego locale, §1, §3); v1.2 (2026-12-08: motore ElevenLabs opzionale, ADR 0025, §1, §3, §4.1, §4.2); v1 (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
 > Valgono `api-conventions.md`, `sdui.md`, `lessons.md`, `users.md`. I path omettono il prefisso `/api/v1`.
 
 ## 1. Concetti
 
 - Il backend genera l'audio dei **blocchi leggibili** di una lezione con un motore di sintesi vocale sul server (oggi Qwen3-TTS, sostituibile). L'audio di un blocco è una **clip**: un file Ogg Opus mono.
 - Una clip dipende da testo parlato (§2), motore, modello, voce e parametri. Se uno di questi cambia, serve una clip nuova; quelle vecchie restano in cache finché non passano 90 giorni senza uso, poi il backend le cancella.
+- **Motore ElevenLabs** (opzionale, ADR 0025): un secondo motore esterno, accanto a quello locale. Il testo parlato dei blocchi viene inviato a ElevenLabs. È attivo solo con il motore locale configurato e con chiave, elenco delle voci e variabili di ADR 0025 §3; altrimenti è spento. Una clip ElevenLabs dipende anche da modello, formato di uscita e impostazioni della voce.
+- **Ripiego**: se un blocco di una voce ElevenLabs non si può generare (motore irraggiungibile, tetto mensile raggiunto o tentativi esauriti), il blocco diventa `failed` subito e lo stesso blocco viene messo in coda nella voce predefinita del motore locale, davanti alla riga. Una risposta 401 (chiave) o 402 (quota) di ElevenLabs conta come motore non disponibile e fa scattare il ripiego subito. Il ripiego va solo da ElevenLabs al locale. La clip locale è registrata con motore e voce locali, mai con la voce ElevenLabs (ADR 0025 §4).
+- **Tetto mensile** di ElevenLabs (ADR 0025 §5): il backend conta in SQLite, per mese di calendario UTC, i caratteri del testo parlato delle chiamate riuscite (campioni di voce compresi) e controlla il tetto prima di ogni chiamata: una chiamata che lo supererebbe non viene fatta. A tetto raggiunto il motore è considerato non disponibile per il TTS fino al mese successivo (`checks.tts_engines` vale `"cap_reached"`, `api-conventions.md` §3).
 - Ogni utente ha **una voce** (§4), valida su tutti i suoi dispositivi. Le voci sono **id opachi** dichiarati dal backend: l'app non ne conosce nessuna in anticipo.
 - La generazione avviene in una **coda interna** del backend, non con un `Job` (`jobs.md`): non compare nella lista dei job e non usa la chiave LLM. Un solo blocco alla volta, a circa 4 secondi di lavoro per secondo d'audio (ADR 0013, aggiornamento 2026-11-16).
 - **Quando si prepara l'audio di una lezione** (cioè si mettono in coda i blocchi senza clip per la voce attuale dell'utente):
@@ -55,8 +58,8 @@ Un testo parlato vuoto dopo la pulizia rende il blocco non leggibile.
 |---|---|
 | `voice` | la voce attuale dell'utente (§4); `null` con la funzione spenta |
 | `blocks` | un elemento per **ogni** blocco leggibile (§2), nell'ordine del documento, anche se non è ancora stato messo in coda (in quel caso `pending`). Il manifest dipende solo dal documento, dalle clip esistenti e dalla coda: la risposta non cambia se arriva prima o dopo `GET /lessons/{id}` |
-| `status` | `ready`: c'è la clip con la voce attuale. `pending`: in coda o in generazione. `failed`: 3 tentativi falliti; torna `pending` alla prossima apertura della lezione (`GET /lessons/{id}`). Un motore spento o irraggiungibile non consuma tentativi: il blocco resta `pending`. L'app tratta valori sconosciuti come `pending` |
-| `clip` | la clip da riprodurre, o `null`. Con `status` `ready` è sempre presente e ha `voice` uguale a quella attuale. Con `pending` o `failed` può essere una clip **di un'altra voce** dello stesso testo, da usare finché quella nuova non è pronta |
+| `status` | `ready`: c'è la clip con la voce attuale. `pending`: in coda o in generazione. `failed`: 3 tentativi falliti; torna `pending` alla prossima apertura della lezione (`GET /lessons/{id}`). Un motore spento o irraggiungibile non consuma tentativi: il blocco resta `pending`. Eccezione per una voce ElevenLabs (ADR 0025 §4): motore irraggiungibile, tetto mensile raggiunto o tentativi esauriti rendono il blocco `failed` subito, senza attendere la fine del mese. Mentre la clip locale di ripiego del blocco è in generazione (la voce ElevenLabs è già fallita), il blocco è `pending`, non `failed`; quando la clip locale esiste, il blocco la porta L'app tratta valori sconosciuti come `pending` |
+| `clip` | la clip da riprodurre, o `null`. Con `status` `ready` è sempre presente e ha `voice` uguale a quella attuale. Con `pending` o `failed` può essere una clip **di un'altra voce** dello stesso testo, da usare finché quella nuova non è pronta. Un blocco `pending` o `failed` di una voce ElevenLabs può avere una clip di una voce locale: `clip.voice` dice quale (ADR 0025 §4) |
 | `clip.url` | path relativo a `/api/v1`, da chiedere con lo stesso `Authorization` |
 | `clip.duration_ms` | durata, intero > 0 |
 
@@ -72,22 +75,31 @@ Il manifest **non mette in coda niente**: lo fa l'apertura della lezione (§1). 
 {
   "available": true,
   "default_voice": "vivian",
+  "engines": [
+    { "id": "local", "external": false, "default_voice": "vivian" },
+    { "id": "elevenlabs", "external": true, "default_voice": "elevenlabs.<voice_id>" }
+  ],
   "voices": [
-    { "id": "vivian", "label": "Vivian", "sample_url": "/audio/clips/a81e…" },
-    { "id": "serena", "label": "Serena", "sample_url": null }
+    { "id": "vivian", "label": "Vivian", "engine": "local", "sample_url": "/audio/clips/a81e…" },
+    { "id": "serena", "label": "Serena", "engine": "local", "sample_url": null },
+    { "id": "elevenlabs.<voice_id>", "label": "Nome della voce", "engine": "elevenlabs", "sample_url": null }
   ]
 }
 ```
 
-- `voices`: l'elenco curato dal server (configurazione del backend), nell'ordine in cui mostrarlo. `label` 1-40 caratteri.
-- `sample_url`: clip di una frase di prova fissa letta da quella voce, o `null` se non è ancora pronta (il backend mette in coda i campioni mancanti all'avvio, dopo il lavoro delle lezioni).
-- Con la funzione spenta: `available: false`, `default_voice: null`, `voices: []`.
+- `voices`: l'elenco curato dal server (configurazione del backend), nell'ordine in cui mostrarlo. `label` 1-40 caratteri. Vale anche per le voci ElevenLabs (ADR 0025 §3).
+- `engines`: i motori attivi, il locale per primo; solo quelli configurati (ADR 0025 §3). Ogni elemento ha `id` (`"local"` o `"elevenlabs"`), `external` (`false` per il locale, `true` per ElevenLabs) e `default_voice` (la voce predefinita di quel motore).
+- `engine` (su ogni voce): uno dei valori di `engines[].id`. Ogni voce appartiene a un solo motore. Gli id delle voci ElevenLabs sono nella forma `elevenlabs.<id>`, opachi per l'app.
+- `default_voice` (in alto): la voce predefinita del server, quella del motore indicato da `TEACH_ME_TTS_PROVIDER` (ADR 0025 §3), per chi non ne ha scelta una. Il significato non cambia.
+- `sample_url`: clip di una frase di prova fissa letta da quella voce, o `null` se non è ancora pronta (il backend mette in coda i campioni mancanti all'avvio, dopo il lavoro delle lezioni). Il campione di una voce ElevenLabs conta nel tetto mensile (ADR 0025 §5).
+- Con la funzione spenta: `available: false`, `default_voice: null`, `voices: []`, `engines: []`.
 
 ### 4.2 Voce dell'utente
 
 - `User` (`users.md` §1) ha il campo `tts_voice`: la voce **effettiva** dell'utente. Se la voce salvata non è più nell'elenco (motore o elenco cambiati), vale `default_voice`. Con la funzione spenta: `null`.
 - `PUT /me/tts-voice` con `{ "voice": "serena" }` → `200` con `User`. Errori: `422 validation_failed` (`details: [{field: "voice", issue: "unknown_voice"}]`) se l'id non è nell'elenco; `409 conflict` con la funzione spenta (controllato prima della voce).
 - Cambiare voce **non** mette in coda niente: le lezioni si rigenerano quando vengono aperte (§1).
+- La voce implica il motore: scegliere una voce ElevenLabs sceglie il motore ElevenLabs, e viceversa (ADR 0025 §2). Nient'altro cambia: `PUT /me/tts-voice` ha lo stesso corpo, la stessa risposta e gli stessi errori.
 
 ## 5. Clip
 

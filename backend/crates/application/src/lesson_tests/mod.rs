@@ -244,6 +244,15 @@ impl LessonEnv {
         }
     }
 
+    /// Read-aloud with an external engine too (`audio_queue::tests::env_external`).
+    fn with_external_audio(mut self, cap: u64, default_external: bool) -> Self {
+        self.audio = Some(crate::audio_queue::tests::env_external(
+            cap,
+            default_external,
+        ));
+        self
+    }
+
     fn with_audio(mut self) -> Self {
         self.audio = Some(crate::audio_queue::tests::env());
         self

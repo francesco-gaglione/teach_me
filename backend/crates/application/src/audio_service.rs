@@ -6,6 +6,7 @@
 //! ([`crate::AudioPreparer`]). With no engine configured the service is built
 //! without a preparer and every answer is the "feature off" one.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use domain::{
@@ -13,7 +14,7 @@ use domain::{
     UserId, UserRepository, ValidationIssue, Voice, readable_blocks,
 };
 
-use crate::audio::{AudioError, SAMPLE_LANGUAGE, SAMPLE_TEXT};
+use crate::audio::{AudioError, ENGINE_LOCAL, EngineSummary, SAMPLE_LANGUAGE, SAMPLE_TEXT};
 use crate::audio_queue::AudioPreparer;
 use crate::error::{AppError, ConflictReason};
 
@@ -48,6 +49,8 @@ pub struct Manifest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceEntry {
     pub voice: Voice,
+    /// The engine the voice belongs to (`local` or `elevenlabs`).
+    pub engine: &'static str,
     /// The clip of the fixed sample sentence, once it is made.
     pub sample: Option<ClipId>,
 }
@@ -55,7 +58,10 @@ pub struct VoiceEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceList {
     pub available: bool,
+    /// The server default voice (the one of `TEACH_ME_TTS_PROVIDER`).
     pub default_voice: Option<String>,
+    /// The active engines, the local one first; empty with the feature off.
+    pub engines: Vec<EngineSummary>,
     pub voices: Vec<VoiceEntry>,
 }
 
@@ -110,6 +116,7 @@ impl AudioService {
             return Ok(VoiceList {
                 available: false,
                 default_voice: None,
+                engines: Vec::new(),
                 voices: Vec::new(),
             });
         };
@@ -123,12 +130,14 @@ impl AudioService {
                 .map(|c| c.id);
             voices.push(VoiceEntry {
                 voice: voice.clone(),
+                engine: cache.engine_of(&voice.id).unwrap_or(ENGINE_LOCAL),
                 sample,
             });
         }
         Ok(VoiceList {
             available: true,
             default_voice: Some(cache.default_voice().to_owned()),
+            engines: cache.engines(),
             voices,
         })
     }
@@ -175,6 +184,14 @@ impl AudioService {
             .language;
         let voice = audio.voice_of(user).await.map_err(storage)?;
         let queued = audio.states(lesson, &voice).await.map_err(storage)?;
+        // After an instant fallback the external entry is `failed` while the
+        // local one is still on its way: the app must keep polling (ADR 0025 §4).
+        let local_voice = cache.local_default_voice();
+        let fallback = if cache.is_external_voice(&voice) {
+            audio.states(lesson, local_voice).await.map_err(storage)?
+        } else {
+            HashMap::default()
+        };
 
         // From the first `find` to the grant: the cleanup must not delete a
         // clip this manifest is about to promise (`ClipCache::clean_up`).
@@ -189,15 +206,21 @@ impl AudioService {
             {
                 (ManifestStatus::Ready, Some(clip))
             } else {
-                let state = match queued.get(&block.block_id) {
-                    Some(BlockAudioState::Failed) => ManifestStatus::Failed,
-                    // Queued, running, or never asked for yet.
-                    _ => ManifestStatus::Pending,
-                };
                 let other = cache
                     .find_other_voice(&block.text, &voice, language)
                     .await
                     .map_err(storage)?;
+                let fallback_coming = other.is_none()
+                    && matches!(
+                        fallback.get(&block.block_id),
+                        Some(BlockAudioState::Queued | BlockAudioState::Running)
+                    );
+                let state = match queued.get(&block.block_id) {
+                    Some(BlockAudioState::Failed) if !fallback_coming => ManifestStatus::Failed,
+                    // Queued, running, never asked for yet, or failed with its
+                    // local fallback still being made.
+                    _ => ManifestStatus::Pending,
+                };
                 (state, other)
             };
             if let Some(clip) = &clip {

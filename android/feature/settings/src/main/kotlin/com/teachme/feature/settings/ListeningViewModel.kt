@@ -9,9 +9,11 @@ import com.teachme.core.model.AudioRepository
 import com.teachme.core.model.AuthState
 import com.teachme.core.model.ClipPlayer
 import com.teachme.core.model.ClipPlayerFactory
+import com.teachme.core.model.LocalEngineId
 import com.teachme.core.model.PlaybackEnd
 import com.teachme.core.model.PlaybackSpeed
 import com.teachme.core.model.SessionRepository
+import com.teachme.core.model.TtsEngine
 import com.teachme.core.model.TtsVoice
 import com.teachme.core.network.AuthApi
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -41,6 +43,14 @@ enum class SampleState {
     Unavailable,
 }
 
+/** A row of the "Motore" group (lesson-audio.md section 4.1). */
+data class EngineRowUi(
+    val id: String,
+    val external: Boolean,
+    /** The engine of the server's default voice: it gets the "Predefinito" tag. */
+    val isDefault: Boolean,
+)
+
 data class VoiceRowUi(
     val id: String,
     val label: String,
@@ -54,12 +64,23 @@ data class VoiceRowUi(
 data class ListeningUiState(
     val visible: Boolean = false,
     val speed: PlaybackSpeed = PlaybackSpeed.Default,
+    /** The voices of the effective engine only. */
     val voices: List<VoiceRowUi> = emptyList(),
+    /** The "Motore" rows: only drawn with two or more engines. */
+    val engines: List<EngineRowUi> = emptyList(),
+    /** The engine of the voice the radio shows (an engine tap moves it at once, like a voice tap). */
+    val effectiveEngine: String? = null,
+    /** True when the effective engine is external: the notice says the lesson text leaves the server. */
+    val effectiveIsExternal: Boolean = false,
+    /** True when the local engine is configured, so a failing external one falls back to it. */
+    val hasLocalFallback: Boolean = false,
     /** The voice the radio shows: the one being saved while a request is in flight, else the confirmed one. */
     val selectedVoice: String? = null,
     /** The voice a request is saving, if any: its row says "Salvataggio…". */
     val savingVoice: String? = null,
-)
+) {
+    val showEngineChoice: Boolean get() = engines.size >= 2
+}
 
 /** One-shot events for the screen. */
 sealed interface ListeningEffect {
@@ -84,7 +105,10 @@ class ListeningViewModel
         private data class Loaded(
             val voices: List<TtsVoice>,
             val defaultVoice: String?,
+            val engines: List<TtsEngine>,
         )
+
+        private fun Loaded.engineOf(voiceId: String?): String? = voices.firstOrNull { it.id == voiceId }?.engine
 
         private val _state = MutableStateFlow(ListeningUiState())
         val state: StateFlow<ListeningUiState> = _state.asStateFlow()
@@ -122,7 +146,11 @@ class ListeningViewModel
                         is ApiResult.Success -> {
                             val v = result.value
                             loaded =
-                                if (v.available && v.voices.isNotEmpty()) Loaded(v.voices, v.defaultVoice) else null
+                                if (v.available && v.voices.isNotEmpty()) {
+                                    Loaded(v.voices, v.defaultVoice, v.engines)
+                                } else {
+                                    null
+                                }
                         }
                         is ApiResult.Failure -> loaded = null
                     }
@@ -169,6 +197,19 @@ class ListeningViewModel
                         }
                     }
                 }
+        }
+
+        /**
+         * A tap on an engine row. Nothing happens when the current voice already belongs to it; otherwise the engine's
+         * default voice is saved, the same request as a voice tap (the engine is implied by the voice).
+         */
+        fun onEngineSelected(id: String) {
+            val current = loaded ?: return
+            if (saveJob?.isActive == true) return
+            val engine = current.engines.firstOrNull { it.id == id } ?: return
+            if (current.engineOf(_state.value.selectedVoice ?: effectiveConfirmed()) == id) return
+            val voice = engine.defaultVoice?.takeIf { v -> current.voices.any { it.id == v } } ?: return
+            onVoiceSelected(voice)
         }
 
         private fun effectiveConfirmed(): String? {
@@ -223,10 +264,19 @@ class ListeningViewModel
                 if (current == null) {
                     s.copy(visible = false, voices = emptyList(), selectedVoice = null, savingVoice = null)
                 } else {
+                    val selected = s.savingVoice ?: effectiveConfirmed()
+                    val engineId = current.engineOf(selected)
                     s.copy(
                         visible = true,
+                        engines =
+                            current.engines.map { e ->
+                                EngineRowUi(e.id, e.external, e.id == current.engineOf(current.defaultVoice))
+                            },
+                        effectiveEngine = engineId,
+                        effectiveIsExternal = current.engines.any { it.id == engineId && it.external },
+                        hasLocalFallback = current.engines.any { it.id == LocalEngineId },
                         voices =
-                            current.voices.map { v ->
+                            current.voices.filter { it.engine == engineId || current.engines.size < 2 }.map { v ->
                                 VoiceRowUi(
                                     v.id,
                                     v.label,
@@ -238,7 +288,7 @@ class ListeningViewModel
                                     },
                                 )
                             },
-                        selectedVoice = s.savingVoice ?: effectiveConfirmed(),
+                        selectedVoice = selected,
                     )
                 }
             }

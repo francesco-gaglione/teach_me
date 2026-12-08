@@ -118,7 +118,10 @@ pub use assessment_preparation::{
     AssessmentPreparer, PreparationError, PreparationInput, RunAssessmentPreparation,
 };
 pub use attempts::AttemptService;
-pub use audio::{AudioError, CleanupReport, ClipCache};
+pub use audio::{
+    AudioError, CleanupReport, ClipCache, ENGINE_ELEVENLABS, ENGINE_LOCAL, EngineSummary,
+    ExternalEngine,
+};
 pub use audio_cleanup::AudioCleaner;
 pub use audio_queue::{AudioPreparer, AudioSettings, AudioWorker, Step as AudioStep};
 pub use audio_service::{

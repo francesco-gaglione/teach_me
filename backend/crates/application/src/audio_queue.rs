@@ -254,20 +254,68 @@ impl AudioWorker {
                 self.queue.complete(next.entry).await?;
                 Ok(Step::Made)
             }
-            Err(
-                e @ (AudioError::Speech(SpeechError::Unavailable(_)) | AudioError::Repository(_)),
-            ) => self.give_back(next.entry, &e).await,
             Err(e) => {
-                let state = self
-                    .queue
-                    .record_failure(next.entry, self.settings.max_attempts)
-                    .await?;
+                let external = self.cache.is_external_voice(voice);
+                // Our own storage failing is never the engine's fault.
+                if matches!(e, AudioError::Repository(_)) {
+                    return self.give_back(next.entry, &e).await;
+                }
+                if matches!(e, AudioError::Speech(SpeechError::Unavailable(_))) && !external {
+                    return self.give_back(next.entry, &e).await;
+                }
+                // An external engine that is down or capped does not get a
+                // back-off loop: the entry fails at once and the local engine
+                // takes the block (ADR 0025 §4).
+                let at_once = external
+                    && matches!(
+                        e,
+                        AudioError::CapReached | AudioError::Speech(SpeechError::Unavailable(_))
+                    );
+                let max_attempts = if at_once {
+                    1
+                } else {
+                    self.settings.max_attempts
+                };
+                let state = self.queue.record_failure(next.entry, max_attempts).await?;
                 tracing::warn!(
                     lesson = %lesson_id, block = %block_id, voice = %voice, error = %e.log_kind(),
                     state = ?state, "audio of a block failed"
                 );
+                if external && state == BlockAudioState::Failed {
+                    self.fall_back(&next.request).await;
+                }
                 Ok(Step::Failed(state))
             }
+        }
+    }
+
+    /// Queues `request` in the local engine's default voice, ahead of the
+    /// line, unless that clip already exists. A failure here is only logged:
+    /// the external entry is `failed` and opening the lesson again starts over.
+    async fn fall_back(&self, request: &AudioRequest) {
+        let voice = self.cache.local_default_voice();
+        match self
+            .cache
+            .find(&request.text, voice, request.language)
+            .await
+        {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(error = %e.log_kind(), "could not look for the fallback clip");
+                return;
+            }
+        }
+        let local = AudioRequest {
+            voice: voice.to_owned(),
+            ..request.clone()
+        };
+        if let Err(error) = self
+            .queue
+            .enqueue_fallback(request.lesson_id, voice, &[local])
+            .await
+        {
+            tracing::warn!(%error, "could not queue the local fallback of a block");
         }
     }
 
@@ -290,12 +338,22 @@ impl AudioWorker {
             Ok(None) => {}
             Err(e) => return Ok(self.sample_back(task, &e, false)),
         }
+        let external = self.cache.is_external_voice(&task.voice);
         match self
             .cache
             .ensure(SAMPLE_TEXT, &task.voice, SAMPLE_LANGUAGE)
             .await
         {
             Ok(_) => Ok(Step::Made),
+            // An external sample that cannot be made is dropped, with no
+            // back-off loop (the next start tries again); no fallback: a
+            // sample is about that one voice.
+            Err(e @ (AudioError::CapReached | AudioError::Speech(SpeechError::Unavailable(_))))
+                if external =>
+            {
+                tracing::warn!(voice = %task.voice, error = %e.log_kind(), "voice sample not made");
+                Ok(Step::Failed(BlockAudioState::Failed))
+            }
             Err(
                 e @ (AudioError::Speech(SpeechError::Unavailable(_)) | AudioError::Repository(_)),
             ) => Ok(self.sample_back(task, &e, false)),
@@ -382,6 +440,7 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::audio::ExternalEngine;
     use crate::audio::tests::{FailMode, FakeTts, MemClips, MemStore};
     use crate::fakes::{MemUsers, SeqIds, TestClock};
 
@@ -397,22 +456,24 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct MemQueue(Mutex<(i64, Vec<Row>)>);
 
-    #[async_trait]
-    impl AudioQueue for MemQueue {
-        async fn enqueue(
+    impl MemQueue {
+        fn enqueue_in(
             &self,
             lesson: LessonId,
             voice: &str,
             requests: &[AudioRequest],
             front: bool,
-        ) -> Result<(), RepositoryError> {
+            drop_other_voices: bool,
+        ) {
             let mut guard = self.0.lock().unwrap();
             let (next_id, rows) = &mut *guard;
-            rows.retain(|x| {
-                !(x.request.lesson_id == lesson
-                    && x.request.voice != voice
-                    && x.state == BlockAudioState::Queued)
-            });
+            if drop_other_voices {
+                rows.retain(|x| {
+                    !(x.request.lesson_id == lesson
+                        && x.request.voice != voice
+                        && x.state == BlockAudioState::Queued)
+                });
+            }
             for r in requests {
                 let same = |x: &Row| {
                     x.request.lesson_id == lesson
@@ -443,6 +504,29 @@ pub(crate) mod tests {
                     x.bump = top;
                 }
             }
+        }
+    }
+
+    #[async_trait]
+    impl AudioQueue for MemQueue {
+        async fn enqueue(
+            &self,
+            lesson: LessonId,
+            voice: &str,
+            requests: &[AudioRequest],
+            front: bool,
+        ) -> Result<(), RepositoryError> {
+            self.enqueue_in(lesson, voice, requests, front, true);
+            Ok(())
+        }
+
+        async fn enqueue_fallback(
+            &self,
+            lesson: LessonId,
+            voice: &str,
+            requests: &[AudioRequest],
+        ) -> Result<(), RepositoryError> {
+            self.enqueue_in(lesson, voice, requests, true, false);
             Ok(())
         }
 
@@ -522,8 +606,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// Same rules as `SqliteTtsUsage`.
+    #[derive(Default)]
+    pub(crate) struct MemUsage(pub(crate) Mutex<HashMap<String, u64>>);
+
+    #[async_trait]
+    impl domain::TtsUsage for MemUsage {
+        async fn chars_used(&self, month: &str) -> Result<u64, RepositoryError> {
+            Ok(self.0.lock().unwrap().get(month).copied().unwrap_or(0))
+        }
+        async fn add_chars(&self, month: &str, chars: u64) -> Result<(), RepositoryError> {
+            *self.0.lock().unwrap().entry(month.to_owned()).or_default() += chars;
+            Ok(())
+        }
+    }
+
     pub(crate) struct Env {
         pub tts: Arc<FakeTts>,
+        /// The external engine (voices `x1`, `x2`), when the env has one.
+        pub ext: Option<Arc<FakeTts>>,
+        pub usage: Arc<MemUsage>,
+        pub clock: Arc<TestClock>,
         pub store: Arc<MemStore>,
         pub queue: Arc<MemQueue>,
         pub cache: Arc<ClipCache>,
@@ -533,18 +636,43 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn env() -> Env {
+        build_env(None)
+    }
+
+    /// Local engine (voices `a`, `b`) plus an external one (voices `x1`, `x2`)
+    /// with a monthly cap of `cap` characters. `default_external` is
+    /// `TEACH_ME_TTS_PROVIDER=elevenlabs`.
+    pub(crate) fn env_external(cap: u64, default_external: bool) -> Env {
+        build_env(Some((cap, default_external)))
+    }
+
+    fn build_env(external: Option<(u64, bool)>) -> Env {
         let tts = Arc::new(FakeTts::new("m"));
+        let ext = external.map(|_| Arc::new(FakeTts::named("fake-ext", "e1", ["x1", "x2"])));
+        let usage = Arc::new(MemUsage::default());
         let clips = Arc::new(MemClips::default());
         let store = Arc::new(MemStore::default());
         let queue = Arc::new(MemQueue::default());
         let users = MemUsers::with_owner();
-        let cache = Arc::new(ClipCache::new(
+        let clock = Arc::new(TestClock::new(datetime!(2026-11-13 10:00 UTC)));
+        let mut cache = ClipCache::new(
             tts.clone(),
             clips,
             store.clone(),
-            Arc::new(TestClock::new(datetime!(2026-11-13 10:00 UTC))),
+            clock.clone(),
             Arc::new(SeqIds::default()),
-        ));
+        );
+        if let (Some((cap, default_external)), Some(ext)) = (external, &ext) {
+            cache = cache.with_external(
+                ExternalEngine {
+                    synthesizer: ext.clone(),
+                    usage: usage.clone(),
+                    monthly_chars: cap,
+                },
+                default_external,
+            );
+        }
+        let cache = Arc::new(cache);
         let (preparer, worker) = AudioPreparer::new(
             cache.clone(),
             queue.clone(),
@@ -553,6 +681,9 @@ pub(crate) mod tests {
         );
         Env {
             tts,
+            ext,
+            usage,
+            clock,
             store,
             queue,
             cache,
@@ -909,5 +1040,315 @@ pub(crate) mod tests {
         }
         // Two voices, three attempts each.
         assert_eq!(steps, 6);
+    }
+
+    // ---------------------------------------------------- external engine
+
+    fn external_calls(e: &Env) -> usize {
+        e.ext.as_ref().unwrap().calls.load(Ordering::SeqCst)
+    }
+
+    fn set_external_failure(e: &Env, mode: FailMode) {
+        *e.ext.as_ref().unwrap().fail.lock().unwrap() = mode;
+    }
+
+    #[tokio::test]
+    async fn voices_come_from_both_engines_and_the_provider_picks_the_default() {
+        let e = env_external(1000, false);
+        let ids: Vec<_> = e.cache.voices().iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "x1", "x2"]);
+        assert_eq!(e.cache.engine_of("b"), Some("local"));
+        assert_eq!(e.cache.engine_of("x2"), Some("elevenlabs"));
+        assert_eq!(e.cache.engine_of("nope"), None);
+        assert_eq!(e.cache.default_voice(), "a");
+        let engines = e.cache.engines();
+        assert_eq!(
+            engines
+                .iter()
+                .map(|x| (x.id, x.external, x.default_voice.as_str()))
+                .collect::<Vec<_>>(),
+            [("local", false, "a"), ("elevenlabs", true, "x1")]
+        );
+        assert_eq!(env_external(1000, true).cache.default_voice(), "x1");
+        // Local only: no external engine listed.
+        assert_eq!(env().cache.engines().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_voice_uses_the_key_of_its_own_engine() {
+        let e = env_external(1000, false);
+        let local = e
+            .cache
+            .ensure("Ciao.", "a", ContentLanguage::It)
+            .await
+            .unwrap();
+        let ext = e
+            .cache
+            .ensure("Ciao.", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert_ne!(local.key, ext.key);
+        assert_eq!(e.tts.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(external_calls(&e), 1);
+        // Each voice finds only its own clip; the other one is the fallback.
+        assert_eq!(
+            e.cache
+                .find("Ciao.", "x1", ContentLanguage::It)
+                .await
+                .unwrap(),
+            Some(ext.clone())
+        );
+        assert_eq!(
+            e.cache
+                .find("Ciao.", "x2", ContentLanguage::It)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(!e.cache.is_sample(&ext));
+        e.cache
+            .ensure(SAMPLE_TEXT, "x2", SAMPLE_LANGUAGE)
+            .await
+            .unwrap();
+        let sample = e
+            .cache
+            .find(SAMPLE_TEXT, "x2", SAMPLE_LANGUAGE)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(e.cache.is_sample(&sample));
+    }
+
+    #[tokio::test]
+    async fn the_cap_is_checked_before_the_call_and_counted_after_it() {
+        let e = env_external(10, false);
+        e.cache
+            .ensure("12345", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert_eq!(e.usage.0.lock().unwrap()["2026-11"], 5);
+        // Local speech is not counted.
+        e.cache
+            .ensure("Local text.", "a", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert_eq!(e.usage.0.lock().unwrap()["2026-11"], 5);
+
+        let err = e
+            .cache
+            .ensure("123456", "x1", ContentLanguage::It)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AudioError::CapReached), "{err:?}");
+        assert_eq!(external_calls(&e), 1, "no call past the cap");
+        assert!(!e.cache.cap_reached().await.unwrap());
+
+        // Exactly up to the cap is allowed.
+        e.cache
+            .ensure("abcde", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert!(e.cache.cap_reached().await.unwrap());
+
+        // A failed call is not counted; a clip already made costs nothing.
+        e.cache
+            .ensure("12345", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert_eq!(external_calls(&e), 2);
+
+        // The next UTC month starts from zero.
+        advance_clock(&e, time::Duration::days(20));
+        assert!(!e.cache.cap_reached().await.unwrap());
+        e.cache
+            .ensure("123456", "x1", ContentLanguage::It)
+            .await
+            .unwrap();
+        assert_eq!(e.usage.0.lock().unwrap()["2026-12"], 6);
+    }
+
+    fn advance_clock(e: &Env, by: time::Duration) {
+        *e.clock.0.lock().unwrap() += by;
+    }
+
+    #[tokio::test]
+    async fn a_failed_external_call_is_not_counted() {
+        let e = env_external(100, false);
+        set_external_failure(&e, FailMode::Rejects);
+        e.cache
+            .ensure("12345", "x1", ContentLanguage::It)
+            .await
+            .unwrap_err();
+        assert!(e.usage.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn external_samples_count_and_stop_quietly_at_the_cap() {
+        let e = env_external(1000, false);
+        e.preparer.prepare_samples().await.unwrap();
+        drain(&e).await;
+        assert_eq!(external_calls(&e), 2);
+        assert_eq!(
+            e.usage.0.lock().unwrap()["2026-11"],
+            2 * SAMPLE_TEXT.chars().count() as u64
+        );
+
+        let e = env_external(0, false);
+        e.preparer.prepare_samples().await.unwrap();
+        let mut steps = Vec::new();
+        loop {
+            let step = e.worker.step().await.unwrap();
+            if step == Step::Idle {
+                break;
+            }
+            steps.push(step);
+        }
+        // Two local samples made; the two external ones dropped, no back-off.
+        assert_eq!(
+            steps,
+            [
+                Step::Made,
+                Step::Made,
+                Step::Failed(BlockAudioState::Failed),
+                Step::Failed(BlockAudioState::Failed)
+            ]
+        );
+        assert_eq!(external_calls(&e), 0);
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_external_engine_fails_the_block_at_once_and_the_local_one_takes_it() {
+        let e = env_external(1000, true);
+        set_external_failure(&e, FailMode::Unavailable);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 2), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        let ext = e.preparer.states(lesson(1), "x1").await.unwrap();
+        assert_eq!(ext["a1"], BlockAudioState::Failed);
+        assert_eq!(
+            ext["a2"],
+            BlockAudioState::Queued,
+            "other blocks stay queued"
+        );
+        let local = e.preparer.states(lesson(1), "a").await.unwrap();
+        assert_eq!(local["a1"], BlockAudioState::Queued);
+
+        // The local block is ahead of the rest of the line, under its own key.
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+        assert_eq!(
+            *e.tts.spoken.lock().unwrap(),
+            [("a".to_owned(), "a1".to_owned())]
+        );
+        assert!(
+            e.cache
+                .find("a1", "a", ContentLanguage::It)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            e.cache
+                .find("a1", "x1", ContentLanguage::It)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // The second block does the same; nothing is ever released or retried.
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+        assert_eq!(e.worker.step().await.unwrap(), Step::Idle);
+        assert_eq!(external_calls(&e), 2);
+        assert!(
+            e.cache
+                .find("a2", "a", ContentLanguage::It)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reached_cap_falls_back_without_calling_the_engine() {
+        let e = env_external(0, true);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        assert_eq!(external_calls(&e), 0);
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+        assert!(
+            e.cache
+                .find("a1", "a", ContentLanguage::It)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_attempt_that_uses_the_last_try_falls_back() {
+        let e = env_external(1000, true);
+        set_external_failure(&e, FailMode::Rejects);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        for expected in [BlockAudioState::Queued, BlockAudioState::Queued] {
+            assert_eq!(e.worker.step().await.unwrap(), Step::Failed(expected));
+            assert!(e.preparer.states(lesson(1), "a").await.unwrap().is_empty());
+        }
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        assert_eq!(
+            e.preparer.states(lesson(1), "a").await.unwrap()["a1"],
+            BlockAudioState::Queued
+        );
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+    }
+
+    #[tokio::test]
+    async fn no_fallback_is_queued_when_the_local_clip_exists() {
+        let e = env_external(1000, true);
+        e.cache
+            .ensure("a1", "a", ContentLanguage::It)
+            .await
+            .unwrap();
+        set_external_failure(&e, FailMode::Unavailable);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        e.worker.step().await.unwrap();
+        assert!(e.preparer.states(lesson(1), "a").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_local_voice_keeps_the_backoff_even_with_an_external_engine() {
+        let e = env_external(1000, false);
+        *e.tts.fail.lock().unwrap() = FailMode::Unavailable;
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        assert_eq!(e.worker.step().await.unwrap(), Step::Unavailable);
+        assert_eq!(
+            e.preparer.states(lesson(1), "a").await.unwrap()["a1"],
+            BlockAudioState::Queued
+        );
     }
 }

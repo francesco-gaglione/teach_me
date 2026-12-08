@@ -7,6 +7,7 @@ pub mod chat;
 pub mod clock;
 pub mod crypto;
 pub mod documents;
+mod elevenlabs;
 pub mod event_hub;
 pub mod fsrs;
 pub mod fsrs_optimizer;
@@ -25,6 +26,7 @@ pub mod skills;
 pub mod sqlite;
 pub mod stt;
 pub mod tts;
+pub mod tts_usage;
 pub mod tutor_sessions;
 pub mod users;
 
@@ -57,6 +59,10 @@ pub use stt::{
     ElevenLabsSttBuildError, ElevenLabsSttConfig, ElevenLabsTranscriber, OpenAiSttBuildError,
     OpenAiSttConfig, OpenAiSttTranscriber,
 };
-pub use tts::{Qwen3TtsBuildError, Qwen3TtsConfig, Qwen3TtsSynthesizer, parse_voices};
+pub use tts::{
+    ElevenLabsSynthesizer, ElevenLabsTtsBuildError, ElevenLabsTtsConfig, Qwen3TtsBuildError,
+    Qwen3TtsConfig, Qwen3TtsSynthesizer, VOICE_PREFIX, parse_voices,
+};
+pub use tts_usage::SqliteTtsUsage;
 pub use tutor_sessions::SqliteTutorSessionRepository;
 pub use users::{SqliteSessionRepository, SqliteUserRepository};

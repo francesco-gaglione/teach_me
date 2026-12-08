@@ -38,10 +38,19 @@ data class AudioManifest(
     val hasPending: Boolean get() = blocks.any { it.status == AudioStatus.Pending }
 }
 
+/** One entry of `engines` (audio.md section 4.1). [external] is true when the lesson text leaves the home server. */
+data class TtsEngine(
+    val id: String,
+    val external: Boolean,
+    val defaultVoice: String?,
+)
+
+/** [engine] is the id of the engine the voice belongs to; a server that does not say implies [LocalEngineId]. */
 data class TtsVoice(
     val id: String,
     val label: String,
     val sampleUrl: String?,
+    val engine: String = LocalEngineId,
 )
 
 /** `GET /tts/voices`. [available] false means the feature is off: the app hides every listening control. */
@@ -49,6 +58,8 @@ data class TtsVoices(
     val available: Boolean,
     val defaultVoice: String?,
     val voices: List<TtsVoice>,
+    /** The configured engines, the local one first. Empty means a single local engine (older servers). */
+    val engines: List<TtsEngine> = emptyList(),
 )
 
 /** Audio of lessons (docs/contracts/audio.md). No cache: every call goes out. */
