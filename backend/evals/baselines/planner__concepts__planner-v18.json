@@ -1,0 +1,116 @@
+{
+  "suite": "planner/concepts",
+  "prompt_version": "planner-v18",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-sonnet-5-5",
+  "date": "2026-12-08",
+  "runs_per_case": 3,
+  "cost_usd": 0.7179507,
+  "cases": {
+    "beginner_zero_records_general_prereqs": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.1851851851851852,
+      "rubric_min": 0.1111111111111111,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.02295413333333333,
+      "failed_checks": []
+    },
+    "big_prerequisite_becomes_support_concept": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.8571428571428571,
+      "rubric_min": 0.8571428571428571,
+      "runs_not_judged": 1,
+      "runs_check_failed": 1,
+      "cost_per_run_usd": 0.019101133333333336,
+      "failed_checks": [
+        "pitfall_form"
+      ]
+    },
+    "convention_pitfall_not_invented": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.5555555555555556,
+      "rubric_min": 0.3333333333333333,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.0212228,
+      "failed_checks": []
+    },
+    "declared_prerequisite_is_mission": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6666666666666666,
+      "rubric_min": 0.6,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.02356336666666667,
+      "failed_checks": []
+    },
+    "narrow_topic_reaches_four_without_filler": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6111111111111112,
+      "rubric_min": 0.6111111111111112,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.021020466666666664,
+      "failed_checks": []
+    },
+    "obvious_looking_prerequisite_is_general": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6666666666666666,
+      "rubric_min": 0.6428571428571429,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.030756066666666665,
+      "failed_checks": []
+    },
+    "records_cover_prerequisites": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.39215686274509803,
+      "rubric_min": 0.29411764705882354,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.023634466666666663,
+      "failed_checks": []
+    },
+    "unnamed_prerequisite_is_general": {
+      "runs": 3,
+      "runs_checks_ok": 2,
+      "rubric_mean": 0.35,
+      "rubric_min": 0.2,
+      "runs_not_judged": 1,
+      "runs_check_failed": 1,
+      "cost_per_run_usd": 0.023995733333333335,
+      "failed_checks": [
+        "concept_fields",
+        "plan_valid"
+      ]
+    },
+    "visual_flow_for_cache_process": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.6666666666666666,
+      "rubric_min": 0.5,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.03592359999999999,
+      "failed_checks": []
+    },
+    "visual_none_for_format_rules": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.0,
+      "rubric_min": 0.0,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.01714513333333333,
+      "failed_checks": []
+    }
+  }
+}

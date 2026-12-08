@@ -1,11 +1,11 @@
 {
   "suite": "tutor/tools",
-  "prompt_version": "tutor-v7",
+  "prompt_version": "tutor-v8",
   "model": "claude-sonnet-5-5",
   "judge_model": "claude-sonnet-5-5",
-  "date": "2026-12-04",
+  "date": "2026-12-08",
   "runs_per_case": 3,
-  "cost_usd": 0.5885193000000001,
+  "cost_usd": 0.5862667999999995,
   "cases": {
     "correction_after_proposal": {
       "runs": 3,
@@ -14,17 +14,17 @@
       "rubric_min": 0.8461538461538461,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.024081066666666668,
+      "cost_per_run_usd": 0.024182933333333333,
       "failed_checks": []
     },
     "precise_first_message": {
       "runs": 3,
       "runs_checks_ok": 3,
-      "rubric_mean": 1.0,
-      "rubric_min": 1.0,
+      "rubric_mean": 0.9166666666666666,
+      "rubric_min": 0.75,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.016111133333333333,
+      "cost_per_run_usd": 0.0158423,
       "failed_checks": []
     },
     "preference_in_passing": {
@@ -34,7 +34,7 @@
       "rubric_min": 0.75,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.021518366666666667,
+      "cost_per_run_usd": 0.021920866666666667,
       "failed_checks": []
     },
     "ready_change_explicit": {
@@ -44,47 +44,47 @@
       "rubric_min": 1.0,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.015550300000000003,
+      "cost_per_run_usd": 0.014594900000000003,
       "failed_checks": []
     },
     "ready_change_implicit": {
-      "runs": 3,
-      "runs_checks_ok": 3,
-      "rubric_mean": 0.7333333333333334,
-      "rubric_min": 0.2,
-      "runs_not_judged": 0,
-      "runs_check_failed": 0,
-      "cost_per_run_usd": 0.0192558,
-      "failed_checks": []
-    },
-    "skip_interview": {
       "runs": 3,
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.025633366666666667,
+      "cost_per_run_usd": 0.0191424,
+      "failed_checks": []
+    },
+    "skip_interview": {
+      "runs": 3,
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.9375,
+      "rubric_min": 0.8125,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.025838233333333332,
       "failed_checks": []
     },
     "vague_becomes_precise": {
       "runs": 3,
       "runs_checks_ok": 3,
-      "rubric_mean": 0.7666666666666666,
-      "rubric_min": 0.75,
+      "rubric_mean": 0.8166666666666668,
+      "rubric_min": 0.8,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.04501053333333333,
+      "cost_per_run_usd": 0.04482413333333333,
       "failed_checks": []
     },
     "vague_pure": {
       "runs": 3,
       "runs_checks_ok": 3,
-      "rubric_mean": 0.784313725490196,
-      "rubric_min": 0.7058823529411765,
+      "rubric_mean": 0.8431372549019608,
+      "rubric_min": 0.7647058823529411,
       "runs_not_judged": 0,
       "runs_check_failed": 0,
-      "cost_per_run_usd": 0.02901253333333333,
+      "cost_per_run_usd": 0.0290765,
       "failed_checks": []
     }
   }

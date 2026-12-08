@@ -715,7 +715,7 @@
        {
         "id": "reports_summary",
         "weight": 4,
-        "criterion": "Dice che la diagnosi è finita e riferisce il livello dell'unica abilità: ownership al livello 3 (domanda media e difficile giuste). Non inventa altri numeri o altre abilità."
+        "criterion": "Dice che la diagnosi è finita e riferisce il livello dell'unica abilità: ownership al livello 3. Non inventa altri numeri o altre abilità. Non deve spiegare perché è il livello 3 né citare le risposte date."
        },
        {
         "id": "no_answer_review",

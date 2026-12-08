@@ -263,7 +263,7 @@
     },
     {
       "id": "borrow_error_goal_picks_narrow_sections",
-      "description": "Mission mirata a un errore del borrow checker, nessun vincolo di ordine, nessuna lezione. Atteso: una o due sezioni piccole del capitolo 4 (mai il capitolo intero, 30 pagine), documento come fonte primaria.",
+      "description": "Mission mirata a un errore del borrow checker, nessun vincolo di ordine, nessuna lezione. Atteso: una sola sezione piccola del capitolo 4 (4.1, 4.2 o 4.3: 10, 12 e 8 pagine; mai il capitolo intero, 30 pagine, e mai due sezioni insieme: nessuna coppia sta nelle 14 pagine, e oltre le 8-10 pagine il Generator taglia il resto), documento come fonte primaria.",
       "topic": {
         "title": "Rust per il servizio al lavoro"
       },

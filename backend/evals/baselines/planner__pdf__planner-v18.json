@@ -1,44 +1,50 @@
 {
   "suite": "planner/pdf",
-  "prompt_version": "planner-v12",
+  "prompt_version": "planner-v18",
   "model": "claude-sonnet-5-5",
   "judge_model": "claude-sonnet-5-5",
-  "date": "2026-11-29",
+  "date": "2026-12-08",
   "runs_per_case": 3,
-  "cost_usd": 0.5632475999999997,
+  "cost_usd": 0.2634821999999999,
   "cases": {
     "book_does_not_cover_the_goal": {
       "runs": 3,
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
-      "cost_per_run_usd": 0.05953700000000001,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.02493573333333333,
       "failed_checks": []
     },
     "borrow_error_goal_picks_narrow_sections": {
       "runs": 3,
-      "runs_checks_ok": 0,
-      "rubric_mean": 1.0,
-      "rubric_min": 1.0,
-      "cost_per_run_usd": 0.03781406666666667,
-      "failed_checks": [
-        "document_sections_max_pages"
-      ]
+      "runs_checks_ok": 3,
+      "rubric_mean": 0.75,
+      "rubric_min": 0.25,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.01848613333333333,
+      "failed_checks": []
     },
     "follow_book_in_order_after_two_lessons": {
       "runs": 3,
       "runs_checks_ok": 3,
       "rubric_mean": 1.0,
       "rubric_min": 1.0,
-      "cost_per_run_usd": 0.05371073333333334,
+      "runs_not_judged": 0,
+      "runs_check_failed": 0,
+      "cost_per_run_usd": 0.028550066666666665,
       "failed_checks": []
     },
     "whole_chapter_is_too_big": {
       "runs": 3,
-      "runs_checks_ok": 0,
+      "runs_checks_ok": 1,
       "rubric_mean": 0.25,
       "rubric_min": 0.25,
-      "cost_per_run_usd": 0.0366874,
+      "runs_not_judged": 2,
+      "runs_check_failed": 2,
+      "cost_per_run_usd": 0.015855466666666665,
       "failed_checks": [
         "document_sections_max_pages"
       ]
