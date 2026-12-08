@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::anyhow;
 use application::structured::parse_object;
-use application::{PlanDocument, PlanFacts, validate_plan};
+use application::{PlanDocument, PlanFacts, PlanSection, validate_plan};
 use domain::JobKind;
 use domain::llm::LlmRole;
 use serde_json::{Map, Value, json};
@@ -320,7 +320,15 @@ impl World {
                 plan_documents.push(PlanDocument {
                     document_id,
                     resource_id,
-                    section_ids: sections.iter().map(|x| x.0.clone()).collect(),
+                    sections: sections
+                        .iter()
+                        .map(|x| PlanSection {
+                            id: x.0.clone(),
+                            level: u32::try_from(x.1).unwrap_or(u32::MAX),
+                            page_start: u32::try_from(x.2).unwrap_or(u32::MAX),
+                            page_end: u32::try_from(x.3).unwrap_or(u32::MAX),
+                        })
+                        .collect(),
                 });
             }
             docs.insert(

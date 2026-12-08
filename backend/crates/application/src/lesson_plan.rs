@@ -32,6 +32,12 @@ const MAX_GLOSSARY: usize = 12;
 const TERM_KEY_MAX: usize = 40;
 /// Sections of uploaded documents a single lesson may be built on.
 pub const MAX_PLAN_SECTIONS: usize = 6;
+/// Distinct pages of document text a single lesson may be built on. The
+/// Generator receives about 24,000 characters of section text, roughly 8-10
+/// dense pages, and drops the rest; 14 is the same tolerance as the evals check
+/// `document_sections_max_pages`. A plan with a single section is exempt (see
+/// `check_page_budget`) because one section may be longer than this.
+pub const MAX_PLAN_PAGES: usize = 14;
 
 /// What exists in the Topic, to check the plan's references against.
 pub struct PlanFacts<'a> {
@@ -52,7 +58,16 @@ pub struct PlanDocument {
     pub document_id: Uuid,
     /// Its `Resource`: the lesson must list it among its sources to cite it.
     pub resource_id: Uuid,
-    pub section_ids: HashSet<String>,
+    pub sections: Vec<PlanSection>,
+}
+
+/// A section of a ready document: what the page budget needs to know.
+#[derive(Debug, Clone)]
+pub struct PlanSection {
+    pub id: String,
+    pub level: u32,
+    pub page_start: u32,
+    pub page_end: u32,
 }
 
 /// A plan that passed the checks, with the parts the next steps need.
@@ -529,6 +544,7 @@ fn check_document_sections(
 ) -> Vec<(Uuid, Vec<String>)> {
     let mut out: Vec<(Uuid, Vec<String>)> = Vec::new();
     let mut total = 0;
+    let mut accepted: Vec<(&PlanDocument, &PlanSection)> = Vec::new();
     for (i, entry) in raw.iter().enumerate() {
         let raw_id = text(entry, "document_id");
         let Some(doc) =
@@ -560,17 +576,20 @@ fn check_document_sections(
         }
         let mut chosen: Vec<String> = Vec::new();
         for (j, id) in ids.iter().enumerate() {
-            if !doc.section_ids.contains(*id) {
+            let Some(section) = doc.sections.iter().find(|s| s.id == *id) else {
                 errors.push(format!(
                     "document_sections[{i}].section_ids[{j}] '{}' non è una sezione del documento.",
                     id.chars().take(40).collect::<String>()
                 ));
-            } else if chosen.iter().any(|c| c == id) {
+                continue;
+            };
+            if chosen.iter().any(|c| c == id) {
                 errors.push(format!(
                     "document_sections[{i}].section_ids[{j}] è ripetuta."
                 ));
             } else {
                 chosen.push((*id).to_owned());
+                accepted.push((doc, section));
             }
         }
         total += chosen.len();
@@ -581,7 +600,32 @@ fn check_document_sections(
             "document_sections indica {total} sezioni: al massimo {MAX_PLAN_SECTIONS} per lezione."
         ));
     }
+    check_page_budget(&accepted, errors);
     out
+}
+
+/// The chosen sections must fit what the Generator can read. Pages are counted
+/// once per document even when two sections share them. Exception: a plan with
+/// a single leaf section passes whatever its length, so the rule is always
+/// satisfiable (a section can span up to 30 pages) and a plan that still fails
+/// after the one repair does not end the job.
+fn check_page_budget(accepted: &[(&PlanDocument, &PlanSection)], errors: &mut Vec<String>) {
+    let mut pages: HashSet<(Uuid, u32)> = HashSet::new();
+    for (doc, s) in accepted {
+        pages.extend((s.page_start..=s.page_end).map(|p| (doc.document_id, p)));
+    }
+    if pages.len() <= MAX_PLAN_PAGES {
+        return;
+    }
+    // One section is the least a plan can choose: it always passes, or a
+    // long section with no fitting subsection could never be planned.
+    if accepted.len() == 1 {
+        return;
+    }
+    errors.push(format!(
+        "document_sections copre {} pagine: al massimo {MAX_PLAN_PAGES} per lezione (il Generator riceve circa 24.000 caratteri e taglia il resto). Tieni solo la sezione più vicina all'obiettivo, o una sua sottosezione.",
+        pages.len()
+    ));
 }
 
 #[cfg(test)]
@@ -673,10 +717,122 @@ mod tests {
                 documents: &[PlanDocument {
                     document_id: Uuid::from_u128(DOCUMENT),
                     resource_id: Uuid::from_u128(RESOURCE_2),
-                    section_ids: ["s1", "s2", "s3"].map(str::to_owned).into(),
+                    sections: ["s1", "s2", "s3"]
+                        .iter()
+                        .zip(1..)
+                        .map(|(id, p)| sec(id, 1, p, p))
+                        .collect(),
                 }],
             },
         )
+    }
+
+    fn sec(id: &str, level: u32, page_start: u32, page_end: u32) -> PlanSection {
+        PlanSection {
+            id: id.to_owned(),
+            level,
+            page_start,
+            page_end,
+        }
+    }
+
+    /// Validates a plan that chooses `chosen` = (document number, section ids)
+    /// from `docs` = (document number, sections).
+    fn check_pages(
+        docs: Vec<(u128, Vec<PlanSection>)>,
+        chosen: &[(u128, &[&str])],
+    ) -> Result<ValidPlan, Vec<String>> {
+        let mut p = plan();
+        p["document_sections"] = chosen
+            .iter()
+            .map(|(d, ids)| json!({"document_id": Uuid::from_u128(*d).to_string(), "section_ids": ids}))
+            .collect();
+        let documents: Vec<PlanDocument> = docs
+            .into_iter()
+            .map(|(d, sections)| PlanDocument {
+                document_id: Uuid::from_u128(d),
+                resource_id: Uuid::from_u128(RESOURCE_2),
+                sections,
+            })
+            .collect();
+        validate_plan(
+            &p.to_string(),
+            None,
+            &PlanFacts {
+                resource_ids: &[RESOURCE, RESOURCE_2].map(Uuid::from_u128).into(),
+                lesson_ids: &[Uuid::from_u128(0x77)].into(),
+                active_record_numbers: &[1].into(),
+                glossary_keys: &["move".to_owned()].into(),
+                skill_keys: None,
+                documents: &documents,
+            },
+        )
+    }
+
+    fn assert_over_pages(r: Result<ValidPlan, Vec<String>>, pages: usize) {
+        let errors = r.unwrap_err();
+        let want = format!("copre {pages} pagine: al massimo {MAX_PLAN_PAGES}");
+        assert!(errors.iter().any(|e| e.contains(&want)), "{errors:?}");
+    }
+
+    #[test]
+    fn plan_pages_exactly_at_the_cap_pass() {
+        let docs = vec![(DOCUMENT, vec![sec("s1", 1, 1, 7), sec("s2", 1, 8, 14)])];
+        assert!(check_pages(docs, &[(DOCUMENT, &["s1", "s2"])]).is_ok());
+    }
+
+    #[test]
+    fn plan_pages_over_the_cap_are_rejected_with_the_total() {
+        let docs = vec![(DOCUMENT, vec![sec("s1", 1, 1, 7), sec("s2", 1, 8, 15)])];
+        assert_over_pages(check_pages(docs, &[(DOCUMENT, &["s1", "s2"])]), 15);
+    }
+
+    #[test]
+    fn shared_pages_are_counted_once() {
+        // 1-10 and 8-14 overlap on 8-10: 14 distinct pages, not 17.
+        let docs = vec![(DOCUMENT, vec![sec("s1", 1, 1, 10), sec("s2", 1, 8, 14)])];
+        assert!(check_pages(docs, &[(DOCUMENT, &["s1", "s2"])]).is_ok());
+    }
+
+    #[test]
+    fn pages_of_different_documents_are_summed() {
+        // The same page numbers in two documents are different pages.
+        let docs = vec![
+            (DOCUMENT, vec![sec("s1", 1, 1, 8)]),
+            (DOCUMENT + 1, vec![sec("s1", 1, 1, 8)]),
+        ];
+        assert_over_pages(
+            check_pages(docs, &[(DOCUMENT, &["s1"]), (DOCUMENT + 1, &["s1"])]),
+            16,
+        );
+    }
+
+    #[test]
+    fn a_single_section_over_the_cap_passes() {
+        // Even with subsections: a 20-page chapter whose only subsection is a
+        // 3-page summary must stay plannable.
+        let docs = vec![(
+            DOCUMENT,
+            vec![
+                sec("s1", 1, 1, 20),
+                sec("s2", 2, 18, 20),
+                sec("s3", 1, 21, 50),
+            ],
+        )];
+        assert!(check_pages(docs.clone(), &[(DOCUMENT, &["s1"])]).is_ok());
+        assert!(check_pages(docs, &[(DOCUMENT, &["s3"])]).is_ok());
+    }
+
+    #[test]
+    fn a_section_and_its_subsection_over_the_cap_are_rejected() {
+        let docs = vec![(DOCUMENT, vec![sec("s1", 1, 1, 20), sec("s2", 2, 18, 20)])];
+        assert_over_pages(check_pages(docs, &[(DOCUMENT, &["s1", "s2"])]), 20);
+    }
+
+    #[test]
+    fn empty_page_ranges_do_not_panic() {
+        let docs = vec![(DOCUMENT, vec![sec("s1", 0, 0, 0), sec("s2", 1, 5, 2)])];
+        assert!(check_pages(docs, &[(DOCUMENT, &["s1", "s2"])]).is_ok());
     }
 
     #[test]
@@ -1039,7 +1195,11 @@ mod tests {
                 documents: &[PlanDocument {
                     document_id: Uuid::from_u128(DOCUMENT),
                     resource_id: Uuid::from_u128(RESOURCE_2),
-                    section_ids: facts_sections,
+                    sections: facts_sections
+                        .iter()
+                        .zip(1..)
+                        .map(|(id, p)| sec(id, 1, p, p))
+                        .collect(),
                 }],
             },
         )
