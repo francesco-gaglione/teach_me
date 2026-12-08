@@ -29,6 +29,9 @@ pub trait SpeechSynthesizer: Send + Sync {
     fn default_voice(&self) -> String;
     /// Replaces the voices on offer. Engines with a fixed list ignore it.
     fn set_voices(&self, _voices: Vec<Voice>) {}
+    /// Drops one voice from the list until the next [`Self::set_voices`]
+    /// (the engine refused it). Engines with a fixed list ignore it.
+    fn remove_voice(&self, _voice: &str) {}
     /// Whether the engine answers right now (a cheap probe, for readiness).
     /// Adapters without a way to ask assume it does.
     async fn is_up(&self) -> bool {

@@ -47,6 +47,10 @@ pub enum SpeechError {
     /// (rejected text, audio in an unexpected format).
     #[error("speech synthesis failed: {0}")]
     Failed(String),
+    /// The engine refuses this voice for this account (e.g. a library voice
+    /// on a free plan, HTTP 402) while others work: the voice should go.
+    #[error("voice not allowed: {0}")]
+    VoiceNotAllowed(String),
 }
 
 /// The UTC calendar month of `at` as `YYYY-MM`: the key of the monthly

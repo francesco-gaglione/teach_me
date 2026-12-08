@@ -96,6 +96,7 @@ impl AudioError {
             Self::Speech(SpeechError::UnknownVoice) => "unknown voice".to_owned(),
             Self::Speech(SpeechError::Unavailable(_)) => "speech engine unavailable".to_owned(),
             Self::Speech(SpeechError::Failed(_)) => "speech synthesis failed".to_owned(),
+            Self::Speech(SpeechError::VoiceNotAllowed(_)) => "voice not allowed".to_owned(),
             Self::CapReached => "monthly character cap reached".to_owned(),
             other => other.to_string(),
         }
@@ -234,6 +235,14 @@ impl ClipCache {
         if let Some(e) = &self.external {
             e.synthesizer.set_voices(voices);
             self.external_list_loaded.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Drops `voice` from the external list until the next refresh (the engine
+    /// refused it with a 402). No-op without an external engine.
+    pub fn remove_external_voice(&self, voice: &str) {
+        if let Some(e) = &self.external {
+            e.synthesizer.remove_voice(voice);
         }
     }
 
@@ -606,6 +615,7 @@ pub(crate) mod tests {
         Unavailable,
         Rejects,
         UnknownVoice,
+        NotAllowed,
     }
 
     pub(crate) struct FakeTts {
@@ -664,6 +674,10 @@ pub(crate) mod tests {
         fn set_voices(&self, voices: Vec<Voice>) {
             *self.voices.lock().unwrap() = voices.into();
         }
+        fn remove_voice(&self, voice: &str) {
+            let mut g = self.voices.lock().unwrap();
+            *g = g.iter().filter(|v| v.id != voice).cloned().collect();
+        }
         async fn synthesize(
             &self,
             text: &str,
@@ -681,6 +695,7 @@ pub(crate) mod tests {
                 FailMode::Unavailable => return Err(SpeechError::Unavailable("down".into())),
                 FailMode::Rejects => return Err(SpeechError::Failed("no".into())),
                 FailMode::UnknownVoice => return Err(SpeechError::UnknownVoice),
+                FailMode::NotAllowed => return Err(SpeechError::VoiceNotAllowed("402".into())),
             }
             Ok(SynthesizedClip {
                 audio: format!("{voice}:{text}").into_bytes(),

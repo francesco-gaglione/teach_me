@@ -1,6 +1,6 @@
 # Contratto: lettura ad alta voce
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.2.2** (2026-12-08: voci ElevenLabs lette dall'API di ElevenLabs e motore elencato solo mentre ha voci, §1, §4.1, §4.2); v1.2.1 (2026-12-08: ripiego ElevenLabs su 401 e 402 subito, stato `pending` durante il ripiego locale, §1, §3); v1.2 (2026-12-08: motore ElevenLabs opzionale, ADR 0025, §1, §3, §4.1, §4.2); v1 (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.2.2** (2026-12-08: voci ElevenLabs lette dall'API di ElevenLabs e motore elencato solo mentre ha voci, §1, §4.1, §4.2; voce ElevenLabs che risponde 402 tolta dall'elenco fino al prossimo aggiornamento, §4.1); v1.2.1 (2026-12-08: ripiego ElevenLabs su 401 e 402 subito, stato `pending` durante il ripiego locale, §1, §3); v1.2 (2026-12-08: motore ElevenLabs opzionale, ADR 0025, §1, §3, §4.1, §4.2); v1 (2026-11-13); v1.1 (2026-11-15: pulizia delle clip, §1 e §5, nessun cambio di forma); v1.1, nota del 2026-11-16: tempi del modello 1.7B in §1, nessun cambio di forma. Design: ADR 0013.
 > Valgono `api-conventions.md`, `sdui.md`, `lessons.md`, `users.md`. I path omettono il prefisso `/api/v1`.
 
 ## 1. Concetti
@@ -93,6 +93,7 @@ Il manifest **non mette in coda niente**: lo fa l'apertura della lezione (§1). 
 - `default_voice` (in alto): la voce predefinita del server, quella del motore indicato da `TEACH_ME_TTS_PROVIDER` (ADR 0025 §3), per chi non ne ha scelta una. Il significato non cambia.
 - `sample_url`: clip di una frase di prova fissa letta da quella voce, o `null` se non è ancora pronta (il backend mette in coda i campioni mancanti all'avvio e dopo ogni aggiornamento dell'elenco ElevenLabs, dopo il lavoro delle lezioni). Il campione di una voce ElevenLabs conta nel tetto mensile (ADR 0025 §5).
 - `GET /tts/voices` non aspetta mai ElevenLabs: risponde con l'elenco in memoria. Finché l'elenco ElevenLabs non è stato letto, le sue voci non compaiono in `voices` né in `engines`.
+- Una voce ElevenLabs la cui richiesta di lettura risponde `402` (per esempio una voce della Voice Library con piano gratuito) viene tolta dall'elenco fino al prossimo aggiornamento, così l'app non mostra mai una voce che non può parlare. Una lezione con un blocco in quella voce ricade sulla voce locale predefinita, come prima (ADR 0025 §3, §4).
 - Con la funzione spenta: `available: false`, `default_voice: null`, `voices: []`, `engines: []`.
 
 ### 4.2 Voce dell'utente

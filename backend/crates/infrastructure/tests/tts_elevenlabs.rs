@@ -202,7 +202,7 @@ async fn an_unlisted_voice_never_reaches_the_engine() {
 
 #[tokio::test]
 async fn rate_limits_and_server_errors_are_unavailable() {
-    for status in [401u16, 402, 429, 500, 502, 503] {
+    for status in [401u16, 429, 500, 502, 503] {
         let fake = fake_engine(status, "application/json", b"{}".to_vec()).await;
         let err = synthesizer(&fake.base_url)
             .synthesize("t", "elevenlabs.VoiceAaa111", ContentLanguage::It)
@@ -213,6 +213,21 @@ async fn rate_limits_and_server_errors_are_unavailable() {
             "{status}: {err:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_402_refuses_the_voice_and_remove_voice_drops_only_it() {
+    let fake = fake_engine(402, "application/json", b"{}".to_vec()).await;
+    let s = synthesizer(&fake.base_url);
+    let err = s
+        .synthesize("t", "elevenlabs.VoiceAaa111", ContentLanguage::It)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SpeechError::VoiceNotAllowed(_)), "{err:?}");
+    let before = s.voices().len();
+    s.remove_voice("elevenlabs.VoiceAaa111");
+    assert_eq!(s.voices().len(), before - 1);
+    assert!(s.voices().iter().all(|v| v.id != "elevenlabs.VoiceAaa111"));
 }
 
 #[tokio::test]

@@ -266,6 +266,12 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
         *self.voices.write().unwrap_or_else(PoisonError::into_inner) = kept;
     }
 
+    fn remove_voice(&self, voice: &str) {
+        let mut guard = self.voices.write().unwrap_or_else(PoisonError::into_inner);
+        let kept: Arc<[Voice]> = guard.iter().filter(|v| v.id != voice).cloned().collect();
+        *guard = kept;
+    }
+
     async fn is_up(&self) -> bool {
         self.http
             .get(&self.models_url)
@@ -324,15 +330,17 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
                 "tts call refused"
             );
             let message = format!("HTTP {status}");
-            // 401 (bad key) and 402 (quota used up) hit the whole account:
-            // every block would fail, so the worker must fall back at once.
-            return Err(
-                if matches!(status.as_u16(), 401 | 402 | 429) || status.is_server_error() {
-                    SpeechError::Unavailable(message)
-                } else {
-                    SpeechError::Failed(message)
-                },
-            );
+            // 402 is the plan refusing this voice (Voice Library voices on a
+            // free plan): only that voice is removed, the block falls back.
+            // 401 (bad key) and 429/5xx hit the whole account: every block
+            // would fail, so the worker must fall back at once.
+            return Err(if status.as_u16() == 402 {
+                SpeechError::VoiceNotAllowed(message)
+            } else if matches!(status.as_u16(), 401 | 429) || status.is_server_error() {
+                SpeechError::Unavailable(message)
+            } else {
+                SpeechError::Failed(message)
+            });
         }
         let bytes = response.bytes().await.map_err(|e| transport(&e))?;
         if bytes.len() % 2 != 0 {

@@ -280,6 +280,13 @@ impl AudioWorker {
             }
             Err(e) => {
                 let external = self.cache.is_external_voice(voice);
+                let not_allowed =
+                    external && matches!(e, AudioError::Speech(SpeechError::VoiceNotAllowed(_)));
+                if not_allowed {
+                    // The plan refuses this voice: it leaves the list until
+                    // the next refresh; the block falls back below.
+                    self.cache.remove_external_voice(voice);
+                }
                 // A refresh dropped the voice between the check above and the
                 // engine's own lookup.
                 if matches!(e, AudioError::Speech(SpeechError::UnknownVoice))
@@ -300,7 +307,10 @@ impl AudioWorker {
                 let at_once = external
                     && matches!(
                         e,
-                        AudioError::CapReached | AudioError::Speech(SpeechError::Unavailable(_))
+                        AudioError::CapReached
+                            | AudioError::Speech(
+                                SpeechError::Unavailable(_) | SpeechError::VoiceNotAllowed(_)
+                            )
                     );
                 let max_attempts = if at_once {
                     1
@@ -399,10 +409,16 @@ impl AudioWorker {
             // An external sample that cannot be made is dropped, with no
             // back-off loop (the next start tries again); no fallback: a
             // sample is about that one voice.
-            Err(e @ (AudioError::CapReached | AudioError::Speech(SpeechError::Unavailable(_))))
-                if external =>
-            {
+            Err(
+                e @ (AudioError::CapReached
+                | AudioError::Speech(
+                    SpeechError::Unavailable(_) | SpeechError::VoiceNotAllowed(_),
+                )),
+            ) if external => {
                 tracing::warn!(voice = %task.voice, error = %e.log_kind(), "voice sample not made");
+                if matches!(e, AudioError::Speech(SpeechError::VoiceNotAllowed(_))) {
+                    self.cache.remove_external_voice(&task.voice);
+                }
                 Ok(Step::Failed(BlockAudioState::Failed))
             }
             Err(
@@ -1541,6 +1557,87 @@ pub(crate) mod tests {
         set_external_failure(&e, FailMode::Never);
         assert_eq!(e.worker.step().await.unwrap(), Step::Made);
         assert_eq!(e.tts.spoken.lock().unwrap().len(), 1);
+    }
+
+    fn external_ids(e: &Env) -> Vec<String> {
+        e.cache
+            .voices()
+            .into_iter()
+            .filter(|v| v.id.starts_with('x'))
+            .map(|v| v.id)
+            .collect()
+    }
+
+    fn listed_external() -> Vec<domain::Voice> {
+        ["x1", "x2"]
+            .map(|id| domain::Voice {
+                id: id.into(),
+                label: id.to_uppercase(),
+            })
+            .into()
+    }
+
+    #[tokio::test]
+    async fn a_402_on_a_sample_removes_the_voice_until_the_next_refresh() {
+        let e = env_external(1000, false);
+        e.preparer.prepare_samples().await.unwrap();
+        set_external_failure(&e, FailMode::NotAllowed);
+        let mut steps = Vec::new();
+        loop {
+            let step = e.worker.step().await.unwrap();
+            if step == Step::Idle {
+                break;
+            }
+            steps.push(step);
+        }
+        assert_eq!(external_calls(&e), 2, "one try per voice, no retry");
+        assert_eq!(external_ids(&e), Vec::<String>::new());
+        assert_eq!(e.cache.default_voice(), "a", "default recomputed");
+        assert_eq!(e.cache.engine_of("x1"), None);
+
+        set_external_failure(&e, FailMode::Never);
+        e.preparer
+            .set_external_voices(listed_external())
+            .await
+            .unwrap();
+        assert_eq!(external_ids(&e), ["x1", "x2"]);
+    }
+
+    #[tokio::test]
+    async fn a_402_on_a_block_removes_the_voice_and_the_local_voice_takes_the_block() {
+        let e = env_external(1000, true);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        set_external_failure(&e, FailMode::NotAllowed);
+        assert_eq!(
+            e.worker.step().await.unwrap(),
+            Step::Failed(BlockAudioState::Failed)
+        );
+        assert_eq!(external_ids(&e), ["x2"]);
+        assert_eq!(e.worker.step().await.unwrap(), Step::Made);
+        assert_eq!(
+            *e.tts.spoken.lock().unwrap(),
+            [("a".to_owned(), "a1".to_owned())]
+        );
+        e.preparer
+            .set_external_voices(listed_external())
+            .await
+            .unwrap();
+        assert_eq!(external_ids(&e), ["x1", "x2"]);
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_engine_does_not_remove_the_voice() {
+        let e = env_external(1000, true);
+        e.preparer
+            .prepare(USER, lesson(1), &doc("a", 1), ContentLanguage::It, false)
+            .await
+            .unwrap();
+        set_external_failure(&e, FailMode::Unavailable);
+        e.worker.step().await.unwrap();
+        assert_eq!(external_ids(&e), ["x1", "x2"]);
     }
 
     #[tokio::test]
