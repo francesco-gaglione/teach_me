@@ -68,7 +68,8 @@ class DefaultSttRepository
         override suspend fun transcribe(
             wav: ByteArray,
             language: String?,
-        ): ApiResult<SttTranscript> = api.transcribe(wav, language)
+            engine: String?,
+        ): ApiResult<SttTranscript> = api.transcribe(wav, language, engine)
     }
 
 /** Dictation settings in the device `settings` DataStore (not per user, like the reading speed). */
@@ -78,6 +79,7 @@ class DataStoreDictationPreferences(
     override val enabled: Flow<Boolean> = store.data.map { it[KEY_ENABLED] ?: true }.distinctUntilChanged()
     override val language: Flow<DictationLanguage> =
         store.data.map { DictationLanguage.fromCode(it[KEY_LANGUAGE]) }.distinctUntilChanged()
+    override val engine: Flow<String?> = store.data.map { it[KEY_ENGINE] }.distinctUntilChanged()
     override val introSeen: Flow<Boolean> = store.data.map { it[KEY_INTRO_SEEN] ?: false }.distinctUntilChanged()
 
     override val permissionRequested: Flow<Boolean> =
@@ -94,6 +96,10 @@ class DataStoreDictationPreferences(
         }
     }
 
+    override suspend fun setEngine(id: String?) {
+        store.edit { prefs -> if (id == null) prefs.remove(KEY_ENGINE) else prefs[KEY_ENGINE] = id }
+    }
+
     override suspend fun setIntroSeen() {
         store.edit { it[KEY_INTRO_SEEN] = true }
     }
@@ -105,6 +111,7 @@ class DataStoreDictationPreferences(
     private companion object {
         val KEY_ENABLED = booleanPreferencesKey("dictation_enabled")
         val KEY_LANGUAGE = stringPreferencesKey("dictation_language")
+        val KEY_ENGINE = stringPreferencesKey("dictation_engine")
         val KEY_INTRO_SEEN = booleanPreferencesKey("dictation_intro_seen")
         val KEY_PERMISSION_REQUESTED = booleanPreferencesKey("dictation_permission_requested")
     }

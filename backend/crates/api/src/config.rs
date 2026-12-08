@@ -8,11 +8,12 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use domain::SttEngineId;
 use domain::llm::LlmRole;
 use infrastructure::anthropic::{OPENROUTER_BASE_URL, openrouter_model_id};
 use infrastructure::{
-    AnthropicConfig, ApiAuth, OpenAiSttConfig, Qwen3TtsConfig, RoleModel, Secret, ServerKey,
-    ServerKeyError, parse_voices,
+    AnthropicConfig, ApiAuth, ElevenLabsSttConfig, OpenAiSttConfig, Qwen3TtsConfig, RoleModel,
+    Secret, ServerKey, ServerKeyError, parse_voices,
 };
 use serde::Deserialize;
 
@@ -105,6 +106,11 @@ pub struct Config {
     pub tts: Option<Qwen3TtsConfig>,
     /// The dictation engine; `None` (no `TEACH_ME_STT_URL`) turns dictation off.
     pub stt: Option<OpenAiSttConfig>,
+    /// The `ElevenLabs` dictation engine; `None` (no `TEACH_ME_ELEVENLABS_API_KEY`)
+    /// leaves it unconfigured. The key inside is a `Secret`: it never prints.
+    pub elevenlabs_stt: Option<ElevenLabsSttConfig>,
+    /// `TEACH_ME_STT_PROVIDER`: the engine used when a request names none.
+    pub stt_provider: SttEngineId,
 }
 
 /// Models and provider settings (ADR 0004).
@@ -301,6 +307,8 @@ impl Config {
                 .map_or_else(|| PathBuf::from(DEFAULT_AUDIO_DIR), PathBuf::from),
             tts: merge_tts(&var)?,
             stt: merge_stt(&var)?,
+            elevenlabs_stt: merge_elevenlabs_stt(&var)?,
+            stt_provider: merge_stt_provider(&var)?,
         })
     }
 }
@@ -358,6 +366,48 @@ fn merge_stt(
         .validate()
         .map_err(|e| invalid("TEACH_ME_STT_URL/TEACH_ME_STT_MODEL", e.to_string()))?;
     Ok(Some(config))
+}
+
+/// `TEACH_ME_ELEVENLABS_API_KEY` (unset or empty = not configured),
+/// `TEACH_ME_ELEVENLABS_STT_MODEL` and `TEACH_ME_ELEVENLABS_URL`.
+fn merge_elevenlabs_stt(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<ElevenLabsSttConfig>, ConfigError> {
+    // `Secret::new` trims and refuses a blank value.
+    let Some(key) = var("TEACH_ME_ELEVENLABS_API_KEY")
+        .as_deref()
+        .and_then(Secret::new)
+    else {
+        return Ok(None);
+    };
+    let mut config = ElevenLabsSttConfig::new(key);
+    if let Some(model) = var("TEACH_ME_ELEVENLABS_STT_MODEL") {
+        config.model = model;
+    }
+    if let Some(url) = var("TEACH_ME_ELEVENLABS_URL") {
+        config.base_url = url;
+    }
+    config.validate().map_err(|e| {
+        invalid(
+            "TEACH_ME_ELEVENLABS_STT_MODEL/TEACH_ME_ELEVENLABS_URL",
+            e.to_string(),
+        )
+    })?;
+    Ok(Some(config))
+}
+
+/// `TEACH_ME_STT_PROVIDER`: `local` (default) or `elevenlabs`. Whether the
+/// engine it names is configured is decided at wiring time, not here.
+fn merge_stt_provider(var: &impl Fn(&str) -> Option<String>) -> Result<SttEngineId, ConfigError> {
+    match var("TEACH_ME_STT_PROVIDER") {
+        None => Ok(SttEngineId::Local),
+        Some(v) => SttEngineId::parse(&v).ok_or_else(|| {
+            invalid(
+                "TEACH_ME_STT_PROVIDER",
+                format!("`{v}` is not one of: local, elevenlabs"),
+            )
+        }),
+    }
 }
 
 fn invalid(name: &'static str, reason: impl Into<String>) -> ConfigError {
@@ -853,6 +903,74 @@ mod tests {
             ("TEACH_ME_STT_URL", "not a url"),
         ];
         assert!(Config::load(None, env(&bad)).is_err());
+    }
+
+    #[test]
+    fn elevenlabs_is_off_without_a_key_and_has_defaults() {
+        let base = [("TEACH_ME_SECRET_KEY", KEY)];
+        let c = Config::load(None, env(&base)).unwrap();
+        assert!(c.elevenlabs_stt.is_none());
+        assert_eq!(c.stt_provider, SttEngineId::Local);
+
+        // An empty key is "off", not an error.
+        let empty = [
+            ("TEACH_ME_SECRET_KEY", KEY),
+            ("TEACH_ME_ELEVENLABS_API_KEY", ""),
+        ];
+        assert!(
+            Config::load(None, env(&empty))
+                .unwrap()
+                .elevenlabs_stt
+                .is_none()
+        );
+
+        let mut set = base.to_vec();
+        set.push(("TEACH_ME_ELEVENLABS_API_KEY", "xi-secret-value"));
+        let c = Config::load(None, env(&set)).unwrap();
+        let el = c.elevenlabs_stt.as_ref().unwrap();
+        assert_eq!(el.model, "scribe_v3");
+        assert_eq!(el.base_url, "https://api.elevenlabs.io");
+        assert_eq!(el.api_key.expose(), "xi-secret-value");
+        // The key never reaches a log line that prints the configuration.
+        assert!(!format!("{c:?}").contains("xi-secret-value"));
+
+        set.extend([
+            ("TEACH_ME_ELEVENLABS_STT_MODEL", "scribe_v2"),
+            (
+                "TEACH_ME_ELEVENLABS_URL",
+                "https://api.eu.residency.elevenlabs.io",
+            ),
+            ("TEACH_ME_STT_PROVIDER", "elevenlabs"),
+        ]);
+        let c = Config::load(None, env(&set)).unwrap();
+        let el = c.elevenlabs_stt.unwrap();
+        assert_eq!(el.model, "scribe_v2");
+        assert_eq!(el.base_url, "https://api.eu.residency.elevenlabs.io");
+        assert_eq!(c.stt_provider, SttEngineId::ElevenLabs);
+    }
+
+    #[test]
+    fn the_provider_may_name_an_engine_that_is_not_configured_but_not_a_stranger() {
+        // Starts: the wiring warns and picks the other engine.
+        let set = [
+            ("TEACH_ME_SECRET_KEY", KEY),
+            ("TEACH_ME_STT_PROVIDER", "elevenlabs"),
+        ];
+        let c = Config::load(None, env(&set)).unwrap();
+        assert_eq!(c.stt_provider, SttEngineId::ElevenLabs);
+        assert!(c.elevenlabs_stt.is_none());
+
+        for bad in ["openai", "ElevenLabs", "LOCAL"] {
+            let set = [("TEACH_ME_SECRET_KEY", KEY), ("TEACH_ME_STT_PROVIDER", bad)];
+            let err = Config::load(None, env(&set)).unwrap_err();
+            assert!(matches!(err, ConfigError::Invalid { .. }), "{bad}: {err}");
+        }
+        let bad_url = [
+            ("TEACH_ME_SECRET_KEY", KEY),
+            ("TEACH_ME_ELEVENLABS_API_KEY", "k"),
+            ("TEACH_ME_ELEVENLABS_URL", "not a url"),
+        ];
+        assert!(Config::load(None, env(&bad_url)).is_err());
     }
 
     #[test]

@@ -277,3 +277,49 @@ async fn the_dictation_probe_is_cached_for_a_few_seconds() {
     app.ready().await;
     assert_eq!(probes(), 2);
 }
+
+#[tokio::test]
+async fn each_dictation_engine_is_reported_and_the_aggregate_is_ok_if_any_is_up() {
+    for (local_up, el_up, stt, local, el) in [
+        (true, true, "ok", "ok", "ok"),
+        (false, true, "ok", "down", "ok"),
+        (true, false, "ok", "ok", "down"),
+        (false, false, "down", "down", "down"),
+    ] {
+        let mut app = App::new(None).await;
+        let mk = |up| -> Arc<dyn SpeechTranscriber> {
+            Arc::new(Dictation {
+                up,
+                probes: AtomicUsize::new(0),
+            })
+        };
+        app.state = app.state.clone().with_stt_engines(
+            application::SttEngines {
+                local: Some(mk(local_up)),
+                elevenlabs: Some(mk(el_up)),
+            },
+            domain::SttEngineId::Local,
+        );
+        app.router = build_router(app.state.clone(), Limits::default());
+        app.beat();
+        let (status, body) = app.ready().await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["checks"]["stt"], stt);
+        assert_eq!(
+            body["checks"]["stt_engines"],
+            json!({"local": local, "elevenlabs": el})
+        );
+    }
+}
+
+#[tokio::test]
+async fn stt_engines_lists_only_the_configured_ones_and_is_absent_with_none() {
+    let (app, _) = with_dictation(true).await;
+    let (_, body) = app.ready().await;
+    assert_eq!(body["checks"]["stt_engines"], json!({"local": "ok"}));
+
+    let app = App::new(None).await;
+    app.beat();
+    let (_, body) = app.ready().await;
+    assert!(body["checks"].get("stt_engines").is_none());
+}

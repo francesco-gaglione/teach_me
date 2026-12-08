@@ -10,13 +10,14 @@ use api::telemetry;
 use api::users_cli::{self, AdminTools, StdConsole};
 use application::{
     AudioCleaner, AudioSettings, ChatSettings, JobSettings, LessonSettings, MigrateReviewModel,
-    OptimizeReviewParameters, ResearchSettings, RetryPolicy, RetryingLlm, SystemRetryEnv,
+    OptimizeReviewParameters, ResearchSettings, RetryPolicy, RetryingLlm, SttEngines,
+    SystemRetryEnv,
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles,
-    OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteReviewRepository,
-    SystemClock, UuidV7Generator, sqlite,
+    AnthropicProvider, ElevenLabsTranscriber, FsClipStore, FsrsOptimizer, FsrsScheduler,
+    LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer,
+    SqliteReviewRepository, SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
 
@@ -111,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
     let extractor = pdf_engine(config.pdfium_dir.as_deref());
 
     let audio = audio_setup(&config).await?;
-    let stt = stt_engine(&config)?;
+    let stt = stt_engines(&config)?;
     let state = AppState::with_audio(
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
@@ -144,7 +145,7 @@ async fn main() -> anyhow::Result<()> {
         DocumentSetup { extractor, files },
         audio,
     )
-    .with_stt(stt);
+    .with_stt_engines(stt, config.stt_provider);
     // The decoy hash of the login is computed now, not at the first unknown name.
     state.auth.warm_up().await.context("preparing the login")?;
     // No generation survives a restart: settle what the last run left open.
@@ -313,14 +314,35 @@ async fn audio_setup(config: &Config) -> anyhow::Result<Option<AudioSetup>> {
     }))
 }
 
-/// The dictation engine, or `None` when dictation is off (no `TEACH_ME_STT_URL`).
-fn stt_engine(config: &Config) -> anyhow::Result<Option<Arc<dyn domain::SpeechTranscriber>>> {
-    let Some(stt) = config.stt.clone() else {
-        tracing::info!("dictation is off (TEACH_ME_STT_URL is not set)");
-        return Ok(None);
+/// The dictation engines that are configured: local (`TEACH_ME_STT_URL`) and
+/// `ElevenLabs` (`TEACH_ME_ELEVENLABS_API_KEY`). None at all means dictation is off.
+fn stt_engines(config: &Config) -> anyhow::Result<SttEngines> {
+    let local: Option<Arc<dyn domain::SpeechTranscriber>> = match config.stt.clone() {
+        Some(stt) => Some(Arc::new(
+            OpenAiSttTranscriber::new(stt).context("local speech-to-text engine")?,
+        )),
+        None => None,
     };
-    let engine = OpenAiSttTranscriber::new(stt).context("speech-to-text engine")?;
-    Ok(Some(Arc::new(engine)))
+    let elevenlabs: Option<Arc<dyn domain::SpeechTranscriber>> = match config.elevenlabs_stt.clone()
+    {
+        Some(el) => Some(Arc::new(
+            ElevenLabsTranscriber::new(el).context("ElevenLabs speech-to-text engine")?,
+        )),
+        None => None,
+    };
+    let engines = SttEngines { local, elevenlabs };
+    match engines.default_engine(config.stt_provider) {
+        None => tracing::info!(
+            "dictation is off (neither TEACH_ME_STT_URL nor TEACH_ME_ELEVENLABS_API_KEY is set)"
+        ),
+        Some(default) if default != config.stt_provider => tracing::warn!(
+            provider = config.stt_provider.as_str(),
+            default = default.as_str(),
+            "TEACH_ME_STT_PROVIDER names an engine that is not configured: using the other one"
+        ),
+        Some(_) => {}
+    }
+    Ok(engines)
 }
 
 /// Without the PDF engine the backend still starts: imports fail with

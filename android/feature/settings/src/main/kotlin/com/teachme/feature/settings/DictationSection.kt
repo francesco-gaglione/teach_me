@@ -15,8 +15,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.teachme.core.designsystem.TeachIcons
@@ -28,12 +35,62 @@ import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.designsystem.components.focusRing
 import com.teachme.core.designsystem.components.rememberInteractionState
 import com.teachme.core.model.DictationLanguage
+import com.teachme.core.model.ElevenLabsEngineId
+import com.teachme.core.model.LocalEngineId
+import com.teachme.core.model.SttEngine
 
 /** Taps of the "Dettatura" section. */
 data class DictationActions(
     val onEnabled: (Boolean) -> Unit = {},
     val onLanguage: (DictationLanguage) -> Unit = {},
+    val onEngine: (String) -> Unit = {},
 )
+
+@Composable
+private fun SttEngine.label(): String =
+    when {
+        id == LocalEngineId -> stringResource(R.string.settings_dictation_engine_local)
+        id == ElevenLabsEngineId -> stringResource(R.string.settings_dictation_engine_elevenlabs)
+        external -> stringResource(R.string.settings_dictation_engine_unknown_cloud, id)
+        else -> id
+    }
+
+/** What TalkBack reads for the row: the cloud rows say "external service" so the privacy meaning is not lost. */
+@Composable
+private fun SttEngine.spokenLabel(isDefault: Boolean): String {
+    val name =
+        when {
+            id == LocalEngineId -> stringResource(R.string.settings_dictation_engine_local)
+            id == ElevenLabsEngineId -> stringResource(R.string.settings_dictation_engine_elevenlabs_name)
+            else -> id
+        }
+    val base = if (external) stringResource(R.string.settings_dictation_engine_external_cd, name) else name
+    return if (isDefault) stringResource(R.string.settings_dictation_engine_default_cd, base) else base
+}
+
+@Composable
+private fun engineNotice(state: DictationUiState): String {
+    val engine = state.engines.firstOrNull { it.id == state.effectiveEngine }
+    return when {
+        engine == null || !engine.external -> stringResource(R.string.settings_dictation_notice_local)
+        engine.id == ElevenLabsEngineId ->
+            stringResource(
+                if (state.hasLocalFallback) {
+                    R.string.settings_dictation_notice_elevenlabs_fallback
+                } else {
+                    R.string.settings_dictation_notice_elevenlabs
+                },
+            )
+        else ->
+            stringResource(
+                if (state.hasLocalFallback) {
+                    R.string.settings_dictation_notice_external_fallback
+                } else {
+                    R.string.settings_dictation_notice_external
+                },
+            )
+    }
+}
 
 private fun DictationLanguage.nameRes(): Int =
     when (this) {
@@ -60,8 +117,60 @@ internal fun DictationCard(
                 onCheckedChange = actions.onEnabled,
                 subtitle = stringResource(R.string.settings_dictation_switch_note),
             )
-            if (state.enabled) LanguageChoice(state.language, actions.onLanguage)
+            if (state.enabled) {
+                if (state.showEngineChoice) EngineChoice(state, actions.onEngine)
+                if (state.effectiveEngine != null) EngineNotice(engineNotice(state))
+                LanguageChoice(state.language, actions.onLanguage)
+            }
         }
+    }
+}
+
+@Composable
+private fun EngineChoice(
+    state: DictationUiState,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm)) {
+        TeachText(
+            stringResource(R.string.settings_dictation_engine),
+            modifier = Modifier.semantics { heading() },
+            style = TeachTheme.typography.ui.label,
+            color = TeachTheme.colors.ink,
+        )
+        Column(
+            Modifier
+                .selectableGroup()
+                .semantics { collectionInfo = CollectionInfo(rowCount = state.engines.size, columnCount = 1) },
+        ) {
+            state.engines.forEachIndexed { index, engine ->
+                val isDefault = engine.id == state.defaultEngine
+                ChoiceRow(
+                    label = engine.label(),
+                    selected = engine.id == state.effectiveEngine,
+                    spoken = engine.spokenLabel(isDefault),
+                    index = index,
+                    tag = if (isDefault) stringResource(R.string.settings_dictation_engine_default) else null,
+                ) { onSelect(engine.id) }
+            }
+        }
+    }
+}
+
+/** Where the audio goes now (follows the effective engine). Info, never a warning; a polite live region. */
+@Composable
+private fun EngineNotice(text: String) {
+    Row(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
+    ) {
+        TeachIcon(
+            TeachIcons.Info,
+            contentDescription = null,
+            tint = TeachTheme.colors.inkSoft,
+            size = TeachTheme.layout.iconSizeSmall,
+        )
+        TeachText(text, style = TeachTheme.typography.ui.bodyS, color = TeachTheme.colors.inkSoft)
     }
 }
 
@@ -79,7 +188,7 @@ private fun LanguageChoice(
         )
         Column(Modifier.selectableGroup()) {
             DictationLanguage.entries.forEach { language ->
-                LanguageRow(stringResource(language.nameRes()), language == selected) { onSelect(language) }
+                ChoiceRow(stringResource(language.nameRes()), language == selected) { onSelect(language) }
             }
         }
         TeachText(
@@ -92,9 +201,12 @@ private fun LanguageChoice(
 
 /** Selected is shown by the radio icon, an `accentSoft` fill and the spoken state, not by color alone. */
 @Composable
-private fun LanguageRow(
+private fun ChoiceRow(
     label: String,
     selected: Boolean,
+    spoken: String? = null,
+    index: Int? = null,
+    tag: String? = null,
     onSelect: () -> Unit,
 ) {
     val colors = TeachTheme.colors
@@ -112,7 +224,10 @@ private fun LanguageRow(
                 indication = null,
                 role = Role.RadioButton,
                 onClick = onSelect,
-            ).padding(start = TeachTheme.spacing.sm),
+            ).semantics {
+                if (spoken != null) contentDescription = spoken
+                if (index != null) collectionItemInfo = CollectionItemInfo(index, 1, 0, 1)
+            }.padding(start = TeachTheme.spacing.sm, end = TeachTheme.spacing.sm),
         horizontalArrangement = Arrangement.spacedBy(TeachTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -121,7 +236,8 @@ private fun LanguageRow(
             contentDescription = null,
             tint = if (selected) colors.accent else colors.border,
         )
-        TeachText(label, style = TeachTheme.typography.ui.bodyL, color = colors.ink)
+        TeachText(label, modifier = Modifier.weight(1f), style = TeachTheme.typography.ui.bodyL, color = colors.ink)
+        if (tag != null) TeachText(tag, style = TeachTheme.typography.ui.label, color = colors.inkSoft)
     }
 }
 
@@ -151,6 +267,43 @@ private fun PreviewDictationItalian() =
 @Preview(name = "Dictation off", showBackground = true)
 @Composable
 private fun PreviewDictationOff() = PreviewHost(DictationUiState(visible = true, enabled = false))
+
+private val TwoEngines = listOf(SttEngine(LocalEngineId, false), SttEngine(ElevenLabsEngineId, true))
+
+private fun twoEngines(effective: String) =
+    DictationUiState(
+        visible = true,
+        engines = TwoEngines,
+        defaultEngine = LocalEngineId,
+        effectiveEngine = effective,
+        effectiveIsExternal = effective == ElevenLabsEngineId,
+        hasLocalFallback = true,
+    )
+
+@Preview(name = "Engine local (default)", showBackground = true)
+@Composable
+private fun PreviewEngineLocal() = PreviewHost(twoEngines(LocalEngineId))
+
+@Preview(name = "Engine cloud chosen", showBackground = true)
+@Composable
+private fun PreviewEngineCloud() = PreviewHost(twoEngines(ElevenLabsEngineId).copy(selectedEngine = ElevenLabsEngineId))
+
+@Preview(name = "Engine cloud dark", showBackground = true)
+@Composable
+private fun PreviewEngineCloudDark() = PreviewHost(twoEngines(ElevenLabsEngineId), dark = true)
+
+@Preview(name = "Engine cloud only", showBackground = true)
+@Composable
+private fun PreviewEngineCloudOnly() =
+    PreviewHost(
+        DictationUiState(
+            visible = true,
+            engines = listOf(SttEngine(ElevenLabsEngineId, true)),
+            defaultEngine = ElevenLabsEngineId,
+            effectiveEngine = ElevenLabsEngineId,
+            effectiveIsExternal = true,
+        ),
+    )
 
 @Preview(name = "Dictation dark", showBackground = true)
 @Composable

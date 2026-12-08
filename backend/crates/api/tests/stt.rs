@@ -6,12 +6,13 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use api::app::{Limits, build_router};
+use application::SttEngines;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::TOKEN;
 use common::harness::{Harness, Res};
-use domain::{SpeechTranscriber, TranscribeError, Transcription};
+use domain::{SpeechTranscriber, SttEngineId, TranscribeError, Transcription};
 use infrastructure::{OpenAiSttConfig, OpenAiSttTranscriber};
 use serde_json::json;
 
@@ -82,7 +83,10 @@ async fn with_no_engine_dictation_is_off() {
     let h = app_with(None).await;
     let r = h.get("/api/v1/stt").await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.body, json!({"available": false, "max_seconds": 120}));
+    assert_eq!(
+        r.body,
+        json!({"available": false, "max_seconds": 120, "engines": [], "default_engine": null})
+    );
 
     let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -95,14 +99,19 @@ async fn a_recording_is_transcribed_and_the_language_comes_back() {
     let h = app_with(Some(e.clone())).await;
     assert_eq!(
         h.get("/api/v1/stt").await.body,
-        json!({"available": true, "max_seconds": 120})
+        json!({
+            "available": true,
+            "max_seconds": 120,
+            "engines": [{"id": "local", "external": false}],
+            "default_engine": "local"
+        })
     );
 
     let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
         r.body,
-        json!({"text": "Ripassiamo le schede", "language": "it"})
+        json!({"text": "Ripassiamo le schede", "language": "it", "engine": "local"})
     );
 
     // The language asked for is passed to the engine and echoed back.
@@ -123,7 +132,10 @@ async fn no_speech_is_a_200_with_empty_text_and_no_language() {
     let h = app_with(Some(engine(Mode::Hears("", None)))).await;
     let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.body, json!({"text": "", "language": null}));
+    assert_eq!(
+        r.body,
+        json!({"text": "", "language": null, "engine": "local"})
+    );
 }
 
 #[tokio::test]
@@ -234,4 +246,173 @@ async fn both_endpoints_need_a_session() {
     let r = post(&h, PATH, None, WAV.to_vec()).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert_eq!(r.body["error"]["code"], "unauthorized");
+}
+
+// --- Two engines (ADR 0024, stt.md v2) ---
+
+async fn app_with_engines(
+    local: Option<Arc<Engine>>,
+    elevenlabs: Option<Arc<Engine>>,
+    preferred: SttEngineId,
+) -> Harness {
+    let mut h = Harness::new(vec![]).await;
+    let engines = SttEngines {
+        local: local.map(|e| e as Arc<dyn SpeechTranscriber>),
+        elevenlabs: elevenlabs.map(|e| e as Arc<dyn SpeechTranscriber>),
+    };
+    h.state = h.state.clone().with_stt_engines(engines, preferred);
+    h.router = build_router(h.state.clone(), Limits::default());
+    h
+}
+
+fn n(e: &Engine) -> usize {
+    e.calls.lock().unwrap().len()
+}
+
+#[tokio::test]
+async fn only_elevenlabs_is_listed_as_external_and_is_the_default_whatever_the_provider() {
+    let el = engine(Mode::Hears("da elevenlabs", Some("it")));
+    let h = app_with_engines(None, Some(el.clone()), SttEngineId::Local).await;
+    assert_eq!(
+        h.get("/api/v1/stt").await.body,
+        json!({
+            "available": true,
+            "max_seconds": 120,
+            "engines": [{"id": "elevenlabs", "external": true}],
+            "default_engine": "elevenlabs"
+        })
+    );
+    let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
+    assert_eq!(r.body["engine"], "elevenlabs");
+    assert_eq!(n(&el), 1);
+}
+
+#[tokio::test]
+async fn with_both_engines_the_provider_sets_the_default_and_the_list_order_is_fixed() {
+    for (preferred, expected) in [
+        (SttEngineId::Local, "local"),
+        (SttEngineId::ElevenLabs, "elevenlabs"),
+    ] {
+        let local = engine(Mode::Hears("locale", None));
+        let el = engine(Mode::Hears("esterno", None));
+        let h = app_with_engines(Some(local.clone()), Some(el.clone()), preferred).await;
+        let body = h.get("/api/v1/stt").await.body;
+        assert_eq!(
+            body["engines"],
+            json!([
+                {"id": "local", "external": false},
+                {"id": "elevenlabs", "external": true}
+            ])
+        );
+        assert_eq!(body["default_engine"], expected);
+        let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
+        assert_eq!(r.body["engine"], expected);
+        // The engine param overrides the default.
+        let r = post(
+            &h,
+            &format!("{PATH}?engine=local"),
+            Some(TOKEN),
+            WAV.to_vec(),
+        )
+        .await;
+        assert_eq!(r.body["engine"], "local");
+        let r = post(
+            &h,
+            &format!("{PATH}?engine=elevenlabs"),
+            Some(TOKEN),
+            WAV.to_vec(),
+        )
+        .await;
+        assert_eq!(r.body["engine"], "elevenlabs");
+    }
+}
+
+#[tokio::test]
+async fn a_provider_naming_an_engine_without_a_key_still_serves_with_local() {
+    let local = engine(Mode::Hears("locale", None));
+    let h = app_with_engines(Some(local), None, SttEngineId::ElevenLabs).await;
+    let body = h.get("/api/v1/stt").await.body;
+    assert_eq!(body["default_engine"], "local");
+    assert_eq!(body["engines"], json!([{"id": "local", "external": false}]));
+}
+
+#[tokio::test]
+async fn an_unknown_or_unconfigured_engine_is_invalid_engine_and_nothing_is_called() {
+    let local = engine(Mode::Hears("x", None));
+    let h = app_with_engines(Some(local.clone()), None, SttEngineId::Local).await;
+    for bad in ["elevenlabs", "whisper", "Local", ""] {
+        let r = post(
+            &h,
+            &format!("{PATH}?engine={bad}"),
+            Some(TOKEN),
+            WAV.to_vec(),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert_eq!(r.body["error"]["code"], "invalid_engine");
+    }
+    assert_eq!(n(&local), 0);
+}
+
+#[tokio::test]
+async fn an_elevenlabs_failure_falls_back_to_local_and_says_so() {
+    let local = engine(Mode::Hears("locale", Some("it")));
+    let el = engine(Mode::Down);
+    let h = app_with_engines(Some(local.clone()), Some(el.clone()), SttEngineId::Local).await;
+    let r = post(
+        &h,
+        &format!("{PATH}?engine=elevenlabs&language=it"),
+        Some(TOKEN),
+        WAV.to_vec(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        r.body,
+        json!({"text": "locale", "language": "it", "engine": "local"})
+    );
+    assert_eq!((n(&el), n(&local)), (1, 1));
+}
+
+#[tokio::test]
+async fn elevenlabs_failing_without_local_or_with_local_failing_is_stt_unavailable() {
+    let el = engine(Mode::Down);
+    let h = app_with_engines(None, Some(el), SttEngineId::ElevenLabs).await;
+    let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(r.body["error"]["code"], "stt_unavailable");
+
+    let h = app_with_engines(
+        Some(engine(Mode::Down)),
+        Some(engine(Mode::Down)),
+        SttEngineId::ElevenLabs,
+    )
+    .await;
+    let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(r.body["error"]["code"], "stt_unavailable");
+}
+
+#[tokio::test]
+async fn a_local_failure_never_reaches_elevenlabs() {
+    let local = engine(Mode::Down);
+    let el = engine(Mode::Hears("esterno", None));
+    let h = app_with_engines(
+        Some(local.clone()),
+        Some(el.clone()),
+        SttEngineId::ElevenLabs,
+    )
+    .await;
+    for path in [format!("{PATH}?engine=local")] {
+        let r = post(&h, &path, Some(TOKEN), WAV.to_vec()).await;
+        assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(r.body["error"]["code"], "stt_unavailable");
+    }
+    assert_eq!((n(&local), n(&el)), (1, 0));
+
+    // Same when local is the server default.
+    let h = app_with_engines(Some(local.clone()), Some(el.clone()), SttEngineId::Local).await;
+    let r = post(&h, PATH, Some(TOKEN), WAV.to_vec()).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(n(&el), 0);
 }

@@ -124,6 +124,12 @@ class DictationController(
             capability?.available == true && enabled
         }.stateIn(scope, SharingStarted.Eagerly, false)
 
+    /** The engine that will transcribe now (the valid choice, else the server default); null while unknown. */
+    val effectiveEngine: StateFlow<SttEngine?> =
+        combine(repository.capability, preferences.engine) { capability, choice ->
+            capability?.effectiveEngine(choice)
+        }.stateIn(scope, SharingStarted.Eagerly, null)
+
     /** True while one field records or transcribes: every other microphone is disabled. */
     val isBusy: Boolean get() = mutableState.value.isBusy
 
@@ -351,9 +357,14 @@ class DictationController(
 
     private suspend fun upload(kept: Retained): DictationState {
         val language = preferences.language.first().code
+        // Only an explicit choice is sent. When the capability is known it must still be offered; when unknown the
+        // stored id is sent anyway (the server answers invalid_engine if it is stale).
+        val choice = preferences.engine.first()
+        val capability = repository.capability.value
+        val engine = if (capability == null) choice else capability.validChoice(choice)
         val result =
             try {
-                withTimeout(DictationTimeout) { repository.transcribe(kept.audio.wav, language) }
+                withTimeout(DictationTimeout) { repository.transcribe(kept.audio.wav, language, engine) }
             } catch (_: TimeoutCancellationException) {
                 return failure(kept, DictationErrorKind.Timeout)
             } catch (e: CancellationException) {
@@ -374,6 +385,10 @@ class DictationController(
                     // The session ended: the global handler reacts, the screen stays silent.
                     retained = null
                     DictationState.Idle
+                } else if (result.failure.sttError == SttError.InvalidEngine) {
+                    // The stored choice is stale: read the engines again so that a retry uses a valid one.
+                    repository.refreshCapability()
+                    DictationState.Error(kept.fieldId, DictationErrorKind.Other, canRetry = true)
                 } else if (result.failure.sttError.let {
                         it == SttError.InvalidAudio || it == SttError.InvalidLanguage || it == SttError.PayloadTooLarge
                     }

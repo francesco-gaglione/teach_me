@@ -150,6 +150,8 @@
     <!-- Microphone permission dialogs (docs/design/components/dictation.md section 8). -->
     <string name="mic_intro_title">Scrivere con la voce</string>
     <string name="mic_intro_body">Per trasformare la tua voce in testo, l\'app registra l\'audio dal microfono e lo invia al tuo server di casa. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. L\'audio non viene conservato dopo la trascrizione.</string>
+    <string name="mic_intro_body_elevenlabs">Per trasformare la tua voce in testo, l\'app registra l\'audio dal microfono e lo invia a ElevenLabs, un servizio esterno, che può conservarlo secondo le proprie regole. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. Puoi cambiare motore in Impostazioni › Dettatura.</string>
+    <string name="mic_intro_body_external">Per trasformare la tua voce in testo, l\'app registra l\'audio dal microfono e lo invia a un servizio esterno, che può conservarlo secondo le proprie regole. Registra solo mentre vedi il contatore, e per un massimo di 2 minuti. Puoi cambiare motore in Impostazioni › Dettatura.</string>
     <string name="mic_intro_not_now">Non ora</string>
     <string name="mic_intro_continue">Continua</string>
     <string name="mic_rationale_title">Serve il microfono</string>

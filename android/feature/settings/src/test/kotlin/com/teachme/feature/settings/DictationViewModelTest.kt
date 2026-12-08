@@ -5,6 +5,7 @@ import com.teachme.core.model.ApiResult
 import com.teachme.core.model.DictationLanguage
 import com.teachme.core.model.DictationPreferences
 import com.teachme.core.model.SttCapability
+import com.teachme.core.model.SttEngine
 import com.teachme.core.model.SttRepository
 import com.teachme.core.model.SttTranscript
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ class DictationViewModelTest {
         override suspend fun transcribe(
             wav: ByteArray,
             language: String?,
+            engine: String?,
         ): ApiResult<SttTranscript> = error("not used")
     }
 
@@ -51,6 +53,8 @@ class DictationViewModelTest {
         val languageState = MutableStateFlow(DictationLanguage.Automatic)
         override val enabled = enabledState
         override val language = languageState
+        val engineState = MutableStateFlow<String?>(null)
+        override val engine = engineState
         override val introSeen = MutableStateFlow(false)
         override val permissionRequested = MutableStateFlow(false)
 
@@ -60,6 +64,10 @@ class DictationViewModelTest {
 
         override suspend fun setLanguage(language: DictationLanguage) {
             languageState.value = language
+        }
+
+        override suspend fun setEngine(id: String?) {
+            engineState.value = id
         }
 
         override suspend fun setIntroSeen() = Unit
@@ -150,5 +158,74 @@ class DictationViewModelTest {
             vm.onStarted()
             runCurrent()
             assertTrue(vm.state.value.visible)
+        }
+
+    private val twoEngines =
+        SttCapability(true, 120, listOf(SttEngine("local", false), SttEngine("elevenlabs", true)), "elevenlabs")
+
+    @Test
+    fun `with no choice the default engine is effective and external`() =
+        test { vm ->
+            stt.answer = twoEngines
+            vm.onStarted()
+            runCurrent()
+            val s = vm.state.value
+            assertTrue(s.showEngineChoice)
+            assertEquals(2, s.engines.size)
+            assertEquals("elevenlabs", s.defaultEngine)
+            assertEquals(null, s.selectedEngine)
+            assertEquals("elevenlabs", s.effectiveEngine)
+            assertTrue(s.effectiveIsExternal)
+            assertTrue(s.hasLocalFallback)
+        }
+
+    @Test
+    fun `choosing local persists and makes the effective engine internal`() =
+        test { vm ->
+            stt.answer = twoEngines
+            vm.onStarted()
+            runCurrent()
+            vm.onEngineSelected("local")
+            runCurrent()
+            assertEquals("local", prefs.engineState.value)
+            assertEquals("local", vm.state.value.selectedEngine)
+            assertEquals("local", vm.state.value.effectiveEngine)
+            assertFalse(vm.state.value.effectiveIsExternal)
+            vm.onEngineSelected(null)
+            runCurrent()
+            assertEquals(null, vm.state.value.selectedEngine)
+            assertTrue(vm.state.value.effectiveIsExternal)
+        }
+
+    @Test
+    fun `a stale stored choice is ignored`() =
+        test { vm ->
+            prefs.engineState.value = "gone"
+            stt.answer = twoEngines
+            vm.onStarted()
+            runCurrent()
+            assertEquals(null, vm.state.value.selectedEngine)
+            assertEquals("elevenlabs", vm.state.value.effectiveEngine)
+        }
+
+    @Test
+    fun `a single engine or an old server hides the choice and has no external notice`() =
+        test { vm ->
+            vm.onStarted()
+            runCurrent()
+            assertFalse(vm.state.value.showEngineChoice)
+            assertEquals("local", vm.state.value.effectiveEngine)
+            assertFalse(vm.state.value.effectiveIsExternal)
+            assertTrue(vm.state.value.hasLocalFallback)
+        }
+
+    @Test
+    fun `an external only server has no local fallback`() =
+        test { vm ->
+            stt.answer = SttCapability(true, 120, listOf(SttEngine("elevenlabs", true)), "elevenlabs")
+            vm.onStarted()
+            runCurrent()
+            assertTrue(vm.state.value.effectiveIsExternal)
+            assertFalse(vm.state.value.hasLocalFallback)
         }
 }

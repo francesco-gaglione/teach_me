@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use application::Heartbeat;
+use application::SttEngines;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use domain::{Clock, SpeechSynthesizer, SpeechTranscriber};
+use domain::{Clock, SpeechSynthesizer, SpeechTranscriber, SttEngineId};
 use infrastructure::sqlite::{self, Pool};
 use serde::Serialize;
 
@@ -29,10 +30,17 @@ pub struct Readiness {
     pool: Pool,
     heartbeat: Arc<Heartbeat>,
     tts: Option<Arc<dyn SpeechSynthesizer>>,
-    stt: Option<Arc<dyn SpeechTranscriber>>,
+    /// The configured dictation engines (local first), each with its own
+    /// probe cache.
+    stt: Vec<SttProbe>,
     clock: Arc<dyn Clock>,
     tts_seen: Seen,
-    stt_seen: Seen,
+}
+
+struct SttProbe {
+    id: SttEngineId,
+    engine: Arc<dyn SpeechTranscriber>,
+    seen: Seen,
 }
 
 #[derive(Serialize)]
@@ -41,6 +49,17 @@ pub struct Checks {
     jobs: &'static str,
     tts: &'static str,
     stt: &'static str,
+    /// One entry per configured engine; absent when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stt_engines: Option<SttEngineChecks>,
+}
+
+#[derive(Serialize)]
+pub struct SttEngineChecks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elevenlabs: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -65,24 +84,30 @@ impl Readiness {
             pool,
             heartbeat,
             tts,
-            stt: None,
+            stt: Vec::new(),
             clock,
             tts_seen: Mutex::new(None),
-            stt_seen: Mutex::new(None),
         }
     }
 
-    /// The same checks plus the dictation engine, with a fresh probe cache.
+    /// The same checks plus the dictation engines, with fresh probe caches.
     #[must_use]
-    pub fn with_stt(&self, stt: Option<Arc<dyn SpeechTranscriber>>) -> Self {
+    pub fn with_stt(&self, stt: &SttEngines) -> Self {
         Self {
             pool: self.pool.clone(),
             heartbeat: self.heartbeat.clone(),
             tts: self.tts.clone(),
-            stt,
+            stt: stt
+                .configured()
+                .into_iter()
+                .map(|(id, engine)| SttProbe {
+                    id,
+                    engine,
+                    seen: Mutex::new(None),
+                })
+                .collect(),
             clock: self.clock.clone(),
             tts_seen: Mutex::new(None),
-            stt_seen: Mutex::new(None),
         }
     }
 
@@ -95,10 +120,25 @@ impl Readiness {
             None => "disabled",
             Some(engine) => ok_or_down(self.cached(&self.tts_seen, engine.is_up()).await),
         };
-        let stt = match &self.stt {
-            None => "disabled",
-            Some(engine) => ok_or_down(self.cached(&self.stt_seen, engine.is_up()).await),
+        let mut stt_engines = SttEngineChecks {
+            local: None,
+            elevenlabs: None,
         };
+        let mut any_up = false;
+        for probe in &self.stt {
+            let up = self.cached(&probe.seen, probe.engine.is_up()).await;
+            any_up |= up;
+            match probe.id {
+                SttEngineId::Local => stt_engines.local = Some(ok_or_down(up)),
+                SttEngineId::ElevenLabs => stt_engines.elevenlabs = Some(ok_or_down(up)),
+            }
+        }
+        let stt = if self.stt.is_empty() {
+            "disabled"
+        } else {
+            ok_or_down(any_up)
+        };
+        let stt_engines = (!self.stt.is_empty()).then_some(stt_engines);
         let ready = database && jobs;
         let status = if ready {
             StatusCode::OK
@@ -112,6 +152,7 @@ impl Readiness {
                 jobs: ok_or_down(jobs),
                 tts,
                 stt,
+                stt_engines,
             },
         };
         (status, body)

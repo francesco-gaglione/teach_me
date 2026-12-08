@@ -53,7 +53,10 @@ pub use resources::SqliteResourceRepository;
 pub use reviews::SqliteReviewRepository;
 pub use secret::Secret;
 pub use skills::{SqliteEvidenceRepository, SqliteSkillRepository};
-pub use stt::{OpenAiSttBuildError, OpenAiSttConfig, OpenAiSttTranscriber};
+pub use stt::{
+    ElevenLabsSttBuildError, ElevenLabsSttConfig, ElevenLabsTranscriber, OpenAiSttBuildError,
+    OpenAiSttConfig, OpenAiSttTranscriber,
+};
 pub use tts::{Qwen3TtsBuildError, Qwen3TtsConfig, Qwen3TtsSynthesizer, parse_voices};
 pub use tutor_sessions::SqliteTutorSessionRepository;
 pub use users::{SqliteSessionRepository, SqliteUserRepository};

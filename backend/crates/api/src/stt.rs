@@ -7,6 +7,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::routing::{get, post};
+use domain::SttEngineId;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -29,9 +30,17 @@ pub fn transcription_routes() -> axum::Router<AppState> {
 }
 
 #[derive(Serialize)]
+struct EngineDto {
+    id: &'static str,
+    external: bool,
+}
+
+#[derive(Serialize)]
 struct AvailabilityDto {
     available: bool,
     max_seconds: u32,
+    engines: Vec<EngineDto>,
+    default_engine: Option<&'static str>,
 }
 
 async fn availability(
@@ -42,18 +51,29 @@ async fn availability(
     Json(AvailabilityDto {
         available: a.available,
         max_seconds: a.max_seconds,
+        engines: a
+            .engines
+            .iter()
+            .map(|e| EngineDto {
+                id: e.as_str(),
+                external: e.is_external(),
+            })
+            .collect(),
+        default_engine: a.default_engine.map(SttEngineId::as_str),
     })
 }
 
 #[derive(Deserialize)]
 pub(crate) struct TranscriptionQuery {
     language: Option<String>,
+    engine: Option<String>,
 }
 
 #[derive(Serialize)]
 struct TranscriptionDto {
     text: String,
     language: Option<String>,
+    engine: &'static str,
 }
 
 impl From<DictationError> for ApiError {
@@ -61,6 +81,7 @@ impl From<DictationError> for ApiError {
         match e {
             DictationError::InvalidAudio => Self::InvalidAudio,
             DictationError::InvalidLanguage => Self::InvalidLanguage,
+            DictationError::InvalidEngine => Self::InvalidEngine,
             DictationError::Off => Self::SttUnavailable,
             DictationError::Engine(e) => {
                 // Only the kind of failure: the engine's words stay out of the log.
@@ -79,10 +100,11 @@ async fn transcribe(
 ) -> Result<Json<TranscriptionDto>, ApiError> {
     let heard = state
         .dictation
-        .transcribe(&body, query.language.as_deref())
+        .transcribe(&body, query.language.as_deref(), query.engine.as_deref())
         .await?;
     Ok(Json(TranscriptionDto {
         text: heard.text,
         language: heard.language,
+        engine: heard.engine.as_str(),
     }))
 }

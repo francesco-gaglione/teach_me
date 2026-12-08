@@ -150,6 +150,8 @@
     <!-- Microphone permission dialogs (docs/design/components/dictation.md section 8). -->
     <string name="mic_intro_title">Write with your voice</string>
     <string name="mic_intro_body">To turn your voice into text, the app records audio from the microphone and sends it to your home server. It only records while you see the counter, for 2 minutes at most. The audio is not kept after transcription.</string>
+    <string name="mic_intro_body_elevenlabs">To turn your voice into text, the app records audio from the microphone and sends it to ElevenLabs, an external service, which may keep it under its own rules. It only records while you see the counter, for 2 minutes at most. You can change the engine in Settings › Dictation.</string>
+    <string name="mic_intro_body_external">To turn your voice into text, the app records audio from the microphone and sends it to an external service, which may keep it under its own rules. It only records while you see the counter, for 2 minutes at most. You can change the engine in Settings › Dictation.</string>
     <string name="mic_intro_not_now">Not now</string>
     <string name="mic_intro_continue">Continue</string>
     <string name="mic_rationale_title">The microphone is needed</string>
