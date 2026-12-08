@@ -480,6 +480,57 @@ impl SkillRepository for SqliteSkillRepository {
         Ok(())
     }
 
+    async fn update_skill_guarded(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        expected: &Skill,
+        skill: &Skill,
+    ) -> Result<bool, RepositoryError> {
+        // `IS` compares NULLs too.
+        let result = sqlx::query(
+            "UPDATE skills SET level = ?, peak_level = ?, estimated = ?, level_changed_at = ?, \
+             recheck_due_at = ?, last_demoted_at = ? WHERE topic_id = ? AND user_id = ? AND key = ? \
+             AND level = ? AND peak_level = ? AND estimated = ? AND level_changed_at IS ? \
+             AND recheck_due_at IS ? AND last_demoted_at IS ?",
+        )
+        .bind(i64::from(skill.level.get()))
+        .bind(i64::from(skill.peak_level.get()))
+        .bind(i64::from(skill.estimated))
+        .bind(skill.level_changed_at.map(format_ts))
+        .bind(skill.recheck_due_at.map(format_ts))
+        .bind(skill.last_demoted_at.map(format_ts))
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(skill.key.as_str())
+        .bind(i64::from(expected.level.get()))
+        .bind(i64::from(expected.peak_level.get()))
+        .bind(i64::from(expected.estimated))
+        .bind(expected.level_changed_at.map(format_ts))
+        .bind(expected.recheck_due_at.map(format_ts))
+        .bind(expected.last_demoted_at.map(format_ts))
+        .execute(&self.pool)
+        .await
+        .map_err(constraint)?;
+        if result.rows_affected() > 0 {
+            return Ok(true);
+        }
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM skills WHERE topic_id = ? AND user_id = ? AND key = ?",
+        )
+        .bind(topic.to_string())
+        .bind(user.to_string())
+        .bind(skill.key.as_str())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?;
+        if exists.is_some() {
+            Ok(false)
+        } else {
+            Err(RepositoryError::NotFound)
+        }
+    }
+
     async fn set_branch_status(
         &self,
         user: UserId,
@@ -1715,6 +1766,101 @@ mod tests {
         assert!(matches!(
             f.evidence.insert(ALICE, &bad).await,
             Err(RepositoryError::RuleViolated)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_guarded_skill_update_applies_only_to_the_state_it_was_decided_from() {
+        let f = fixture().await;
+        let tree = flat();
+        f.skills
+            .replace_tree(ALICE, topic_id(1), &tree)
+            .await
+            .unwrap();
+        let read =
+            || async { f.skills.branches(ALICE, topic_id(1)).await.unwrap()[0].skills[0].clone() };
+        let before = read().await;
+        let mut moved = before.clone();
+        moved.level = SkillLevel::new(3).unwrap();
+        moved.peak_level = SkillLevel::new(3).unwrap();
+        moved.estimated = !before.estimated;
+        moved.level_changed_at = Some(datetime!(2026-11-09 10:00 UTC));
+        // Fields outside the six are not written.
+        moved.name = "renamed".to_owned();
+
+        // Another writer demoted the skill since `before` was read: refused.
+        let mut demoted = before.clone();
+        demoted.last_demoted_at = Some(datetime!(2026-11-08 09:00 UTC));
+        f.skills
+            .update_skill(ALICE, topic_id(1), &demoted)
+            .await
+            .unwrap();
+        assert!(
+            !f.skills
+                .update_skill_guarded(ALICE, topic_id(1), &before, &moved)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read().await, demoted);
+
+        // Decided from the current state: applied (NULL timestamps compare too).
+        assert!(
+            f.skills
+                .update_skill_guarded(ALICE, topic_id(1), &demoted, &moved)
+                .await
+                .unwrap()
+        );
+        let after = read().await;
+        assert_eq!(
+            (
+                after.level,
+                after.peak_level,
+                after.estimated,
+                after.level_changed_at
+            ),
+            (
+                moved.level,
+                moved.peak_level,
+                moved.estimated,
+                moved.level_changed_at
+            )
+        );
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.last_demoted_at, moved.last_demoted_at);
+
+        // Each guarded field counts: a changed level or recheck refuses too.
+        let mut stale = after.clone();
+        stale.recheck_due_at = Some(datetime!(2026-11-12 10:00 UTC));
+        assert!(
+            !f.skills
+                .update_skill_guarded(ALICE, topic_id(1), &stale, &moved)
+                .await
+                .unwrap()
+        );
+        let mut stale = after.clone();
+        stale.level = SkillLevel::ZERO;
+        assert!(
+            !f.skills
+                .update_skill_guarded(ALICE, topic_id(1), &stale, &moved)
+                .await
+                .unwrap()
+        );
+
+        let missing = Skill {
+            key: key("nope"),
+            ..after.clone()
+        };
+        assert!(matches!(
+            f.skills
+                .update_skill_guarded(ALICE, topic_id(1), &missing, &missing)
+                .await,
+            Err(RepositoryError::NotFound)
+        ));
+        assert!(matches!(
+            f.skills
+                .update_skill_guarded(bob(), topic_id(1), &after, &moved)
+                .await,
+            Err(RepositoryError::NotFound)
         ));
     }
 

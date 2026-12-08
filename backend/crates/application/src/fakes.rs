@@ -634,6 +634,43 @@ impl domain::SkillRepository for MemRepo {
         Ok(())
     }
 
+    async fn update_skill_guarded(
+        &self,
+        user: UserId,
+        topic: TopicId,
+        expected: &domain::Skill,
+        skill: &domain::Skill,
+    ) -> Result<bool, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.owns(user, topic) {
+            return Err(RepositoryError::NotFound);
+        }
+        let slot = s
+            .skill_trees
+            .iter_mut()
+            .filter(|(t, _)| *t == topic)
+            .flat_map(|(_, b)| b.iter_mut())
+            .flat_map(|b| b.skills.iter_mut())
+            .find(|k| k.key == skill.key)
+            .ok_or(RepositoryError::NotFound)?;
+        let same = slot.level == expected.level
+            && slot.peak_level == expected.peak_level
+            && slot.estimated == expected.estimated
+            && slot.level_changed_at == expected.level_changed_at
+            && slot.recheck_due_at == expected.recheck_due_at
+            && slot.last_demoted_at == expected.last_demoted_at;
+        if !same {
+            return Ok(false);
+        }
+        slot.level = skill.level;
+        slot.peak_level = skill.peak_level;
+        slot.estimated = skill.estimated;
+        slot.level_changed_at = skill.level_changed_at;
+        slot.recheck_due_at = skill.recheck_due_at;
+        slot.last_demoted_at = skill.last_demoted_at;
+        Ok(true)
+    }
+
     async fn set_branch_status(
         &self,
         user: UserId,

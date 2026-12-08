@@ -111,11 +111,17 @@ pub(crate) async fn env(grades: Vec<Vec<Step>>, timeout: Duration) -> Env {
     repo.0.lock().unwrap().missions.push(mission);
 
     let clock = Arc::new(TestClock::new(NOW));
+    let history = Arc::new(crate::DiagnosisHistory::new(
+        repo.clone(),
+        repo.clone(),
+        repo.clone(),
+    ));
     let recorder = Arc::new(SkillEvidence::new(
         repo.clone(),
         repo.clone(),
         clock.clone(),
         Arc::new(SeqIds::default()),
+        history.clone(),
     ));
     let surprise = Arc::new(SurpriseChecks::new(
         repo.clone(),
@@ -128,7 +134,7 @@ pub(crate) async fn env(grades: Vec<Vec<Step>>, timeout: Duration) -> Env {
         repo.clone(),
         repo.clone(),
         repo.clone(),
-        repo.clone(),
+        history,
         recorder.clone(),
         events.clone(),
         clock.clone(),

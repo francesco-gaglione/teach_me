@@ -54,6 +54,30 @@ pub const fn probe_name(probe: Probe) -> &'static str {
     }
 }
 
+/// Writes the backend's surprise-check choice over the generated
+/// `surprise_check` open answer (`skills.md` §7.7). The model may omit the
+/// probe or pick another; a missing one would be stored as `standard`, so a
+/// requested `edge_case` or `teach_back` would never count as a level-5
+/// proof. The backend's choice wins and generation does not fail. The skill
+/// is rewritten too, for symmetry (the Validator already rejects a mismatch).
+pub fn apply_surprise_choice(document: &mut serde_json::Value, choice: &SurpriseCheck) {
+    let Some(blocks) = document
+        .get_mut("blocks")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for block in blocks {
+        let is_surprise = block.get("type").and_then(serde_json::Value::as_str)
+            == Some("open_answer")
+            && block.get("purpose").and_then(serde_json::Value::as_str) == Some("surprise_check");
+        if is_surprise {
+            block["skill"] = serde_json::Value::from(choice.skill_key.as_str());
+            block["probe"] = serde_json::Value::from(probe_name(choice.probe));
+        }
+    }
+}
+
 /// `{{skills_section}}` of the Generator and the Recorder: the `active`
 /// skills, one line each, or the empty string when the Topic has none.
 /// `branches` come ordered by position.

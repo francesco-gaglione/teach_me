@@ -1076,3 +1076,197 @@ async fn a_first_diagnostic_does_not_lower_a_level_the_skill_already_holds() {
         (lvl(2), lvl(2), false)
     );
 }
+
+/// What a chat diagnostic of the `main` branch left behind for `stops`.
+enum ChatEnd {
+    /// Never finished: one answered question and nothing placed.
+    Abandoned,
+    /// Finished with both questions graded right: the skill was placed.
+    FinishedPlaced,
+}
+
+impl LessonEnv {
+    /// Stores a chat diagnostic session, its slots and the evidence of its
+    /// answers, as the chat path leaves them.
+    fn seed_chat_diagnostic(&self, end: ChatEnd) {
+        use domain::{
+            Difficulty, EvidenceVerdict, OpenedFrom, SessionKind, SessionRef, SessionResult, Slot,
+            SlotId, SlotKind, SlotPlan, SlotVerdict, TutorSession, TutorSessionId,
+        };
+        let session_id = TutorSessionId::new(uuid::Uuid::from_u128(0xC4A7));
+        let when = at(8, 10);
+        let mut session = TutorSession::diagnostic(
+            session_id,
+            self.f.topic,
+            key_of("main"),
+            OpenedFrom::Topic,
+            when,
+        );
+        let questions: &[Difficulty] = match end {
+            ChatEnd::Abandoned => &[Difficulty::Medium],
+            ChatEnd::FinishedPlaced => &[Difficulty::Medium, Difficulty::Hard],
+        };
+        let mut slots = Vec::new();
+        for (i, difficulty) in questions.iter().enumerate() {
+            let plan = SlotPlan {
+                kind: SlotKind::Diagnostic,
+                skill_key: Some(key_of("stops")),
+                difficulty: Some(*difficulty),
+                probe: Probe::Standard,
+                prepared_text: None,
+                rubric: Some("r".to_owned()),
+                rubric_points: Vec::new(),
+            };
+            let position = u32::try_from(i).unwrap();
+            let mut slot = Slot::new(
+                SlotId::new(uuid::Uuid::from_u128(0x5100 + u128::from(position))),
+                session_id,
+                position,
+                plan,
+                when,
+            )
+            .unwrap();
+            let answer =
+                domain::MessageId::new(uuid::Uuid::from_u128(0x7700 + u128::from(position)));
+            slot.grade("q".to_owned(), answer, SlotVerdict::Correct, None, when)
+                .unwrap();
+            slots.push(slot);
+        }
+        match end {
+            ChatEnd::Abandoned => session.abandon(None, when).unwrap(),
+            ChatEnd::FinishedPlaced => session
+                .finish(
+                    SessionResult {
+                        passed: None,
+                        level_changes: Vec::new(),
+                        pending_count: 0,
+                    },
+                    when,
+                )
+                .unwrap(),
+        }
+        let mut s = self.f.repo.0.lock().unwrap();
+        s.tutor_sessions.push((OWNER, session));
+        for slot in slots {
+            s.tutor_slots.push((OWNER, slot));
+        }
+        for (i, _) in questions.iter().enumerate() {
+            let evidence = domain::Evidence::new(
+                EvidenceSource::Diagnostic,
+                EvidenceVerdict::Correct,
+                Recall::Unprompted,
+                ExerciseClass::Open,
+                Probe::Standard,
+                Some(SessionRef {
+                    kind: SessionKind::Chat,
+                    id: session_id.as_uuid(),
+                }),
+                when,
+            )
+            .unwrap();
+            s.evidence.push((
+                OWNER,
+                EvidenceRecord {
+                    id: domain::EvidenceId::new(uuid::Uuid::from_u128(0xE100 + i as u128)),
+                    topic_id: self.f.topic,
+                    skill_key: key_of("stops"),
+                    evidence,
+                    lesson_id: None,
+                    block_id: None,
+                    attempt_id: None,
+                    slot_id: None,
+                    card_id: None,
+                    level_before: lvl(0),
+                    level_after: lvl(0),
+                    previous_level_changed_at: None,
+                    previous_last_demoted_at: None,
+                },
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chat_diagnostic_that_never_placed_the_skill_does_not_make_the_lesson_a_repeat() {
+    let env = LessonEnv::new(script(&["correct", "correct"], &[EMPTY_DRAFT]))
+        .await
+        .with_photo_skills()
+        .await;
+    env.seed_chat_diagnostic(ChatEnd::Abandoned);
+    let lesson = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&lesson).await.status, JobStatus::Succeeded);
+    let stops = env.skill("stops");
+    // The first placement: a fresh skill takes it, not max(0, min(3, peak 0)).
+    assert_eq!((stops.level, stops.peak_level), (lvl(3), lvl(3)));
+}
+
+#[tokio::test]
+async fn a_chat_diagnostic_that_placed_the_skill_makes_the_lesson_a_repeat() {
+    let env = LessonEnv::new(script(&["correct", "correct"], &[EMPTY_DRAFT]))
+        .await
+        .with_photo_skills()
+        .await;
+    env.seed_chat_diagnostic(ChatEnd::FinishedPlaced);
+    // Demoted since the chat placement: level 1 of a peak of 2.
+    env.edit_skill("stops", |s| {
+        s.level = lvl(1);
+        s.peak_level = lvl(2);
+    })
+    .await;
+    let lesson = env.diagnostic(&["stops"]).await;
+    env.answer_diagnostic(&lesson, &BLOCKS[..2]).await;
+    assert_eq!(env.run_job(&lesson).await.status, JobStatus::Succeeded);
+    let stops = env.skill("stops");
+    // Restored up to the peak, never above what was gained.
+    assert_eq!((stops.level, stops.peak_level), (lvl(2), lvl(2)));
+}
+
+#[tokio::test]
+async fn the_backends_surprise_probe_wins_over_a_missing_or_wrong_one() {
+    for model_probe in [None, Some("standard"), Some("teach_back")] {
+        let mut doc = socratic_doc(Some("stops"));
+        let mut sc = json!({"id": "sc", "type": "open_answer", "question": "Perché?",
+            "skill": "stops", "purpose": "surprise_check", "rubric": "Spiega."});
+        if let Some(p) = model_probe {
+            sc["probe"] = json!(p);
+        }
+        doc["blocks"].as_array_mut().unwrap().push(sc);
+        let plan =
+            super::generation::with_skill_keys(plan_json(), &["stops", "stops", "stops", "stops"]);
+        let mut env = LessonEnv::new(vec![
+            say(&plan.to_string()),
+            say(&doc.to_string()),
+            say(&grade_json("correct", json!(null))),
+        ])
+        .await
+        .with_photo_skills()
+        .await;
+        env.socratic = Some(crate::SocraticInput {
+            mode: domain::TopicMode::Socratic,
+            surprise: Some(crate::SurpriseCheck {
+                skill_key: domain::SkillKey::parse("stops").unwrap(),
+                skill_name: "stops".into(),
+                probe: Probe::EdgeCase,
+            }),
+        });
+        let job = env.generate().await;
+        assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+        let (lesson, document) = {
+            let s = env.f.repo.0.lock().unwrap();
+            (s.lessons[0].lesson.clone(), s.lessons[0].document.clone())
+        };
+        let block = document["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == "sc")
+            .unwrap()
+            .clone();
+        assert_eq!(block["probe"], "edge_case", "model probe {model_probe:?}");
+        env.send(&lesson, open_attempt_on("sc")).await;
+        let rows = env.evidence_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].evidence.probe, Probe::EdgeCase);
+    }
+}

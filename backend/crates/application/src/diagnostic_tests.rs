@@ -897,3 +897,410 @@ async fn the_job_places_the_skill_of_a_slot_graded_before_its_placement_ran() {
     assert_eq!(level_changes(&stored), vec![("s0".to_owned(), 0, 2)]);
     assert_eq!(e.level_of("s0"), 2);
 }
+
+/// A skill repository that lets another writer commit a demotion between the
+/// placement's read and its write: before each guarded update it still has
+/// `interferences` left, the skill is demoted (and stamped) first.
+struct Interfering {
+    inner: Arc<crate::fakes::MemRepo>,
+    interferences: std::sync::atomic::AtomicUsize,
+    guarded_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Interfering {
+    fn new(inner: &Arc<crate::fakes::MemRepo>, interferences: usize) -> Arc<Self> {
+        Arc::new(Self {
+            inner: inner.clone(),
+            interferences: interferences.into(),
+            guarded_calls: 0.into(),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl domain::SkillRepository for Interfering {
+    async fn replace_tree(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        branches: &[domain::SkillBranch],
+    ) -> Result<(), domain::RepositoryError> {
+        self.inner.replace_tree(user, topic, branches).await
+    }
+    async fn save_version(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        branches: &[domain::SkillBranch],
+        version: u32,
+        mission_version: u32,
+        proposed_at: time::OffsetDateTime,
+    ) -> Result<bool, domain::RepositoryError> {
+        self.inner
+            .save_version(user, topic, branches, version, mission_version, proposed_at)
+            .await
+    }
+    async fn save_backfill(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        branches: &[domain::SkillBranch],
+        version: u32,
+        mission_version: u32,
+        proposed_at: time::OffsetDateTime,
+        assignments: &[domain::RecordSkill],
+    ) -> Result<bool, domain::RepositoryError> {
+        self.inner
+            .save_backfill(
+                user,
+                topic,
+                branches,
+                version,
+                mission_version,
+                proposed_at,
+                assignments,
+            )
+            .await
+    }
+    async fn built_from_mission(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+    ) -> Result<Option<u32>, domain::RepositoryError> {
+        self.inner.built_from_mission(user, topic).await
+    }
+    async fn branches(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+    ) -> Result<Vec<domain::SkillBranch>, domain::RepositoryError> {
+        self.inner.branches(user, topic).await
+    }
+    async fn update_skill(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        skill: &Skill,
+    ) -> Result<(), domain::RepositoryError> {
+        self.inner.update_skill(user, topic, skill).await
+    }
+    async fn update_skill_guarded(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        expected: &Skill,
+        skill: &Skill,
+    ) -> Result<bool, domain::RepositoryError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let call = self.guarded_calls.fetch_add(1, SeqCst);
+        if self
+            .interferences
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            // A review's `again` lands after the placement read the skill.
+            let mut demoted = expected.clone();
+            demoted.level = domain::SkillLevel::new(expected.level.get().saturating_sub(1))
+                .unwrap_or(domain::SkillLevel::ZERO);
+            demoted.last_demoted_at = Some(NOW + Span::minutes(i64::try_from(call).unwrap() + 1));
+            self.inner.update_skill(user, topic, &demoted).await?;
+        }
+        self.inner
+            .update_skill_guarded(user, topic, expected, skill)
+            .await
+    }
+    async fn set_branch_status(
+        &self,
+        user: domain::UserId,
+        topic: domain::TopicId,
+        branch: &domain::SkillKey,
+        status: BranchStatus,
+    ) -> Result<(), domain::RepositoryError> {
+        self.inner
+            .set_branch_status(user, topic, branch, status)
+            .await
+    }
+}
+
+/// The placement service of `e` over a skill repository that interferes.
+fn placement_over(e: &Env, skills: Arc<Interfering>) -> crate::DiagnosticPlacement {
+    let repo = &e.repo;
+    let history = Arc::new(crate::DiagnosisHistory::new(
+        repo.clone(),
+        skills.clone(),
+        repo.clone(),
+    ));
+    let recorder = Arc::new(crate::SkillEvidence::new(
+        skills.clone(),
+        repo.clone(),
+        e.clock.clone(),
+        Arc::new(crate::fakes::SeqIds::default()),
+        history.clone(),
+    ));
+    crate::DiagnosticPlacement::new(
+        repo.clone(),
+        skills,
+        repo.clone(),
+        history,
+        recorder,
+        e.events.clone(),
+        e.clock.clone(),
+        Arc::new(crate::fakes::SeqIds::default()),
+    )
+}
+
+/// A level 1 skill (peak 1) and a diagnostic session whose two answers place it at 3.
+async fn answered_session(e: &Env) -> TutorSession {
+    fresh(e, 1);
+    {
+        let mut s = e.repo.0.lock().unwrap();
+        let skill = &mut s.skill_trees[0].1[0].skills[0];
+        skill.level = domain::SkillLevel::new(1).unwrap();
+        skill.peak_level = domain::SkillLevel::new(1).unwrap();
+    }
+    let session = e.diagnostic().await;
+    e.ask_and_grade(&session).await;
+    e.ask_and_grade(&session).await;
+    e.session(session.id)
+}
+
+#[tokio::test]
+async fn a_demotion_committed_during_the_placement_is_not_lost_and_the_placement_is_decided_again()
+{
+    use std::sync::atomic::Ordering::SeqCst;
+    let e = env(vec![grade("correct"), grade("correct")], SECOND).await;
+    let stored = answered_session(&e).await;
+    let skills = Interfering::new(&e.repo, 1);
+    let placement = placement_over(&e, skills.clone());
+    let topic = e.topic().await;
+
+    let done = placement.complete(USER, &topic, &stored).await.unwrap();
+
+    assert_eq!(skills.guarded_calls.load(SeqCst), 2, "decided again once");
+    let s0 = skill(&e, "s0");
+    // The demotion (1 -> 0) and its stamp survived the placement...
+    assert!(s0.last_demoted_at.is_some());
+    // ...and the placement was decided against the demoted state.
+    assert_eq!(s0.level.get(), 3);
+    assert_eq!(
+        done.result
+            .level_changes
+            .iter()
+            .map(|c| (c.from.get(), c.to.get()))
+            .collect::<Vec<_>>(),
+        vec![(0, 3)]
+    );
+}
+
+#[tokio::test]
+async fn a_placement_that_keeps_losing_the_race_fails_instead_of_dropping_the_placement() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let e = env(vec![grade("correct"), grade("correct")], SECOND).await;
+    let stored = answered_session(&e).await;
+    let skills = Interfering::new(&e.repo, usize::MAX);
+    let placement = placement_over(&e, skills.clone());
+    let topic = e.topic().await;
+
+    let outcome = placement.complete(USER, &topic, &stored).await;
+
+    assert!(outcome.is_err());
+    assert_eq!(skills.guarded_calls.load(SeqCst), 3);
+    assert_eq!(e.level_of("s0"), 0, "nothing was written over the demotion");
+}
+
+/// A `DiagnosisHistory` and the evidence of the one skill, for the unit tests
+/// of `is_first`.
+fn history_of(e: &Env) -> crate::DiagnosisHistory {
+    crate::DiagnosisHistory::new(e.repo.clone(), e.repo.clone(), e.repo.clone())
+}
+
+async fn first_for(
+    e: &Env,
+    history: &[domain::EvidenceRecord],
+    current: domain::SessionRef,
+) -> bool {
+    history_of(e)
+        .is_first(USER, topic_id(), &key("s0"), history, current)
+        .await
+        .unwrap()
+}
+
+fn chat_ref(id: uuid::Uuid) -> domain::SessionRef {
+    domain::SessionRef {
+        kind: domain::SessionKind::Chat,
+        id,
+    }
+}
+
+fn lesson_ref(id: domain::LessonId) -> domain::SessionRef {
+    domain::SessionRef {
+        kind: domain::SessionKind::Lesson,
+        id: id.as_uuid(),
+    }
+}
+
+/// A diagnostic lesson stored with `status`, and the evidence it left on s0.
+async fn diagnostic_lesson(
+    e: &Env,
+    n: u128,
+    status: domain::LessonStatus,
+) -> (domain::LessonId, domain::EvidenceRecord) {
+    use domain::LessonRepository;
+    let id = domain::LessonId::new(uuid::Uuid::from_u128(0x900 + n));
+    e.repo
+        .insert_generated(&domain::GeneratedLesson {
+            quality_warnings: vec![],
+            id,
+            topic_id: topic_id(),
+            job_id: domain::JobId::new(uuid::Uuid::from_u128(0xa00 + n)),
+            meta: domain::LessonMeta {
+                title: "Diagnosis".to_owned(),
+                objective: "Place".to_owned(),
+                estimated_minutes: 5,
+                catalog_version: 1,
+            },
+            mission_version: 1,
+            tutoring_mode: domain::TopicMode::Socratic,
+            kind: domain::LessonKind::Diagnostic,
+            branch_key: Some(key("main")),
+            skill_keys: vec![],
+            document: json!({}),
+            plan: json!({}),
+            component_requests: vec![],
+            created_at: NOW,
+        })
+        .await
+        .unwrap();
+    e.repo
+        .0
+        .lock()
+        .unwrap()
+        .lessons
+        .iter_mut()
+        .find(|l| l.lesson.id == id)
+        .unwrap()
+        .lesson
+        .status = status;
+    let mut record = diagnostic_evidence_template(e);
+    record.id = domain::EvidenceId::new(uuid::Uuid::from_u128(0xb00 + n));
+    record.lesson_id = Some(id);
+    record.evidence.session = Some(lesson_ref(id));
+    (id, record)
+}
+
+/// Any stored diagnostic evidence, to be reshaped by the caller.
+fn diagnostic_evidence_template(e: &Env) -> domain::EvidenceRecord {
+    diagnostic_evidence(e).remove(0)
+}
+
+/// A one-skill chat diagnostic answered `answers` times (two complete it).
+async fn chat_diagnostic(e: &Env, answers: usize) -> TutorSession {
+    fresh(e, 1);
+    let session = e.diagnostic().await;
+    for _ in 0..answers {
+        e.ask_and_grade(&session).await;
+    }
+    if answers == 2 {
+        assert_eq!(e.next(&session).await["done"], true);
+    }
+    e.session(session.id)
+}
+
+#[tokio::test]
+async fn a_finished_chat_that_placed_the_skill_counts_as_an_earlier_diagnosis() {
+    let e = env(vec![grade("correct"), grade("correct")], SECOND).await;
+    let finished = chat_diagnostic(&e, 2).await;
+    assert_eq!(finished.status, TutorSessionStatus::Finished);
+    let history = diagnostic_evidence(&e);
+
+    let elsewhere = chat_ref(uuid::Uuid::from_u128(0xdead));
+    assert!(!first_for(&e, &history, elsewhere).await);
+}
+
+#[tokio::test]
+async fn an_unfinished_chat_does_not_count_as_an_earlier_diagnosis() {
+    let e = env(vec![grade("correct")], SECOND).await;
+    let open = chat_diagnostic(&e, 1).await;
+    assert_eq!(open.status, TutorSessionStatus::Active);
+    let history = diagnostic_evidence(&e);
+    assert_eq!(history.len(), 1);
+
+    let elsewhere = chat_ref(uuid::Uuid::from_u128(0xdead));
+    assert!(first_for(&e, &history, elsewhere).await);
+}
+
+#[tokio::test]
+async fn the_session_being_placed_never_counts_against_itself() {
+    let e = env(vec![grade("correct"), grade("correct")], SECOND).await;
+    let finished = chat_diagnostic(&e, 2).await;
+    let history = diagnostic_evidence(&e);
+
+    assert!(first_for(&e, &history, chat_ref(finished.id.as_uuid())).await);
+}
+
+#[tokio::test]
+async fn a_completed_lesson_diagnostic_counts_and_an_unfinished_one_does_not() {
+    let e = env(vec![grade("correct")], SECOND).await;
+    chat_diagnostic(&e, 1).await;
+    let (open, open_evidence) = diagnostic_lesson(&e, 1, domain::LessonStatus::InProgress).await;
+    let (done, done_evidence) = diagnostic_lesson(&e, 2, domain::LessonStatus::Completed).await;
+    // Only lesson evidence is in the history: the chat one is not finished.
+    let elsewhere = chat_ref(uuid::Uuid::from_u128(0xdead));
+
+    assert!(first_for(&e, std::slice::from_ref(&open_evidence), elsewhere).await);
+    assert!(!first_for(&e, std::slice::from_ref(&done_evidence), elsewhere).await);
+    // The completed lesson itself is excluded; the open one does not count.
+    let both = [open_evidence, done_evidence];
+    assert!(first_for(&e, &both, lesson_ref(done)).await);
+    assert!(!first_for(&e, &both, lesson_ref(open)).await);
+}
+
+#[tokio::test]
+async fn a_late_placement_that_keeps_losing_the_race_is_recovered_by_the_repair() {
+    let e = env(vec![late(), bad()], Duration::from_millis(50)).await;
+    fresh(&e, 1);
+    let session = e.diagnostic().await;
+    e.ask_and_grade(&session).await;
+    e.next(&session).await;
+    // The slot is graded after the session finished, its evidence stored, the
+    // skill not yet placed (the crash window of the job test above).
+    let mut slot = e.slot();
+    let answer = slot.answer_message_id.unwrap();
+    slot.grade(
+        "q".into(),
+        answer,
+        domain::SlotVerdict::Correct,
+        Some("f".into()),
+        *e.clock.0.lock().unwrap(),
+    )
+    .unwrap();
+    e.repo.update_slot(USER, &slot).await.unwrap();
+    let topic = e.topic().await;
+    e.grading
+        .ensure_evidence(USER, &topic, &slot)
+        .await
+        .unwrap();
+    let before = e.session(session.id);
+
+    let skills = Interfering::new(&e.repo, usize::MAX);
+    let outcome = placement_over(&e, skills.clone())
+        .settle_late(USER, &topic, &slot)
+        .await;
+
+    assert!(outcome.is_err());
+    let demoted = skill(&e, "s0");
+    assert_eq!(
+        demoted.level.get(),
+        0,
+        "nothing was written over the demotion"
+    );
+    assert!(demoted.last_demoted_at.is_some(), "the demotion survived");
+    assert_eq!(e.session(session.id), before, "the result is untouched");
+
+    // The contention is over: the repair of the graded slot places it.
+    e.grading.repair(USER, &topic, slot).await.unwrap();
+    let stored = e.session(session.id);
+    assert_eq!(stored.result.as_ref().unwrap().pending_count, 0);
+    assert_eq!(level_changes(&stored).len(), 1);
+    assert_eq!(e.level_of("s0"), 2);
+}

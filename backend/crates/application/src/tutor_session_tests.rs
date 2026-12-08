@@ -80,6 +80,11 @@ async fn env() -> Env {
         repo.clone(),
         clock.clone(),
         Arc::new(SeqIds::default()),
+        Arc::new(crate::DiagnosisHistory::new(
+            repo.clone(),
+            repo.clone(),
+            repo.clone(),
+        )),
     ));
     let surprise = Arc::new(SurpriseChecks::new(
         repo.clone(),
@@ -699,6 +704,11 @@ mod messages {
             f.repo.clone(),
             f.clock.clone(),
             Arc::new(SeqIds::default()),
+            Arc::new(crate::DiagnosisHistory::new(
+                f.repo.clone(),
+                f.repo.clone(),
+                f.repo.clone(),
+            )),
         ));
         let surprise = Arc::new(SurpriseChecks::new(
             f.repo.clone(),

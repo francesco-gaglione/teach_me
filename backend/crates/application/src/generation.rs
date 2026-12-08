@@ -1306,6 +1306,13 @@ impl GenerateLesson {
         quality_warnings: Vec<domain::LessonQualityWarning>,
     ) -> Result<Lesson, JobErrorCode> {
         restore_source_urls(&mut document, &brief.resources);
+        // The one place the validated document becomes the stored one: the
+        // backend's surprise-check choice (skill and probe) wins over the model's.
+        if resolved.kind == domain::LessonKind::Lesson
+            && let Some(choice) = &resolved.socratic.surprise
+        {
+            crate::socratic_input::apply_surprise_choice(&mut document, choice);
+        }
         // The model's figure is replaced by the formula over the real prose
         // words and exercises (`domain::lesson_minutes`).
         let minutes = domain::document_minutes(&document)

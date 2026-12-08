@@ -329,6 +329,11 @@ impl LessonEnv {
             self.f.repo.clone(),
             self.f.clock.clone(),
             self.ids.clone(),
+            Arc::new(crate::DiagnosisHistory::new(
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+                self.f.repo.clone(),
+            )),
         ))
     }
 
