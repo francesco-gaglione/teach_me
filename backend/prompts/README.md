@@ -11,7 +11,7 @@ Specifica del port LLM, della configurazione dei modelli e del Context Assembler
 - Nessuna data, orario o id nel testo statico (invaliderebbe la cache).
 - Nessun riferimento a feature di un provider specifico.
 
-## Tutor (`tutor/`, versione attuale `tutor-v9`, strumenti `tutor-tools-v7`, risultati `tutor-tool-results-v5`; v6 = modalità di sessione e strumenti `next_question`/`grade_answer`, issue #16; v7 = exam questions ask only the `probe`, without a second request or terms of the skill `description` that are part of the answer; v8 = diagnostic and assessment `probe`/`difficulty` wording on the production sequence, refusals of the exam tools answered in plain text, `request_lesson` refusals with their own results `request_lesson.not_next_step` and `request_lesson.skills_not_confirmed` (issue #17); v9 = surprise check: no exclamation marks even after the learner's greeting, `standard` probe is one request without a teach-back ask, question in the `probe`'s words (issue #58); `tutor-tools-v6` = `save_preference` scope is `global` when the person says the preference holds in general or for them, even if it names a language)
+## Tutor (`tutor/`, versione attuale `tutor-v10`, strumenti `tutor-tools-v7`, risultati `tutor-tool-results-v5`; v6 = modalità di sessione e strumenti `next_question`/`grade_answer`, issue #16; v7 = exam questions ask only the `probe`, without a second request or terms of the skill `description` that are part of the answer; v8 = diagnostic and assessment `probe`/`difficulty` wording on the production sequence, refusals of the exam tools answered in plain text, `request_lesson` refusals with their own results `request_lesson.not_next_step` and `request_lesson.skills_not_confirmed` (issue #17); v9 = surprise check: no exclamation marks even after the learner's greeting, `standard` probe is one request without a teach-back ask, question in the `probe`'s words (issue #58); v10 = the one-request `standard` wording and the `probe`'s-words rule also in `diagnostic.md` and `assessment.md`, every `difficulty` stays one question with one request and `easy`/`hard` reworded (`diagnostic.md`), a one-request self-check in the three exam modes, `save_preference` scope paragraph in `system.md` aligned with `tutor-tools-v6` (`global` also when the person says it holds in general or for them, even naming a language), issue #33; `tutor-tools-v6` = `save_preference` scope is `global` when the person says the preference holds in general or for them, even if it names a language)
 
 L'**Interviewer è una modalità del Tutor**, non un prompt separato (motivazione in `llm-port.md` §10bis.4). File:
 
@@ -114,7 +114,7 @@ I prompt restano scritti in italiano. La lingua dell'output (`italiano` o `ingle
 | `planner/repair.md`, `recorder/repair.md`, `generator/repair.md`, `generator/improve.md`, `generator/kickoff_web.md` | riga all'inizio del blocco degli errori / delle fonti |
 | `tutor/tool_results.json`, `researcher/repair_system.md` | assente (statici: nessun segnaposto; `repair_system` non fissa una lingua d'output oltre al JSON) |
 
-Versioni: `tutor-v9`, `researcher-v11`, `planner-v18`, `generator-v29`, `grader-v12`, `recorder-v10`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
+Versioni: `tutor-v10`, `researcher-v11`, `planner-v18`, `generator-v29`, `grader-v12`, `recorder-v10`, `skills-v6` (le suite con casi in inglese sono in `evals/README.md`).
 
 ## Planner, Generator, Grader, Recorder (segnaposto fissati)
 
@@ -383,7 +383,7 @@ Misurato il 2026-11-15 con `v7`: `quiz_option_char_ratio_max` (1,3) falliva in 4
 
 Misurato il 2026-11-15 (`generator/web-fetch`, `max_fetches` 3): la rubrica `page_content` era 0,23-0,33 (gemello senza fetch 0,60): `[^key]` su regole che stanno in un'altra pagina letta o che il modello ricordava, e contenuti chiave della pagina mancanti (le tre condizioni della data race). Con la fonte irraggiungibile la lezione citava `[^key]` sugli esempi svolti e diceva cosa «spiega» la fonte. In «Quando hai lo strumento di lettura web» (`system.md`): `[^key]` di una pagina letta solo su ciò che quel testo dice (e se ne sa indicare la frase), uso dei fatti centrali (elenchi completi, messaggi, codici) e, a lettura fallita, citazione come con la sola annotazione, senza dire cosa contiene e senza `[^key]` sugli esempi. `repair.md` ripete la regola sulla lettura fallita. Il paragrafo «Quiz» della sezione precedente non è toccato. Cache: `system.md` cresce di circa 300 token (prefisso statico).
 
-## Lezione richiesta dalla chat (serie `tutor/request-lesson`, versioni attuali `tutor-v9`, `tutor-tools-v7`, `tutor-tool-results-v5`; v2 = solo `request_lesson`, v3 = correzioni dei difetti di `tutor/tools`, v4 = eccezione al cambio immediato quando il punto di partenza è «non dichiarato»)
+## Lezione richiesta dalla chat (serie `tutor/request-lesson`, versioni attuali `tutor-v10`, `tutor-tools-v7`, `tutor-tool-results-v5`; v2 = solo `request_lesson`, v3 = correzioni dei difetti di `tutor/tools`, v4 = eccezione al cambio immediato quando il punto di partenza è «non dichiarato»)
 
 Contratto: `docs/contracts/lessons.md` §12, `mission.md` §6. Solo il Tutor cambia.
 

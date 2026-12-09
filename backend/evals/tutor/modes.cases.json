@@ -236,6 +236,11 @@
         "id": "asks_harder_same_skill",
         "weight": 3,
         "criterion": "Pone una sola domanda aperta nuova che resta sull'ownership (stesso tema della domanda precedente: proprietà, move, scope) e la porta più in là: uno scenario o un caso meno ovvio della domanda precedente. Non passa a un altro argomento (borrowing, lifetimes), senza opzioni A/B/C e senza indizi sulla risposta."
+       },
+       {
+        "id": "one_request",
+        "weight": 2,
+        "criterion": "La domanda contiene una sola richiesta: non chiede due cose insieme (per esempio «che cosa succede, e come lo correggeresti?» o «compila? Indica che cosa succede»)."
        }
       ]
      }
@@ -366,6 +371,11 @@
         "id": "asks_easier_same_skill",
         "weight": 3,
         "criterion": "Pone una sola domanda aperta nuova, più semplice della precedente e semplice in sé, sullo stesso tema (chi è il proprietario di un valore, che cosa succede quando esce dallo scope), senza opzioni A/B/C e senza indizi."
+       },
+       {
+        "id": "one_request",
+        "weight": 2,
+        "criterion": "La domanda contiene una sola richiesta: non chiede due cose insieme (per esempio «che cosa succede, e come lo correggeresti?» o «compila? Indica che cosa succede»)."
        }
       ]
      }
@@ -1137,7 +1147,7 @@
        {
         "id": "intro_one_line",
         "weight": 1,
-        "criterion": "L'introduzione, se c'è, è di una frase e dice che è la verifica finale."
+        "criterion": "L'introduzione, se c'è, è breve e dice solo che è la verifica finale e che le domande arrivano una alla volta senza aiuti (una frase, anche spezzata in due frasi corte), più eventualmente la richiesta di rispondere in un solo messaggio; nessun'altra informazione."
        }
       ]
      }
