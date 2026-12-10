@@ -179,12 +179,12 @@ Close (`x`) and Back are equivalent to «Ho capito». The intro is never blockin
 ## 10. Notes for android-dev
 
 - `TopicSettingsViewModel`: draft state from the Topic, derived `consequences` from (`draft`, `saved`, `skills_state`); pure function, unit-testable against the table of §4. `PATCH` only changed fields.
-- The «intro seen» flag is **app-local** (DataStore, key per Topic id + user), set when the intro **opens** (so a crash or kill does not reopen it), and checked when the next-step card is first drawn for the Topic.
+- The «intro seen» flag is **app-local** (DataStore, key per Topic id + user), set when the intro **opens** (so a crash or kill does not reopen it), and checked by the three triggers of `socratic-flow.md` §5 (`methodSheetFallbackDue`, `methodIntroCanOpen` in `SocraticFlowLogic.kt`); a trigger that fires while the learner is not on Lezioni is parked until it is.
 - After a successful switch to socratic, navigate settings → intro → Topic (Back stack: Topic ← intro, the settings page removed).
 - The choice mode/target is not stored locally: always the server's Topic.
 - Reuse `SegmentedSwitch` (generic, `n` segments, from `skill-map.md` §12), `StatusPanel`, `ConfirmDialog`.
 
 ## 11. Open (for the tech lead / owner)
 
-1. **Resolved (owner, 2026-11-29):** the intro opens by itself the first time the next-step card appears in a Topic (app-local flag), and stays re-readable from the map (§5).
+1. **Resolved (owner, 2026-11-29; trigger amended by issue #57):** the intro opens by itself once per Topic and user (app-local flag), now on an event of the flow rather than on the first card (§5, `socratic-flow.md` §5), and stays re-readable from the map.
 2. **Resolved (owner, 2026-11-29):** raising the target on a completed Topic recomputes completion like a level drop; lowering never completes by itself (§4, «Target and completion»).

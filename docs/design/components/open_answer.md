@@ -182,7 +182,7 @@ A **turn** = one attempt: «La tua risposta» box + the panel with `grade.feedba
 | end of the loop | all turns collapsed except the last (§S2.5) |
 
 - **`TurnRow`** (a `Disclosure` of `base-components`): min height 48 dp (`TurnRowMinHeight`), full width, padding 16 x 8, `Role.Button` with `expanded` state, `onClickLabel` «Mostra» / «Nascondi». Content: verdict icon 20 dp (`check-circle` / `minus-circle` / `x-circle`) in `inkSoft` + «Risposta precedente · Quasi» in `ui.label` `ink` + chevron 20 `inkSoft`. The icon is **not** in the verdict colour on purpose: icon shape + word carry the meaning (P8), and no new colour pairing is needed. **No ordinals** (they would show the loop number, decision 2): every collapsed row reads «Risposta precedente · {word}»; when the lesson is read-only (L9) the same label is used. Order carries the sequence: rows are listed by position, oldest first. The verdict word is the fixed word of `_exercises.md` §4.
-- Expanded `TurnRow`: shows, in this order, «La tua risposta» box and the feedback panel (static, no live region), 12 dp apart; hairline `line` between turns. Several rows may be open together; state is local per `block.id` + `attempt_number` and not persisted across restarts (collapsed on restore).
+- Expanded `TurnRow`: shows, in this order, «La tua risposta» box and the feedback panel (static, no live region), 12 dp apart; no hairline is drawn between turns (the hairline of §S2.1 sits only above «Rilancio»). Several rows may be open together; state is local per `block.id` + `attempt_number` and not persisted across restarts (collapsed on restore).
 - The history is **ordered chronologically top to bottom**, newest at the bottom, next to the field (the thread reads like a conversation, contiguity). Nothing is ever deleted from the screen until the lesson is closed.
 - Why collapse: on a 1280 x 800 dp tablet landscape (column 600 dp) one expanded turn is ~280-340 dp; two expanded turns plus the follow-up would push the field under the IME. Old feedback is not needed to answer the new question (it is self-contained, §S2.7); it stays one tap away for review (Mayer: segmenting and coherence).
 
@@ -246,7 +246,7 @@ Same panel as the sections above («Risposta registrata», «Valuta ora», the `
 ### S2.6b Phone (compact, portrait)
 
 - Same structure, one column with 16 dp margins. `TurnRow` full width; its text wraps to 2 lines before the chevron moves.
-- «Invia» and its reason stack (button above, reason below) below 400 dp width or at font scale ≥ 1.3 (`StackBelowWidth = 400.dp`, `StackAboveFontScale = 1.3f`, as `skill-map.md` §11).
+- «Invia» and its reason stack (button above, reason below) at font scale > 1.3 only (`PrimaryAction`); the 400 dp width rule exists only for the two buttons of the diagnostic card (`assessment-lessons.md` §7b).
 - Portrait with the IME open: visible height ≈ 780 − 24 (status) − 56 (TopBar) − ~300 (IME) ≈ 400 dp. The follow-up turn (eyebrow + question up to 5 lines + field of 4 lines + «Invia») is ≈ 330-400 dp, so it fits only with a short question; the scroll target is therefore the **field with the last two lines of the question above it**, never the top of the turn. The follow-up question is self-contained, so cutting the top is safe. The explained panel (§S2.5) scrolls as any panel: top of the panel 24 dp under the TopBar, then free scroll.
 - Hardware keyboard rules (Ctrl+Enter) apply to phones with keyboards too.
 
@@ -493,7 +493,7 @@ Tally: right 14, wrong 3 (#4, #7, #16), unclear 1 (#1).
 **After the answer** (one attempt; the loop never starts, even if the verdict is wrong):
 - Panel with the verdict word and `feedback`, then «La tua risposta» box (as above). `grade.follow_up` is `null` by contract; if it is not null (anomaly) the app **ignores** it.
 - `partial`: see §S4 (strict).
-- **Disclosure line** (Decided (owner, 2026-11-29): one neutral line after the answer): under the panel, `ui.body` `inkSoft`, **after** the answer, only the neutral sentence «Questa era una domanda a sorpresa su qualcosa che avevi già visto.»; for `partial` the §S4 line follows it. **No sentence about a level dropping** here: that rule lives in the method intro and on the map legend (`skill-map.md` §5.4), and repeating it at this moment would read as a penalty notice (the `Attempt` has no level, and the demotion is limited to one a day per skill). The line never names the skill and cannot cue anything because the answer is already given.
+- **Disclosure line** (Decided (owner, 2026-11-29): one neutral line after the answer; drawn **only in a lesson with `tutoring_mode = socratic`**: in a standard lesson a `surprise_check` is a plain `open_answer` with the §S4 line only): under the panel, `ui.body` `inkSoft`, **after** the answer, only the neutral sentence «Questa era una domanda a sorpresa su qualcosa che avevi già visto.»; for `partial` the §S4 line follows it. **No sentence about a level dropping** here: that rule lives in the method intro and on the map legend (`skill-map.md` §5.4), and repeating it at this moment would read as a penalty notice (the `Attempt` has no level, and the demotion is limited to one a day per skill). The line never names the skill and cannot cue anything because the answer is already given.
 - «Ne parlo col Tutor» appears for `partial`/`incorrect` (the check is over; the Tutor may now explain). No explanation block, no recheck mention.
 - Recap row: «Corretto» / «Da rivedere» as for `open_answer` (no special wording; the recap does not say "check").
 - `ContinueBar`: unlocked after the answer, as any exercise.
@@ -516,7 +516,7 @@ Short form here; the screen, copy and flow are in `../screens/assessment-lessons
 
 ## S6. Constants (code, no change to `tokens.json`)
 
-`TurnRowMinHeight = 48.dp` · `FollowUpDividerMargin = 16.dp` · `TurnGap = 12.dp` · `FollowUpFieldMinLines = 4` (120 dp, as attempt 1) · `GradeSlowAfter = 8.seconds` · `GradeGiveUpAfter = 25.seconds` (unchanged). Strings: `open_answer_followup_eyebrow`, `open_answer_explained_title`, `open_answer_guided_caption`, `open_answer_locked_reason_followup`, `open_answer_strict_partial_*`, `open_answer_surprise_disclosure_*`.
+`TurnRowMinHeight = 48.dp` · `FollowUpDividerMargin = 16.dp` · `TurnGap = 12.dp` · `ANSWER_MIN_LINES = 4` (field min 120 dp, `ANSWER_MIN_HEIGHT`, as attempt 1) · `SLOW_EVALUATION_MS = 8_000` (`OpenAnswerBlock.kt`) · `OPEN_ANSWER_CLIENT_TIMEOUT_MS = 25_000` (`core/model` `Lessons.kt`, the client gives up). Strings (module `sdui` unless noted): `sdui_open_followup_eyebrow`, `sdui_open_followup_announce`, `sdui_open_explained_title`, `sdui_open_guided_caption`, `sdui_open_turn_*`, `sdui_open_strict_partial*`, `sdui_open_surprise_disclosure`; `lesson_locked_followup` (`feature/lesson`). Recap labels: `lesson_summary_after_follow_up`, `lesson_summary_explained`.
 
 ## S7. What the app must not do (socratic `open_answer`)
 

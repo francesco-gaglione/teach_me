@@ -41,7 +41,7 @@ Socratic mode, top to bottom in the 600 dp column: **`NextStepCard`** (replaces 
 - **Reviews row** (`topic.md` F3.B2 «Ripassa questo argomento»): **not drawn in socratic mode**. When reviews are due the next step *is* `reviews` (§3), so the row would be a duplicate entry and a second route to an action the path already prescribes. In standard mode it stays as today.
 - **Primary button**: the card's. At most one primary per tab, as everywhere (`base-components` §1).
 - Generation states of a lesson (job `queued`/`running`: F3.C; `failed`: F3.D) keep their panels **instead of the card**, as today; they correspond to `wait` / `lesson_generating` (§3, row 5).
-- **Standard mode** (`kind = unguided`, `reason = standard_mode`): the card `topic.md` F3.B and the list are **unchanged**, including «Genera un'altra lezione» and the reviews row. Nothing is blocked. The only addition is `StandardAssessmentHint` (§6).
+- **Standard mode** (`kind = unguided`, `reason = standard_mode`): the card `topic.md` F3.B and the list are **unchanged**, including «Genera un'altra lezione» and the reviews row. Nothing is blocked. The only planned addition, `StandardAssessmentHint` (§6), is **not implemented**.
 
 ### Data and refresh
 
@@ -63,11 +63,12 @@ The call has the intended side effect of starting `skill_backfill`; the tab show
 | 7 | `diagnostic` / `branch_start` | `branch_key`, `lesson_id?`, `via`, `default_via` | **Diagnosi: {nome del ramo}** (flat: **Diagnosi**) · «Prima di spiegarti qualcosa vediamo che cosa sai già: qualche domanda, dalla più facile alla più difficile. Non serve a giudicarti, serve a partire dal punto giusto.» | `ViaChoice` (§4) |
 | 8 | `lesson` / `skills_below_target` | `branch_key`, `lesson_id?`, `via = ["lesson"]` | **Prossima lezione** · «La scelgo io: si concentra sulle abilità del ramo «{nome}» che non sono ancora all'obiettivo.» (flat: «…sulle abilità che non sono ancora all'obiettivo.») | **Primary «Genera lezione»** (icon `sparkles`); if `lesson_id` is set: **«Riprendi la lezione»** opening that lesson, no `POST`. **No** «Genera un'altra lezione» |
 | 9 | `branch_assessment` / `branch_ready` | `branch_key`, `lesson_id?`, `via`, `default_via` | **Verifica del ramo «{nome}»** · «Tutte le abilità del ramo sono all'obiettivo. Una domanda aperta per abilità, senza rilanci. Ogni risposta giusta conta come prova, anche se la verifica non è superata.» | `ViaChoice` |
-| 10 | `wait` / `assessment_cooldown` | `branch_key` (null = final), `available_at` | **Verifica da ripetere** (branch: **Verifica del ramo «{nome}»**) · «Potrai ripeterla {available_at}. Il tempo fra due prove aiuta a fissare.» (absolute time, `skill-map.md` §6.1) | none. `Surface static`, icon `clock` |
+| 10 | `wait` / `assessment_cooldown` | `branch_key` (null = final), `available_at` | **Verifica da ripetere** (branch: **Verifica del ramo «{nome}»**) · «Potrai ripeterla {available_at}. Il tempo fra due prove aiuta a fissare.» (absolute time, `skill-map.md` §6.1); when `available_at` is missing: «Potrai ripeterla più tardi. Il tempo fra due prove aiuta a fissare.» | none. `Surface static`, icon `clock` |
 | 11 | `final_assessment` / `topic_ready` | `via`, `default_via`, `lesson_id?` | **Verifica finale** · «Tutte le abilità sono all'obiettivo. Ultimo passo: una domanda per ramo sull'abilità più debole e un problema che le mette insieme.» (flat: «una domanda per abilità e un problema…») | `ViaChoice` |
 | 12 | `final_assessment` / `needs_recheck` | as 11 | **Verifica finale** · «Alcune abilità erano scese e ora sono tornate all'obiettivo. Per riconfermare l'argomento serve una nuova verifica finale.» | `ViaChoice` |
 | 13 | `unguided` / `standard_mode` | – | not drawn (§2, standard) | – |
 | – | unknown `kind` or `reason` | – | **Prossimo passo** · «Aggiorna l'app per vedere il prossimo passo.» | none; the map link stays |
+| – | `GET next-step` answers `409 no_active_skills` (`skills.md` §9, §10: confirmed Topic with no `active` skill; also when `start` answers it) | – | `Surface static`, no eyebrow: **Nessuna abilità da imparare** · «Non ci sono abilità attive in questo argomento. Guarda la mappa per vedere cosa è cambiato.» (`NoActiveSkillsCard`) | text button «Vedi la mappa» |
 
 Rules for the table:
 - The **reason sentence is always present**, and always written from the `reason` code, never from the `kind` alone: two kinds can share a title but not a reason.
@@ -114,7 +115,7 @@ Body `{"kind", "branch_key", "via"}`, with the `kind` and `branch_key` **of the 
 
 | Response | Behaviour |
 |---|---|
-| `202 {via:"lesson", job}` | the card becomes the preparation panel (F3.C), title by step: «Preparo la diagnosi», «Preparo la lezione», «Preparo la verifica». On `job_updated` done, the next `GET next-step` gives the lesson to open: the card shows **«Apri la lezione»** (primary; `lesson_id`), and a Toast «La lezione è pronta.» if the person left the tab (as F3.C) |
+| `202 {via:"lesson", job}` | the card becomes the preparation panel (F3.C), the panel is the generic one of F3.C, titled «Sto preparando la lezione» (`lessons_preparing_title`); the per-step titles first specified here («Preparo la diagnosi», «Preparo la lezione», «Preparo la verifica») are **not implemented**. On `job_updated` done, the next `GET next-step` gives the lesson to open: the card shows **«Apri la lezione»** (primary; `lesson_id`), and a Toast «La lezione è pronta.» if the person left the tab (as F3.C) |
 | `201 {via:"chat", session}` | go to the tab **Chat** with the session open (`chat.md`); the Tutor asks the first question. Returning to Lezioni refetches the step |
 | `409 not_next_step` | the step changed (another device, a job finished): silent refetch and Toast «Il passo è cambiato: ecco il prossimo.» |
 | `409 session_active` | there is already an open conversation: Toast «C'è già una conversazione in corso.» with action «Vai alla chat» |
@@ -127,7 +128,9 @@ Body `{"kind", "branch_key", "via"}`, with the `kind` and `branch_key` **of the 
 
 After a successful start the choice is saved by the backend (`Topic.last_check_via`); the app does not store it.
 
-## 6. Standard mode: `StandardAssessmentHint`
+## 6. Standard mode: `StandardAssessmentHint` (not implemented)
+
+> **Status (checked in `android/`, 2026-12-10):** the app has no such button, string or icon use: in standard mode the tab is unchanged and the optional final assessment is reachable only from the skill map, whose final block carries the word «Facoltativa.» (`skillmap_final_available_standard`, `SkillMapView.kt`). The text below is the intended design, kept for a decision (§12).
 
 Only in standard mode, only when `GET /topics/{id}/skills` says `final_assessment.status = available` (the tab reads the map once on opening). A `Button` testuale 48 dp under the card, icon `clipboard-check` 20 `accent`, text **«Verifica finale disponibile · facoltativa»**, one line `ui.bodyS` `inkSoft` «Tutte le abilità sono all'obiettivo: se vuoi, la fai quando preferisci.» Tap → tab «Cosa sai» › Mappa, at the final-assessment block, which holds `ViaChoice`. No badge, no reminder, no repetition. Nothing is drawn in any other standard state.
 
@@ -168,5 +171,5 @@ A list of upcoming steps («poi, poi…»), a counter of remaining steps, a prog
 2. **Diagnosis versus estimate.** For an existing topic with `estimated` skills the step is a «confirmation diagnostic» (`branch_start` too, `skills.md` §7.5). The `reason` is the same, so the card shows the same text. If a different sentence is wanted («Confermiamo i livelli stimati»), the contract needs a distinct `reason` or a flag.
 3. **`lesson_id` on diagnostic and assessment steps.** The card opens the existing lesson without calling `start`. Confirm that is the intended use of `lesson_id` (and that `start` is not meant to be re-called to resume).
 4. **Resolved:** after `completed` in socratic mode no lesson can be generated from the card; the person gets «Parla con il Tutor» (mission change) and «Impostazioni dell'argomento» (§3 row 6).
-5. **Resolved (owner, 2026-11-29):** the intro opens by itself the first time the card appears in a Topic (§7; `topic-settings.md` §5).
-6. **Discoverability of the optional assessment in standard mode** (`StandardAssessmentHint`, §6) costs one extra `GET /topics/{id}/skills` on opening the tab. Alternative with no extra call: a field `final_assessment_available` in the `unguided` NextStep. Owner/tech lead to choose.
+5. **Resolved (owner, 2026-11-29; trigger amended by issue #57):** the intro opens by itself once per Topic and user, now on an event of the flow rather than on the first card (§7; `topic-settings.md` §5, `socratic-flow.md` §5).
+6. **Discoverability of the optional assessment in standard mode** (`StandardAssessmentHint`, §6; not implemented, see the status note there) would cost one extra `GET /topics/{id}/skills` on opening the tab. Alternative with no extra call: a field `final_assessment_available` in the `unguided` NextStep. Owner/tech lead to choose.

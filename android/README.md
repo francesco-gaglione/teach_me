@@ -22,15 +22,20 @@ Versions are pinned in `gradle/libs.versions.toml`; the Gradle wrapper pins Grad
 |---|---|
 | `app` | Application, MainActivity, navigation, expanded list-detail container (`LibraryScreen`); `reminders/`: hourly WorkManager check of due review cards, notification, scheduler (ADR 0012) |
 | `core:designsystem` | `TeachTheme` + base components + Lucide icons + fonts |
-| `core:model` | Pure Kotlin: session and user scope, LLM key state, health, API error, folder/topic models and repository interfaces |
-| `core:network` | Ktor client, `HealthApi`, `FolderApi`/`TopicApi`, error parsing |
-| `core:data` | Session (`SessionRepository`, token wrapped by the Android Keystore), per-user queues, LLM key monitor, `LibraryStateRepository`; folder/topic repositories; flash inbox; last notified review count per user |
-| `core:ui` | Shared UI of the feature modules: dialog wiring, error mapping texts, topic state chip |
-| `sdui` | Lesson renderer: block registry and native components |
+| `core:model` | Pure Kotlin: session and user scope, LLM key state, health, API error, models and repository interfaces of folders/topics, mission, resources, chat, lessons, skills (`Skills.kt`), next step (`NextStep.kt`), Tutor sessions (`TutorSession.kt`), reviews, read aloud and dictation; the review reminder rules |
+| `core:network` | Ktor client, one `*Api` per backend area (auth, folders/topics, mission, resources, documents, chat, lessons, skills, next step, Tutor sessions, reviews, audio, stt), SSE, error parsing |
+| `core:data` | Session (`SessionRepository`, token wrapped by the Android Keystore), per-user queues, LLM key monitor, `LibraryStateRepository`; the repository implementations of `core:model` (library, mission, resources, chat, lessons, `DefaultSkillsRepository`, `DefaultNextStepRepository`, `DefaultTutorSessionRepository`, reviews, audio, stt); `Media3ClipPlayer`; device `settings` DataStore; flash inbox; last notified review count per user |
+| `core:ui` | Shared UI of the feature modules: dialog wiring, error mapping texts, topic state chip, dictation hosts, microphone and notification permission dialogs, LLM key notice and budget panel |
+| `sdui` | Lesson renderer: block registry and native components (incl. `prediction` and the socratic loop of `open_answer`), exercise state and local grading |
 | `feature:login` | Sign-in screen (address, user name, password) |
-| `feature:settings` | Settings: account, sign out, LLM key (write only), change password, connection test |
+| `feature:settings` | Settings: account, sign out, LLM key (write only), change password, notifications, "Ascolto" (read aloud), "Dettatura" (dictation), connection test, licenses |
 | `feature:home` | Folder list pane (stacked Home or left pane of the list-detail layout) |
-| `feature:folder` | Folder (topics) pane and minimal Topic screen |
+| `feature:folder` | Folder (topics) pane and the Topic screen (tabs, topic settings with tutoring mode and target level, method introduction) |
+| `feature:mission` | Topic tab "Mission": mission card, summary, preferences saved by the Tutor, research pointers; `TopicTab` and the tab row |
+| `feature:resources` | Topic tab "Fonti": links, uploaded documents, research progress |
+| `feature:chat` | Topic tab "Chat": messages, composer, Markdown, Tutor session strip and preparing panel |
+| `feature:lesson` | Topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
+| `feature:review` | Review of due cards |
 
 Convention plugins live in `build-logic/` (`teachme.android.application|library|compose|hilt|feature`,
 `teachme.kotlin.library`).
@@ -63,12 +68,19 @@ Convention plugins live in `build-logic/` (`teachme.android.application|library|
 
 ## Read aloud (ADR 0013, `docs/contracts/audio.md`)
 
-- **Data.** `LessonAudio.kt` in `core:model` (manifest, voices, `AudioRepository`, `ClipPlayer` interface); `AudioApi` in
-  `core:network`; `DefaultAudioRepository` in `core:data`. An unknown `status` reads as `pending`.
+- **Data.** `LessonAudio.kt` in `core:model` (manifest, engines and voices, `AudioRepository`, `ClipPlayer` interface); `AudioApi` in
+  `core:network`; `DefaultAudioRepository` in `core:data`. An unknown `status` reads as `pending`; `on_request` (`AudioStatus.OnRequest`)
+  is a block of an external voice that nothing queued yet (`audio.md` section 3.1). `TtsVoice.engine` is the engine of the voice
+  (`local` when the server does not say); `TtsVoices.engines` lists the configured ones.
 - **State.** `LessonAudioViewModel` (`feature:lesson`, a second `hiltViewModel()` of the lesson screen, same `key`): asks
   `GET /tts/voices` (feature off: nothing else is asked, no control is shown), then the manifest, again every 15 s
-  while a block is `pending`; polling ends with the screen. Per block: `BlockListenState` (`Playable` / `Preparing` /
-  `Unavailable`); blocks outside the manifest have no button. Sample (`fixture/`) lessons have no audio.
+  while a block is `pending`; polling ends with the screen. Per block: `BlockListenState` (`Playable` / `Requestable` / `Requesting` / `Preparing` /
+  `Unavailable`); blocks outside the manifest have no button. **On-demand audio** (`audio.md` sections 3.1, 6): a tap on an
+  `on_request` block (or on one asked and then cancelled) sends `POST /lessons/{id}/audio/requests` (`AudioApi.requestAudio`); the
+  block is "In generazione" and polled every 2 s (`requestedPollMs`) until it ends `ready` (plays if the learner still waits) or
+  `failed` (plays another voice's clip if there is one, else says so); the app gives up after 60 s (`requestGiveUpMs`). Nothing is
+  requested in the background: ON_STOP forgets the requests. The continuous reading waits for a requested block (`ReadingWait`)
+  and skips it if it gives up. `on_request` alone does not keep the 15 s polling alive. Sample (`fixture/`) lessons have no audio.
 - **Player.** `Media3ClipPlayer` (`core:data`; ExoPlayer + OkHttp data source, no redirects) behind `ClipPlayer`; created on the
   first play, released in `onCleared`. The clip URL is resolved against the stored base URL + `/api/v1` with the same
   Bearer token. Reading stops on ON_STOP, when the screen is disposed and when another block starts.
@@ -94,7 +106,7 @@ Convention plugins live in `build-logic/` (`teachme.android.application|library|
   second `hiltViewModel()` of `SettingsRoute`. Between "Notifiche" and "Connessione"; not drawn at all while the voice
   list has not arrived, when `available: false` or when `GET /tts/voices` fails (asked again at every ON_START). Speed:
   `TeachSegmentedSwitch` (now with per-segment descriptions and a `stacked` column mode, used from font scale 1,3) bound
-  to `AudioPreferences`, saved at the tap. Voice: radio rows of 56 dp; a tap is optimistic (`AuthApi.setTtsVoice` =
+  to `AudioPreferences`, saved at the tap. Engine (`lesson-audio.md` section 4.1): with two or more engines, a "Motore" group (`EngineRowUi`: local, ElevenLabs, or an unknown cloud id; "Predefinito" tag on the engine of the server's default voice) sits above the voices, and a notice says the lesson text leaves the server when the effective engine is external (and that a failing external one falls back to the local one, when configured). The engine is not stored on its own: it follows the voice, so a tap on an engine saves that engine's default voice (`ListeningViewModel.onEngineSelected`, same request as a voice tap) and the list below shows only that engine's voices (ElevenLabs ones included). Voice: radio rows of 56 dp; a tap is optimistic (`AuthApi.setTtsVoice` =
   `PUT /me/tts-voice`, answer stored through `SessionRepository.updateUser`; `AuthUser.ttsVoice` is nullable and
   persisted); on 422/409/network error the radio goes back and a toast shows (a 401 stays silent; 422 and 409 also reload
   the list). "Prova" plays `sample_url` through its own `ClipPlayer` at 1x (never the stored speed), one at a time, stops
@@ -102,9 +114,21 @@ Convention plugins live in `build-logic/` (`teachme.android.application|library|
   disponibile" until the next start. `Media3ClipPlayer` and its Hilt binding now live in `core:data` (shared by lesson and
   settings).
 
+## Socratic mode (ADR 0022, `docs/contracts/skills.md`, `docs/design/screens/socratic-flow.md`)
+
+The mode is per Topic (`TutoringMode`: `Socratic` / `Standard`, `Skills.kt` in `core:model`); the Topic is always the server's, nothing about it is stored on the device. Every piece below is only drawn for a ready socratic Topic.
+
+- **Topic settings** (`topic-settings.md`). `TopicSettingsOverlay` + `TopicSettingsViewModel` + `TopicSettingsLogic.kt` in `feature:folder`: a sheet on a wide window, a full page with a large font. Mode (`ModeOption`) and target level (4 or 5, `folders-topics.md` section 1) are a draft; "Cosa cambia" (`consequences()`) says what saving would change; the save is `PATCH /topics/{id}` through the Topic repository. `MethodIntroOverlay` is the introduction to the method; only its "seen" flag is stored locally, per Topic and user. `SocraticFlowLogic.kt` decides when it opens, when the proposal toast is skipped and when the next step is read.
+- **Skill map, "Cosa sai"** (`skill-map.md`, contract `skills.md` section 3). `SkillMapViewModel` + `SkillMapView.kt` (`SkillMapContent`, `SkillMapPane` from 1100 dp) + `SkillMapParts.kt` (`BranchCard`, `SkillRow`, `LevelMeter` of levels 0-5) in `feature:lesson`, hosted by `ProgressTab`. `GET /topics/{id}/skills` is read only once the Topic is ready (it can start `skill_backfill`), again on opening the tab, on return to the foreground and on `job_updated` of a decomposition. States: generating, load/prepare failure, the map (flat or branches). A `proposed` map is `SkillProposalView.kt` with the one action "Conferma le abilità" (`POST /topics/{id}/skills/confirm`).
+- **Next step / guided path** (`next-step.md`, contract `skills.md` sections 9-10). `NextStepViewModel` + `NextStepCard.kt` in `feature:lesson` replace the card "Prossima lezione" of `LessonsTab` (`NextStepSlot`). `GET /topics/{id}/next-step` is the only source of the step (`NextStepKind`: confirm skills, reviews, recheck, diagnostic, lesson, branch / final assessment, wait, completed, unguided) and is read whatever tab is open, because it queues `skill_decomposition`. A way of a step (`StepVia.Chat` / `StepVia.Lesson`) is `POST .../next-step/start`. In the chat the same state is the `PathStepCard` pointer (`PathStep`: generating, proposed, stalled, failed), derived on the device by `pathStepOf`; a state change is announced politely, never the opening state.
+- **Diagnostic and assessment lessons** (`assessment-lessons.md`). `LessonKind` (`Diagnostic`, `BranchAssessment`, `FinalAssessment`) in `core:model`; in `feature:lesson`: `AssessmentIntroPanel` (step 0, drawn by the app), `AssessmentPath.kt` (per-branch cycle wording, placement and what comes next), `AssessmentSummaryPane` / `AssessmentSummaryView` (closing screen: the placement, "Il tuo punto di partenza", with the levels now). Open answers of purpose `assessment` / `diagnostic` show their verdict only at the end (fixed line, `OpenAnswerBlock`).
+- **Grader follow-ups** (`open_answer.md` section S2). `OpenLoop` (`sdui`, `logic/OpenLoop.kt`): only a `practice` `open_answer` of a lesson with `tutoring_mode = socratic` has follow-up turns; `OpenAnswerBlock` draws turns, the next question, the explanation or the closing state, and `AnswerInput` is shared by the first attempt and the turns (with dictation). The rubric never reaches the app.
+- **Prediction and surprise checks.** `prediction` (`PredictionBlock`, `PredictionLogic`; `prediction.md`): local only, the text lives in the saved lesson state and is never sent; until it is fixed or skipped the lesson screen hides the rest of its section. A surprise check is an `open_answer` of purpose `surprise_check` (`OpenLoop.isSurpriseCheck`): one attempt, no follow-up, one neutral line after the answer.
+- **Tutor sessions in chat** (design `docs/design/screens/chat.md` section 14, contract `docs/contracts/chat.md` §6). `TutorSession` / `TutorSessionMode` (`Diagnostic`, `Assessment`, `Surprise`, `Interview`, `Free`) / `TutorSessionStatus` in `core:model`, `TutorSessionApi` (`/topics/{id}/tutor-sessions`, `current`, `abandon`) and `DefaultTutorSessionRepository`. `ChatViewModel` keeps the open session; `ExamSession.kt` turns a diagnostic or assessment session that is `preparing` or `active` into `ExamSessionUi` (`ExamKind`: diagnosis, branch check, final check), drawn by `ExamSessionStrip.kt` (chip, "Abbandona" with confirmation, first-turn hint, end-of-list notice). Surprise, interview and free sessions never draw a strip (no cue). **Preparing**: the session carries `preparation_job_id` (the `assessment_preparation` job of `jobs.md`); the ViewModel finds that job in `GET .../jobs`, follows it with `job_updated`, announces "La verifica è pronta" when the session turns `active` and offers a retry when the job failed. A message sent while the backend answers `session_preparing` (`ApiFailure.SessionPreparing`) is kept in the composer and the session is read again.
+
 ## Dictation (ADR 0023 and 0024, `docs/contracts/stt.md`) - building blocks
 
-Stage 2a wires the fields; the Settings group is in `feature:settings`.
+The fields and the Settings group (`DictationCard`, `DictationViewModel` in `feature:settings`: on/off, language and, with two or more engines offered by the server, the engine choice stored in `dictation_engine`) are wired.
 
 - **Hosts** (`core:ui`, `DictationUi.kt`): `ProvideDictation(controller, preferences)` (in `TeachMeApp`) provides `LocalDictation` (a
   `DictationHost`; null means no mic: previews, tests), draws the permission dialogs and calls `onLeftScreen()` on ON_STOP (not on

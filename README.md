@@ -26,26 +26,31 @@ flowchart LR
     B --> C[🎯 Mission<br/>success criteria]
     C --> D[🔎 Research<br/>sources]
     D --> E[🗺️ Plan]
-    E --> F[📖 Lessons<br/>native UI]
-    F --> G[✅ Exercises<br/>explained feedback]
-    G --> H[🧠 Learning record]
-    H --> I[🔁 FSRS reviews]
+    E --> S[🧭 Skills<br/>levels 0-5]
+    S --> X[🔍 Diagnostic]
+    X --> F[📖 Lessons<br/>native UI]
+    F --> G[✅ Exercises<br/>Socratic follow-ups]
+    G --> H[🧠 Learning record<br/>and evidence]
+    H --> I[🔁 FSRS reviews<br/>surprise checks]
     I -. what you forget .-> F
+    H --> Z[🏁 Final assessment]
 ```
 
 1. **Interview and mission.** The tutor asks where you start from, what you want to be able to do and how much time you have, then proposes a mission you can edit or confirm.
-2. **Research and plan.** A researcher agent collects sources (web pages, or PDFs you upload); a planner turns the mission into a sequence of lessons.
+2. **Research, skills and plan.** A researcher agent collects sources (web pages, or PDFs you upload). The topic is split into skills, and a diagnostic (a placement lesson or questions in chat) sets where you start on each one. A planner then picks the next lesson from the mission and from what you still have to learn.
 3. **Lessons as native UI.** A generator writes each lesson as Server-Driven UI that the app renders with native components; a validator checks it before you ever see it.
-4. **Practice.** Exercises are graded with an explanation of *why* you were right or wrong; open answers are graded by an LLM grader.
-5. **Remember.** What you have shown you know goes into an evidence-based learning record and comes back as FSRS-7 reviews, with weights tuned to your own answers.
+4. **Practice, the Socratic way.** Lessons open with a prediction question. A wrong or partial open answer gets a narrower follow-up question instead of the solution, up to three times; then the grader explains why. Closed exercises are graded on the device with per-option feedback.
+5. **Remember and prove it.** What you have shown you know goes into an evidence-based learning record and comes back as FSRS-7 reviews, with weights tuned to your own answers. Each skill has a level from 0 to 5, computed by fixed rules from the evidence (never by the model): it rises only after independent checks, unprompted recall included, and unannounced surprise checks can lower it. A topic is done when every skill reaches the target level and you pass a final mixed assessment.
 
 ## Features
 
+- 🧭 **Socratic mode**, on by default and switchable per topic: skill map with levels and evidence, diagnostic, follow-up questions instead of answers, surprise checks, branch and final assessments, and a guided path that always shows the one next step. The standard mode keeps a single attempt with explained feedback.
 - 🧩 **Rich lesson blocks**: single and multiple choice quizzes, fill in the blank, order the steps, open answers, flashcards, checklists, code, diagrams, callouts, primary sources, glossary terms.
 - 🔁 **Spaced repetition** with FSRS-7, review notifications and per-topic review filters.
-- 💬 **Chat with the tutor** about the topic, starting from any lesson or exercise.
+- 💬 **Chat with the tutor** about the topic, starting from any lesson or exercise; diagnostics and assessments can also run in the chat.
 - ✍️ **Highlighter and handwriting** on top of the lesson, for a stylus on a tablet.
-- 🔊 **Read aloud**, with a self-hosted text-to-speech engine (Qwen3-TTS, CPU only).
+- 🔊 **Read aloud**, with a self-hosted text-to-speech engine (Qwen3-TTS, CPU only), or optionally ElevenLabs voices chosen in Settings.
+- 🎙️ **Dictation** in every text field, with a self-hosted speech-to-text engine (faster-whisper) or optionally ElevenLabs.
 - 📄 **Your own sources**: upload PDFs and the lessons cite them.
 - 🌍 **Italian and English**, for the interface (follows the device) and for the content (chosen per topic).
 - 👥 **Multi-user and self-hosted**: each user's API key is stored encrypted on the server.
@@ -60,10 +65,11 @@ flowchart LR
 ```mermaid
 flowchart LR
     App["📱 Android app<br/>Kotlin · Compose<br/>SDUI renderer"] <-- "REST + SSE" --> API["🦀 Rust backend<br/>axum · clean architecture"]
-    API --> Agents["🤖 LLM agents<br/>tutor · interviewer · researcher<br/>planner · generator · grader · recorder"]
+    API --> Agents["🤖 LLM agents<br/>tutor · interviewer · researcher · skills<br/>planner · generator · grader · recorder"]
     Agents --> LLM["☁️ LLM provider<br/>(Anthropic, OpenRouter)"]
     API --> DB[("🗄️ SQLite")]
     API --> TTS["🔊 TTS service"]
+    API --> STT["🎙️ STT service"]
 ```
 
 - **Backend**: a Rust workspace split into `domain`, `application`, `infrastructure` and `api`, with an axum HTTP API, SQLite, a background job runner and Docker deployment. Each agent has its own prompt, structured output and **evaluation suite** that measures the quality of what it produces.
@@ -144,12 +150,14 @@ The Android app needs JDK 21 and the Android SDK: see [`android/README.md`](andr
 | [`android/`](android/README.md) | Kotlin + Jetpack Compose app |
 | [`docs/`](docs/mvp.md) | Scope (`mvp.md`), decisions (`adr/`), API and SDUI contracts (`contracts/`), visual and interaction design (`design/`) |
 
-The documentation is written in Italian; code, comments and commit messages are in English.
+Part of the documentation, mostly the older scope and decision records, is written in Italian; newer documents, code, comments and commit messages are in English.
 
 ## Credits
 
 - [`teach` skill](https://github.com/mattpocock/skills) by Matt Pocock (MIT): the learning flow and the formats of resources, glossary and learning record.
+- The Socratic mode takes ideas (no text) from the socratic-tutor skill in Jane Street's [agent_skills](https://github.com/janestreet/agent_skills) (MIT).
 - [`fsrs`](https://github.com/open-spaced-repetition/fsrs-rs) (BSD-3-Clause) and the FSRS research by the open-spaced-repetition project.
+- Dictation runs [speaches](https://github.com/speaches-ai/speaches) with a faster-whisper model, downloaded at first start.
 - Read-aloud runs [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) through [qwen3-tts](https://github.com/gabriele-mastrapasqua/qwen3-tts) (MIT); the model is downloaded at first start, not shipped here.
 - [PDFium](https://pdfium.googlesource.com/pdfium/) for PDF text extraction, [Lucide](https://lucide.dev) icons (ISC).
 - Fonts bundled in the app: [Inter](https://github.com/rsms/inter), [Literata](https://github.com/googlefonts/literata) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), all under the SIL Open Font License 1.1 (license texts in [`licenses/fonts/`](licenses/fonts/)).

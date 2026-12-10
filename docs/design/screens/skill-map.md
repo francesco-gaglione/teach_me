@@ -29,7 +29,7 @@ Not a new tab (`topic.md` F1 rejected a sixth tab: cognitive load of too many pe
 
 - `SegmentedSwitch` (`progress.md` §2) gets a third segment, **«Mappa»**, placed **first**. Width: full column (max 480 dp; the two-voice max of 360 dp does not fit three labels). **Stacking rule (one rule, also for `ViaChoice`)**: the segments stack vertically (3 rows of 48 dp, same selected style, radio semantics unchanged) when the font scale is > 1.3 **or** the container is narrower than 400 dp (`StackBelowWidth`, `StackAboveFontScale`).
 - **Initial voice**: «Registro» in both modes (as today): «Cosa sai» is a voluntary consolidation tab, and opening it on a number first would turn it into a score check; what was demonstrated (words) comes first, the map is one tap away. Then the last voice chosen in the session. The tab is opened on «Mappa» only from the pointers of `next-step.md` («Vedi la mappa delle abilità», «Guarda le abilità», «Vedi la mappa»).
-- Content shown only for a Topic with `state = ready` (§3.1). Data: `GET /topics/{id}/skills`, reloaded on opening the tab, on return to foreground, on `job_updated` of the decomposition job and after any evidence-producing session ends. The `GET` has a side effect on a `ready` Topic without decomposition (starts `skill_backfill` once): opening the tab on such a Topic is allowed to trigger it, and the screen is the «generating» state (§3.2).
+- Content shown only for a Topic with `state = ready` (§3.1). Data: `GET /topics/{id}/skills`, read when the voice becomes visible (Topic `ready`), on return to foreground (`ON_START`), on `job_updated` (`succeeded`/`failed`) of a `skill_decomposition` or `skill_backfill` job of the Topic, and after the Topic settings are saved or reverted. While the map is `generating` with a running job a slow poll (12 s, at most 50 reads) covers a missed event. The `GET` has a side effect on a `ready` Topic without decomposition (starts `skill_backfill` once): opening the tab on such a Topic is allowed to trigger it, and the screen is the «generating» state (§3.2).
 - Column `min(600, w - 2 x margin)`; **expanded >= 1100 dp: context pane 280 dp** to the right (gap 32), same grid as the other tabs (`topic.md` F2). The pane holds what is needed to *read* the map (levels legend, mode and target, link to the method intro). Below 1100 dp the legend moves to a `BottomSheet` (it is not shown anywhere else, unlike the Lezioni pane) and mode/target become the header row (§5.1).
 
 ## 3. States of the screen
@@ -46,10 +46,10 @@ Three situations, told apart by `version` and `job_id`; the app never shows a «
 
 | Situation | Detection | Screen |
 |---|---|---|
-| **First decomposition** (or backfill) running | `generating`, `version = null`, `branches = []`, job `queued`/`running` | `StatusPanel progress`: «Sto scomponendo l'argomento in abilità…» + one line «Di solito ci vogliono pochi minuti. Puoi lasciare l'app.» Skeleton below: 2 branch headers of 72 dp (bars `surfaceSunken`, no shimmer). No button. `liveRegion Polite` on the transition to proposed. |
-| **Job failed** | `generating` and the job read through `job_id` is `failed` | `StatusPanel danger` (`alert-circle`), same title/body table and «Riprova» (`POST /topics/{id}/jobs/{job_id}/retry`, `rotate-ccw`, 48 dp, loading «Riprovo…») as `topic.md` F3.D, with the title «Non sono riuscito a scomporre l'argomento». `Disclosure` «Dettagli» for `error.message`. LLM key / credit errors use the panels of `../llm-key.md` as everywhere. |
-| **`job_id = null`** | `generating`, no job yet (existing topic, backfill about to start) | Same as the first situation: the `GET` has just started it; reload after 3 s. If after two reloads `job_id` is still `null`: `ErrorState` «Non riesco a preparare la mappa.» + «Riprova». |
-| **Regenerating after a mission change** | `generating`, `version = null`, `branches` **not empty** (last saved map) | The last saved map is drawn normally (§3.3-3.4) **under a banner** `StatusPanel progress` in the column header: «Sto aggiornando le abilità dopo il cambio di mission.» The confirm button, if the map was `proposed`, is **absent** (the contract answers 409) and the banner says why. Levels and rows stay readable. |
+| **First decomposition** (or backfill) running | `generating`, `version = null`, `branches = []`, job `queued`/`running` | `StatusPanel progress`: «Sto scomponendo l'argomento in abilità…» + one line «Di solito ci vogliono pochi minuti. Puoi lasciare l'app.» Skeleton below: 2 branch headers of 72 dp (bars `surfaceSunken`, no shimmer). No button. The `liveRegion Polite` on the transition to proposed is **not implemented**. |
+| **Job failed** | `generating` and the job read through `job_id` is `failed` | `StatusPanel danger` (`alert-circle`), same «Riprova» (`POST /topics/{id}/jobs/{job_id}/retry`, 48 dp, loading «Riprovo…») as `topic.md` F3.D, with the title «Non sono riuscito a scomporre l'argomento» and the body «Puoi riprovare: la ricerca resta com'è.» `Disclosure` «Dettagli» for `error.message`, shown only when the message is not blank. If the job failed while a last saved map exists, that map is drawn under the panel. After the retry the map is read again. The panels of `../llm-key.md` for LLM key / credit errors are **not implemented** on the map: every failed job gets this generic danger panel. |
+| **`job_id = null`** | `generating`, no job yet (existing topic, backfill about to start) | Same as the first situation: the `GET` has just started it; reload after 3 s. If after two reloads `job_id` is still `null` (the same bound applies when the job is `succeeded` but the map still says `generating`): `ErrorState` «Non riesco a preparare la mappa.» + «Riprova», only when there is no last saved map. |
+| **Regenerating after a mission change** | `generating`, `version = null`, `branches` **not empty** (last saved map) | The last saved map is drawn **as a plain map** (header, summary, branches with levels, §3.4; never the proposal view and no final-assessment block) **under a banner** `StatusPanel progress`, title only: «Sto aggiornando le abilità dopo il cambio di mission.» The confirm button is therefore **absent** (the contract answers 409). Levels and rows stay readable. |
 
 ### 3.3 `status = proposed`: decomposition to confirm
 
@@ -58,10 +58,10 @@ Three situations, told apart by `version` and `job_id`; the app never shows a «
 ```
  ┌──────────────────────────────────────────────┐
  │ (i) Proposta di abilità                      │  StatusPanel info
- │ Ho scomposto l'argomento in 3 rami e 14      │  (counts come from branches[].skills.length)
+ │ Ho scomposto l'argomento in 3 rami e 14      │  (counts: active skills of the branches)
  │ abilità. Diagnosi e lezioni seguono questo   │
  │ elenco, ramo per ramo, nell'ordine proposto. │
- │ Le abilità cambiano solo se cambi la mission.│
+ │ Dopo la conferma ti porto al prossimo passo. │
  │ [ Conferma le abilità ]  Voglio cambiare qlc.│  primary 48 dp + text button
  └──────────────────────────────────────────────┘
  ▾ 1  Fondamenti del linguaggio  5 abilità       BranchHeader: name + count; open (first)
@@ -70,14 +70,15 @@ Three situations, told apart by `version` and `job_id`; the app never shows a «
  ▸ 2  Tipi e tratti               4 abilità       closed (opening one closes the other)
 ```
 
-- **Primary «Conferma le abilità»** (`POST /topics/{id}/skills/confirm` with `{"version": n}`), the one primary of the screen. Under the panel's text, `ui.bodyS` `inkSoft`: «Dopo la conferma ti porto al prossimo passo.» (contiguous with the button, P4; the word «diagnosi» is not used because reviews or a pending estimate can come first, `skills.md` §9).
+- **Primary «Conferma le abilità»** (`POST /topics/{id}/skills/confirm` with `{"version": n}`), the one primary of the screen. In the panel, under the text, `ui.bodyS` `inkSoft`: «Dopo la conferma ti porto al prossimo passo.» (flat map: «Ho scomposto l'argomento in N abilità. Diagnosi e lezioni seguono questo elenco.», no branch headers, the skills listed directly) (contiguous with the button, P4; the word «diagnosi» is not used because reviews or a pending estimate can come first, `skills.md` §9).
 - **Text button «Voglio cambiare qualcosa»** → tab Chat. The contract has **no edit and no reject endpoint**: skills change only through a mission change proposed by the Tutor (`propose_mission_change`). The button's job is only to say where that conversation happens; it does not prefill text.
-- **Body of the screen**: reviewing the proposal means seeing its **shape first**: every branch is one header with the **name and the count** («5 abilità»; no %, no status), and **one branch is open at a time** (accordion: opening one closes the previous; the first starts open; Sweller, same as §5.3). The open branch shows its skills with `name` and `description` in full (it is the content to evaluate), **no level meter** unless some skill has `level > 0` or `estimated` (an all-zero meter on a new topic is noise; for existing topics the estimate is shown, see §4.3).
+- **Body of the screen**: reviewing the proposal means seeing its **shape first**: every branch is one header with the **name and the count** («5 abilità»; no %, no status), and **one branch is open at a time** (accordion: opening one closes the previous; the first starts open; Sweller, same as §5.3). The open branch shows its skills with `name` (`ui.label`) and `description` (`ui.body` `inkSoft`) in full (it is the content to evaluate), **never a meter**; a level text line (§4.2) appears under each skill only when some skill has `level > 0` or `estimated` (an all-zero line on a new topic is noise; for existing topics the estimate is shown, see §4.3).
 - `409 conflict` on confirm (the map changed or another device confirmed): silent reload plus Toast «La proposta è cambiata: ecco l'elenco aggiornato.»; if the reloaded map is already `confirmed`, the Toast is «Le abilità sono già confermate.»
 - Success: the map becomes `confirmed` and, if the person is still on this tab, the app **switches to the tab Lezioni** by itself, with the method sheet over it the first time and otherwise the Toast «Abilità confermate.» (no action). If the person has already left the tab, or on `409` with the map already confirmed, no switch: Toast «Abilità confermate.» / «Le abilità sono già confermate.» with action «Vai al prossimo passo». Full flow: `socratic-flow.md` §4.
-- While the request runs: button `loading` «Confermo…»; the text button stays active.
+- While the request runs: button `loading` «Confermo…» (a second tap is ignored); the text button stays active. The button is disabled while `version` is `null`.
+- Any other failure (not `409`): `StatusPanel danger` under the panel, «Non sono riuscito a confermare le abilità» + the usual network or server body; the button stays to try again.
 
-**In standard mode** the map stays `proposed` (it only records evidence). **No confirm button.** The panel (variant `neutral`, icon `info`) says: «Elenco non confermato» / «Qui serve solo a tenere traccia di ciò che dimostri. Lo confermi se attivi la modalità socratica.» + text button «Impostazioni dell'argomento» (opens `topic-settings.md`). Levels are drawn normally (§4).
+**In standard mode** the map stays `proposed` (it only records evidence). **No confirm button.** The panel (variant `info`) says: «Elenco non confermato» / «Qui serve solo a tenere traccia di ciò che dimostri. Lo confermi se attivi la modalità socratica.» + text button «Impostazioni dell'argomento» (opens `topic-settings.md`). Levels are drawn normally (§4).
 
 ### 3.4 `status = confirmed`
 
@@ -86,7 +87,7 @@ The working state. Elements, top to bottom: header (§5.1) · completion banner 
 ### 3.5 All skills at target
 
 Not a field of the contract: derived from `below_target = false` for every `active` skill. Effects (display only):
-- the summary line says **«Tutte le abilità sono al livello 4.»** (target in the sentence) with icon `check-circle` `correct` (never a trophy, no animation);
+- the summary shows **«Tutte le abilità sono al livello 4.»** (target in the sentence, `ui.body` `ink`) with icon `check-circle` `correct` (never a trophy, no animation);
 - the final-assessment block (§6) **stays last** (visual order = TalkBack order = §9) and is `Surface emphasis` when `available` (signalling by fill, not by position);
 - branch headers keep their `status`; the weakest-skill hint disappears (nothing is weak).
 
@@ -100,9 +101,9 @@ Not a field of the contract: derived from `below_target = false` for every `acti
 
 ### 3.7 Loading, errors, empty
 
-- **Loading** (first fetch): the summary and 3 branch-header skeletons (72 dp, bars `surfaceSunken`, no shimmer, `stateDescription` «Caricamento»); after 8 s «Sto ancora caricando…».
-- **First load fails**: `ErrorState` «Non riesco a caricare la mappa.» + «Riprova». A failed refresh with data on screen: banner `StatusPanel danger` with «Riprova», the map stays.
-- **A `confirmed` map with no `active` skill** cannot be returned (§3 of the contract: a branch without `active` skills is not returned; a Topic with none never completes): the app treats an empty `branches` with `status ≠ generating` as `ErrorState` (the HTTP answer for a confirmed map with no active skill comes with the next-step endpoint: Open 5).
+- **Loading** (first fetch): 2 branch-header skeletons (72 dp, `surfaceSunken`, no shimmer; no summary skeleton), described as «Mappa delle abilità» with `stateDescription` «Caricamento»; after 8 s «Sto ancora caricando…».
+- **First load fails**: `ErrorState` «Non riesco a caricare la mappa.» + the network or server body + «Riprova». A failed refresh with data on screen: banner `StatusPanel danger` «Non riesco ad aggiornare la mappa.» with a text «Riprova», the map stays.
+- **A map with no `branches`** and `status ≠ generating` (a `confirmed` map with no `active` skill cannot be returned, §3 of the contract): the app shows the `ErrorState` «Non riesco a preparare la mappa.» + the server body + «Riprova» (Open 5).
 
 ## 4. Anatomy
 
@@ -112,22 +113,22 @@ A segmented bar: **one segment per level up to the target** (`target_level` = 4 
 
 | Property | Value |
 |---|---|
-| Segment | height 8 dp, min width 16 dp, flexible width (bar max 240 dp), gap 2 dp, radius `sm` (6, clamped to 4) |
+| Segment | height 8 dp, min width 16 dp, equal flexible width in a bar of **fixed 120 dp** (`LevelMeterWidth`), gap 2 dp, radius `sm` |
 | Filled | fill `accent` (7,64 / 10,09 on `surface`) |
 | Empty | fill `surface`, border 1 dp `border` (4,08 / 5,16 on `surface`; >= 3:1 as a non-text graphic) |
 | Filled count | `min(level, target_level)` |
 | Level above target (target dropped from 5 to 4, level 5 kept) | all filled; the text says «Livello 5» (§4.2) |
 
-Never colour alone: the same value is always written next to the bar (§4.2). Never animated except the 300 ms `progress` width/fill change when a level changes while the screen is open (instant with «Riduci animazioni»). `semantics`: `progressBarRangeInfo(current = min(level, target), range = 0..target, steps = target - 1)` and the row's description (§4.2).
+Never colour alone: the same value is always written next to the bar (§4.2). Never animated: the 300 ms change when a level changes while the screen is open is **not implemented** (§8). `semantics`: the bar is **hidden from the accessibility tree** (`clearAndSetSemantics`, no `progressBarRangeInfo`); the row's description carries the value (§4.2).
 
 ### 4.2 `SkillRow` (an `active` Skill)
 
 ```
 ┌────────────────────────────────────────────────────┐
 │ Ownership e borrowing                           ›  │ name ui.bodyL ink (max 2 lines at 1x, then free)
-│ [■■■□]  Livello 3 · Sai farlo con aiuto            │ LevelMeter + ui.bodyS inkSoft
-│ ◌ Livello stimato: lo confermiamo con la diagnosi  │ only if estimated          (icon help-circle 16)
-│ ⟲ Un tempo eri al livello 4                        │ only if peak_level > level (icon history 16)
+│ [■■■□]  Livello 3 · Sai farlo con aiuto            │ LevelMeter + ui.bodyS inkSoft (at target: « · all'obiettivo» + ✓)
+│ ◌ Livello stimato: lo confermiamo con la diagnosi  │ only if estimated          (icon help-circle 20)
+│ ⟲ Un tempo eri al livello 4                        │ only if peak_level > level (icon history 20)
 ├────────────────────────────────────────────────────┤  separator line, inset 16
 ```
 
@@ -135,26 +136,26 @@ Never colour alone: the same value is always written next to the bar (§4.2). Ne
 |---|---|
 | Name | `ui.bodyL` `ink` (17,17 / 13,37 on `surface`) |
 | Level text | `ui.bodyS` `inkSoft` (9,35 / 10,08): «Livello {n} · {level name}». Names: 0 «Non lo conosci», 1 «Ne hai sentito parlare», 2 «Riesci a seguirlo», 3 «Sai farlo con aiuto», 4 «Sai farlo da solo», 5 «Sai insegnarlo» (ADR 0022 point 3) |
-| At target (`below_target = false`) | the text ends with « · all'obiettivo» and the row gets a trailing-of-text icon `check` 16 `correct` (6,52 / 10,07 on `surface`): icon + words, not colour |
+| At target (`below_target = false`) | the text ends with « · all'obiettivo» and the row gets a trailing-of-text icon `check` 20 (`iconSizeSmall`) `correct` (6,52 / 10,07 on `surface`): icon + words, not colour |
 | **Not yet placed** (level 0, `estimated = false`, and the branch `status` is `not_started` or `diagnosing`) | no level words; the text is «Da valutare con la diagnosi» and the meter is empty. A 0 before the diagnosis would be a verdict that nobody has measured |
-| `estimated = true` | extra line, icon `help-circle` 16, `ui.bodyS` `inkSoft`: «Livello stimato: lo confermiamo con la diagnosi.» The level text is prefixed «Circa » («Circa livello 2 · Riesci a seguirlo») |
-| `peak_level > level` | extra line, icon `history` 16, `ui.bodyS` `inkMuted` (6,52 / 6,96): «Un tempo eri al livello {peak_level}.» Neutral, no red, no «sei sceso» |
+| `estimated = true` (wins over *not yet placed*) | extra line, icon `help-circle` 20, `ui.bodyS` `inkSoft`: «Livello stimato: lo confermiamo con la diagnosi.» The level text reads «Circa livello 2 · Riesci a seguirlo» |
+| `peak_level > level` | extra line, icon `history` 20, `ui.bodyS` `inkMuted` (6,52 / 6,96): «Un tempo eri al livello {peak_level}.» Neutral, no red, no «sei sceso». Not shown while *not yet placed* |
 | Not drawn | `recheck_due_at`, `last_checked_at`, `level_changed_at`, `percent` of the skill (the percent is in the sheet, §4.4) |
-| Size | min height 72 dp (`SkillRowMinHeight`), padding 16 x 8 dp, grows with text |
+| Size | min height 72 dp (`SkillRowMinHeight`), padding 16 x 12 dp (`spacing.md` x `spacing.sm`), grows with text |
 | Target | the whole row is **one** target (`Role.Button`), opens the skill sheet (§4.4); `onClickLabel` «Dettagli» |
-| `contentDescription` | «Ownership e borrowing. Livello 3 di 4: sai farlo con aiuto. Un tempo eri al livello 4.» (adds «All'obiettivo.» / «Livello stimato.» as applicable) |
+| `contentDescription` | «Ownership e borrowing. Livello 3 di 4: sai farlo con aiuto.» then, as applicable, «Livello stimato.», «All'obiettivo.», «Un tempo eri al livello 4.». Level above target: «{name}. Livello 5: sai insegnarlo.» (no «di»). Not yet placed: «{name}. Da valutare con la diagnosi.» |
 
 ### 4.3 Estimate on existing topics
 
-Topics that were `ready` before skills show `estimated` levels (capped at 3, `skills.md` §7.5), also while `proposed`. The first time the map opens with at least one `estimated` skill, the summary adds a line (`ui.body` `inkSoft`): «I livelli con «circa» sono una stima dalle tue lezioni passate. Una breve diagnosi li conferma.» No separate dialog.
+Topics that were `ready` before skills show `estimated` levels (capped at 3, `skills.md` §7.5), also while `proposed`. While at least one `active` skill is `estimated`, the summary adds a line (`ui.body` `inkSoft`): «I livelli con «circa» sono una stima dalle tue lezioni passate. Una breve diagnosi li conferma.» No separate dialog.
 
 ### 4.4 Skill sheet (`BottomSheet`, expanded: centred `dialogWidthWide` 480 dp)
 
-Opened from a `SkillRow`. Title `ui.title3` = `name`; body `ui.bodyL` `ink` = `description` (1-300 chars, in full); below, `ui.body` `inkSoft`: «Livello 3 · Sai farlo con aiuto», «60% dell'obiettivo» (`percent`), the estimate/peak lines as in the row, the sentence of the legend «Il livello scende di uno dopo una verifica a memoria sbagliata, al massimo una volta al giorno; due prove in giorni diversi lo riportano su.» (`ui.bodyS` `inkSoft` on `surface` 9,35 / 10,08), and the closing button «Chiudi» (secondary, 48 dp). Nothing else: no history, no dates, no evidence (the contract exposes none, and the dates would cue surprise checks).
+Opened from a `SkillRow`. Title `ui.title3` = `name`; body `ui.bodyL` `ink` = `description` (1-300 chars, in full); below, `ui.body` `inkSoft`: «Livello 3 · Sai farlo con aiuto», «60% dell'obiettivo» (`percent`; omitted while *not yet placed*), the estimate/peak lines as in the row, the sentence of the legend «Il livello scende di uno dopo una verifica a memoria sbagliata, al massimo una volta al giorno; due prove in giorni diversi lo riportano su.» (`ui.bodyS` `inkSoft` on `surface` 9,35 / 10,08), and the closing button «Chiudi» (secondary, 48 dp). Nothing else: no history, no dates, no evidence (the contract exposes none, and the dates would cue surprise checks).
 
 ### 4.5 Retired skills
 
-If a branch lists `retired` skills (after the active ones): one `Disclosure` row (collapsed) «Abilità non più nel percorso ({k})», `ui.bodyS` `inkSoft`. Expanded: the rows, name in `inkSoft`, the level text, a line «Tolta con un cambio di mission. Il livello resta registrato.» No meter, not tappable beyond the sheet. They do not count in any percent (the contract's `average_percent` counts `active` only).
+If a branch lists `retired` skills (after the active ones): one `Disclosure` row (collapsed) «Abilità non più nel percorso ({k})», `ui.bodyS` `inkSoft`. Expanded: the rows, name in `inkSoft` (`ui.body`), the level text «Livello {n} · {name}» (no «Circa», no «all'obiettivo»), a line «Tolta con un cambio di mission. Il livello resta registrato.» (`inkMuted`). No meter, not tappable (no sheet). The disclosure state is one per map, kept while the screen is open. They do not count in any percent (the contract's `average_percent` counts `active` only).
 
 ## 5. Layout
 
@@ -173,20 +174,20 @@ If a branch lists `retired` skills (after the active ones): one `Disclosure` row
 
 - **flat and tree alike**: one block, **text only, no bar** (§1.1): label «Le tue abilità» `ui.label`, the topic's `SkillMap.average_percent` as text «62%» `ui.title3`, `ui.bodyS` `inkSoft` below: «Percentuale del tuo obiettivo (livello 4).» `semantics`: text «62 per cento dell'obiettivo» (no progress role).
 - No counter of branches or skills to chase, no «ora lavori su» line: the numbers are the percent and, per branch, the header. The percent comes from the backend (average of the `percent` of all `active` skills, like the branch one); the device never computes it.
-- In both: when any skill is `estimated`, the line of §4.3.
+- In both: when any skill is `estimated`, the line of §4.3. When all skills are at target, the line of §3.5. In `tree` maps a last `ui.bodyS` `inkSoft` line says «Ordine del percorso.» (socratic) or «Ordine proposto, puoi seguirlo o no.» (standard).
 
 ### 5.3 Branches
 
-`structure = flat`: no `BranchHeader`; the `SkillRow`s of `main` sit directly in one `Surface static`, in `position` order. (The `name` of the single branch is the Topic title and is not shown.)
+`structure = flat`: no `BranchHeader`; the `SkillRow`s of `main` sit directly in one framed surface (`BranchCard`: surface with a 1 dp `line` border), in `position` order. (The `name` of the single branch is the Topic title and is not shown.)
 
-`structure = tree`: each branch is one `Surface static` with a `BranchHeader` and, when open, its rows.
+`structure = tree`: each branch is one `BranchCard` with a `BranchHeader` and, when open, its rows.
 
 ```
  ┌──────────────────────────────────────────────────┐
  │ (1)  Fondamenti del linguaggio              ⌄    │ BranchHeader, min 72 dp, one target
  │      ◐ In studio                          62%    │ status icon+word · average_percent
  │      ▰▰▰▰▰▰▱▱▱▱                                  │ ProgressBar 4 dp
- │      Da rinforzare: Lifetimes                    │ ui.bodyS, icon target 16
+ │      Da rinforzare: Lifetimes                    │ ui.bodyS, icon target 20
  ├──────────────────────────────────────────────────┤
  │ Ownership e borrowing                         ›  │ SkillRow (open branch)
  │ [■■■■]  Livello 4 · Sai farlo da solo ✓          │
@@ -203,14 +204,14 @@ If a branch lists `retired` skills (after the active ones): one `Disclosure` row
 |---|---|
 | Number | circle 32 dp `surfaceSunken`, `ui.label` `ink`: the `position` + 1, i.e. the order of the path |
 | Name | `ui.title3` `ink`, up to 2 lines at 1x, free after |
-| `status` | icon 16 + word `ui.bodyS` `inkSoft`: `not_started` `circle` «Da iniziare» · `diagnosing` `search` «Diagnosi in corso» · `learning` `circle-dot` `accent` «In studio» · `assessment_ready` `clipboard-check` «Verifica pronta» · `passed` `check-circle` `correct` «Superato». Unknown value: as `not_started` |
+| `status` | icon 20 + word `ui.bodyS` `inkSoft`: `not_started` `circle` «Da iniziare» · `diagnosing` `search` «Diagnosi in corso» · `learning` `circle-dot` `accent` «In studio» · `assessment_ready` `list-checks` «Verifica pronta» · `passed` `check-circle` `correct` «Superato». Unknown value: as `not_started` |
 | `average_percent` | `ui.label` `ink` right-aligned («62%») + `ProgressBar` 4 dp full header width under the status. Always both number and bar |
-| `weakest_skill_key` | line «Da rinforzare: {skill name}» `ui.bodyS` `inkSoft`, icon `target` 16, **only if** that skill has `below_target = true` (branch `passed` or all at target: nothing). Tapping the header is not needed to read it: the signal sits on the closed header (signalling, Mayer) |
+| `weakest_skill_key` | line «Da rinforzare: {skill name}» `ui.bodyS` `inkSoft`, icon `target` 20, **only if** that skill has `below_target = true` (branch `passed` or all at target: nothing). Tapping the header is not needed to read it: the signal sits on the closed header (signalling, Mayer) |
 | Open/closed | whole header = one target, `Role.Button`, `expanded` state, trailing `chevron-down`/`chevron-up` 24 `inkSoft`. `onClickLabel` «Apri il ramo» / «Chiudi il ramo». Several branches may be open |
-| Initial open set | **proposed** (§3.3): the first branch, one open at a time. **socratic**: the branch of the next step (`GET next-step` `branch_key`, else the first branch not `passed`). **standard**: the first branch with a skill `below_target`. Never all branches open when there are more than 2 (Sweller). A user's toggles are kept for the session |
+| Initial open set | **proposed** (§3.3): the first branch, one open at a time. **socratic**: the first branch not `passed` (the next step is **not read** by the map; using its `branch_key` is not implemented). **standard**: the first branch with a skill `below_target`. Never all branches open when there are more than 2 (Sweller). A user's toggles are kept for the session |
 | Gap | 16 dp between branch cards, 24 dp between blocks |
 
-**Sequence signal in standard mode.** The numbers stay (they are the proposed order), but the sentence in the pane/header is «Ordine proposto, puoi seguirlo o no.» instead of «Ordine del percorso.»
+**Sequence signal in standard mode.** The numbers stay (they are the proposed order), but the sentence under the summary is «Ordine proposto, puoi seguirlo o no.» instead of «Ordine del percorso.»
 
 ### 5.4 Pane (>= 1100 dp) and legend
 
@@ -221,22 +222,24 @@ If a branch lists `retired` skills (after the active ones): one `Disclosure` row
  │ Le tue abilità     62%  │    │ Socratica    │          │ ┌ Socratica · Obiett. 4 ┐│
  │ (text only, no bar)      │    │ Obiettivo: 4 │          │ │            [Cambia]   ││
  │ ┌ (1) Fondamenti  ⌄ ──┐ │    │ [Cambia]     │          │ Le tue abilità     62%  │
- │ │ rows…               │ │    │              │          │ ┌ (1) Fondamenti    ⌄ ┐ │
- │ └─────────────────────┘ │    │ Livelli      │          │ │ rows…               │ │
- │ ┌ (2) Tipi e tratti ⌄ ┐ │    │ 0 Non lo…    │          │ └─────────────────────┘ │
- │ └─────────────────────┘ │    │ 1 Ne hai…    │          │ ┌ Verifica finale ────┐ │
- │ ┌ Verifica finale ────┐ │    │ …            │          │ Come funziona il metodo │
- │ └─────────────────────┘ │    │ Come funziona│          │ Cosa significano i liv. │
- └─────────────────────────┘    │ il metodo    │          └─────────────────────────┘
+ │ │ rows…               │ │    │ Come funziona│          │ ┌ (1) Fondamenti    ⌄ ┐ │
+ │ └─────────────────────┘ │    │ il metodo    │          │ │ rows…               │ │
+ │ ┌ (2) Tipi e tratti ⌄ ┐ │    │ Livelli      │          │ └─────────────────────┘ │
+ │ └─────────────────────┘ │    │ 0 Non lo…    │          │ ┌ Verifica finale ────┐ │
+ │ ┌ Verifica finale ────┐ │    │ 1 Ne hai…    │          │ Come funziona il metodo │
+ │ └─────────────────────┘ │    │ …            │          │ Cosa significano i liv. │
+ └─────────────────────────┘    │              │          └─────────────────────────┘
                                 └──────────────┘
 ```
 
-Pane blocks, no frame (like `ContextPane`), titles `ui.label`:
-1. **Modalità e obiettivo**: «Socratica» / «Standard», «Obiettivo: livello 4», text button «Cambia».
+Pane blocks, no frame (like `ContextPane`), titles `ui.label`. The pane is drawn only when the map has branches:
+1. **Modalità e obiettivo**: «Socratica» / «Standard», «Obiettivo: livello 4» (`ui.body` `inkSoft`), text button «Cambia», and, **only in socratic mode**, text button «Come funziona il metodo» (re-opens the method intro, `topic-settings.md` §5).
 2. **Livelli**: six lines «0 Non lo conosci … 5 Sai insegnarlo» (`ui.bodyS` `inkSoft`); the level equal to the target gets «obiettivo» after it. Levels above the target are written in `inkMuted`. Then one neutral sentence (same style), also at the end of the legend `BottomSheet`: **«Il livello scende di uno dopo una verifica a memoria sbagliata, al massimo una volta al giorno; due prove in giorni diversi lo riportano su.»** (`skills.md` §7.1, §7.3: a demotion must not be a surprise).
-3. **Come funziona il metodo**: text button, re-opens the method intro (`topic-settings.md` §5). Shown **only in socratic mode** (in standard the method is not in force; the entry is in the settings).
+In standard the method is not in force, so there is no method button (the entry is in the settings).
 
-Below 1100 dp: the header row of §5.1, plus two text buttons at the **end** of the column, after the final-assessment block: «Cosa significano i livelli» (opens a `BottomSheet` with the legend) and «Come funziona il metodo» (socratic only). Reading order on any size: header → summary → branches → final assessment → help links.
+The map body (not the socratic proposal view) also ends with the «Come funziona il metodo» button (socratic only) at any width, so on expanded it appears in the pane **and** at the end of the column (a duplicate; whether to keep it is for the tech lead).
+
+Below 1100 dp: the header row of §5.1, plus two text buttons at the **end** of the column, after the final-assessment block, in this order: «Come funziona il metodo» (socratic only) and «Cosa significano i livelli» (opens a `BottomSheet` titled «Livelli» with the legend and a «Chiudi» button). Reading order on any size: header → summary → branches → final assessment → help links.
 
 ## 6. Final assessment block («Verifica finale»)
 
@@ -245,7 +248,7 @@ At the end of the column, always present when the map is `confirmed` (it is the 
 | `final_assessment.status` | Surface, icon | Text | Action |
 |---|---|---|---|
 | `locked` | `static`, `lock` | «Si sblocca quando tutte le abilità sono al livello {target}.» (socratic with `structure = tree`: adds «Prima superi la verifica di ogni ramo.»). Standard adds «Facoltativa: l'argomento si completa anche senza, quando tutte le abilità sono all'obiettivo.» | none (not a disabled button: the reason is the text) |
-| `available` | `emphasis`, `clipboard-check` | «Tutte le abilità sono all'obiettivo. Una domanda per ramo sull'abilità più debole, più un problema che le mette insieme.» (flat: «Una domanda per abilità, più un problema che le mette insieme.»). Standard adds «Facoltativa.» | **Socratic**: informational, one text button «Vai al prossimo passo» (→ tab Lezioni; the assessment starts only from there, `next-step.md`, because starting out of path answers `409 not_next_step`). **Standard**: the `ViaChoice` of `next-step.md` §4, inline (the map is the only place to start it) → `POST next-step/start` `{kind: "final_assessment", via}`; `409 assessment_locked` → reload + Toast «La verifica non è ancora sbloccata.» |
+| `available` | `emphasis`, `list-checks` | «Tutte le abilità sono all'obiettivo. Una domanda per ramo sull'abilità più debole, più un problema che le mette insieme.» (flat: «Una domanda per abilità, più un problema che le mette insieme.»). Standard adds «Facoltativa.» | **Socratic**: informational, one text button «Vai al prossimo passo» (→ tab Lezioni; the assessment starts only from there, `next-step.md`, because starting out of path answers `409 not_next_step`). **Standard**: the text says «Facoltativa.» and there is **no action yet**: the inline `ViaChoice` that was designed here (→ `POST next-step/start` `{kind: "final_assessment", via}`; `409 assessment_locked` → reload + Toast «La verifica non è ancora sbloccata.») is **not implemented** (same gap as `StandardAssessmentHint`, `next-step.md` §6) |
 | `cooldown` | `static`, `clock` | «Potrai ripeterla {available_at}.» (absolute time, §6.1) «Si ripete quando le abilità sono tornate all'obiettivo. Nel frattempo le lezioni si concentrano su quelle da rinforzare.» | none |
 | `passed` | `static`, `check-circle` `correct` | «Superata.» + «Se due o più abilità scendessero sotto l'obiettivo, l'argomento tornerebbe «da riverificare».» (`skills.md` §8). No date, no score, no animation | none |
 
@@ -264,17 +267,17 @@ Absolute, local time zone, 24 h: «oggi alle 18:30», «domani alle 09:00», oth
 | Map visible | yes | yes |
 | `proposed` decomposition | confirm button + explanation (§3.3) | no button, «Elenco non confermato» note |
 | Branch numbers | «Ordine del percorso.» | «Ordine proposto.» |
-| Open branch | that of the next step | first with a skill below target |
-| Final assessment | informational; starts from the next step | optional, starts from the map |
+| Open branch | first branch not `passed` (the next step is not read) | first with a skill below target |
+| Final assessment | informational; starts from the next step | optional; starting it from the map is not implemented |
 | Method help link | yes | no (in settings) |
 | Levels and percent | identical, same rules | identical (evidence is recorded silently, so switching loses nothing) |
 
 ## 8. Interactions
 
-- Branch header: toggle (`motion`: height 200 ms `out`, instant with «Riduci animazioni»; scroll position is kept; focus stays on the header).
+- Branch header: toggle (no height animation is implemented: the rows appear and disappear at once; focus stays on the header). The toggles are kept in the ViewModel while the screen is open, and are cleared after a confirmation or a `409` reload.
 - Skill row: opens the sheet; Back closes it, focus returns to the row.
 - `SegmentedSwitch`, header buttons, help links as described. No pull-to-refresh required.
-- A level that changes while the screen is open (the person came back from a session): the meter animates 300 ms and a `liveRegion Polite` says the **direction** too: «Ownership e borrowing: sale a livello 4.» / «Ownership e borrowing: scende a livello 3.»; **no Toast, no celebration**. The text of the row is the whole message.
+- A level that changes while the screen is open (the person came back from a session): the map is read again and the row shows the new level. The designed 300 ms meter animation and the `liveRegion Polite` that says the **direction** («Ownership e borrowing: sale a livello 4.» / «… scende a livello 3.») are **not implemented**; **no Toast, no celebration** either way. The text of the row is the whole message.
 - Physical keyboard: Tab through summary → branch headers → rows; Enter/Space toggles or opens; ← → move among the segments.
 
 ## 9. Accessibility
@@ -293,11 +296,11 @@ Overall percent of lessons done; any ranking or comparison between topics; strea
 
 ## 11. Constants (code, no change to `tokens.json`)
 
-`SkillRowMinHeight = 72.dp` · `BranchHeaderMinHeight = 72.dp` · `LevelMeterSegmentHeight = 8.dp` · `LevelMeterSegmentGap = 2.dp` · `LevelMeterMaxWidth = 240.dp` · `StackBelowWidth = 400.dp` · `StackAboveFontScale = 1.3f` · `MapReloadWhileGeneratingNull = 3.seconds` · `ContextPaneBreakpoint = 1100.dp`. Level names and copy in `strings.xml` (`skill_level_0`…`skill_level_5`, `branch_status_*`, `final_assessment_*`).
+`SkillRowMinHeight = 72.dp` · `BranchHeaderMinHeight = 72.dp` · `LevelMeterSegmentHeight = 8.dp` · `LevelMeterSegmentGap = 2.dp` · `StackBelowWidth = 400.dp` · `StackAboveFontScale = 1.3f` · `MapReloadWhileGeneratingNull = 3.seconds` (at most 2 reloads without a job) · slow poll 12 s (at most 50) · slow-load text after 8 s · `ContextPaneBreakpoint = 1100.dp` · pane 280 dp, gap 32 dp, switch max width 480 dp. The meter bar is a fixed 120 dp (`LevelMeterWidth`, segment min width 16 dp); there is no `LevelMeterMaxWidth`. Level names and copy in `strings.xml` (`skill_level_0`…`skill_level_5`, `skillmap_branch_*`, `skillmap_final_*`).
 
 ## 12. Notes for android-dev
 
-- One `SkillMapViewModel` over `GET /topics/{id}/skills` (+ `GET /topics/{id}/next-step` only to know the open branch) and the generating job (`jobs.md`). Unknown enum values map to `Unknown` and render as the neutral default (`not_started`, `locked`).
+- One `SkillMapViewModel` over `GET /topics/{id}/skills` and, while generating, the job read through `job_id` (`jobs.md`). It does not read `GET next-step`. Unknown enum values map to `Unknown` and render as the neutral default (`not_started`, `locked`).
 - `percent` and `average_percent` come from the backend: **do not recompute** them on the device.
 - Derived-only values (all at target, branches passed count, weakest below target) are computed from fields already in the response; none is persisted.
 - The `SegmentedSwitch` of `progress.md` §2 becomes generic (`n` segments, vertical stacking).
@@ -310,3 +313,4 @@ Overall percent of lessons done; any ranking or comparison between topics; strea
 3. **Branch cooldown on the map.** `SkillBranch.status` has no cooldown value; the map shows `assessment_ready` and the cooldown is visible only in the next step. If the owner wants it on the branch header, propose `SkillBranch.assessment_available_at` (datetime or `null`).
 4. **Resolved (owner, 2026-11-29): confirmed**, with «Registro» as the first voice shown. The map as the third voice of «Cosa sai» (versus a dedicated sixth tab, which `topic.md` F1 rejected on load and width).
 5. **Confirmed map with no active skill** (§3.7): the app shows an `ErrorState`; the HTTP answer for that case is defined with the next-step endpoint, so the copy and the retry behaviour may change then.
+6. **Not implemented in the app today** (marked above): the `liveRegion` on the transition to proposed (§3.2), the 300 ms meter animation and the direction announcement of a level change (§4.1, §8), the branch-toggle animation (§8), the socratic initial open branch from `GET next-step` (§5.3), the standard-mode `ViaChoice` for the final assessment on the map (§6), and the `llm-key.md` panels on a failed decomposition job (§3.2). The duplicate «Come funziona il metodo» on expanded (pane and column end, §5.4) is a code/design mismatch left for the tech lead.

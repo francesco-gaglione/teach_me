@@ -65,7 +65,7 @@ It exists only for `wait`/`skills_generating` and `confirm_skills`. Later steps 
 | **stalled** | `wait`/`skills_generating` with `job_id = null` after the two bounded reloads of `skill-map.md` §3.2 (no model key, no job started) | no spinner; icon `info` 20; title «La mappa non è ancora partita»; body «Non riesco a prepararla adesso. Controlla che la chiave del modello sia impostata e riprova.» | text button «Vedi la mappa» (it holds the `ErrorState` and `LlmKeyNotice`) |
 | **failed** | the job read through `job_id` is `failed` | `StatusPanel danger` (`alert-circle`); title «Non sono riuscito a scomporre l'argomento»; body «Puoi riprovare dalla mappa.» | text button «Vedi la mappa» (retry lives there, `skill-map.md` §3.2) |
 
-Transitions between states happen in place with `feedbackAppear` 200 ms (instant with «riduci animazioni»). Stacking: on compact or font scale &gt; 1.3 the button is full width under the text (as `LessonRequestCard`, `chat.md` §10b.4).
+Transitions between states happen in place with `feedbackAppear` 200 ms (instant with «riduci animazioni»). Stacking: below the expanded width class (compact and medium) or at font scale &gt; 1.3 the button is full width under the text (as `LessonRequestCard`, `chat.md` §10b.4).
 
 ### 3.3 Insertion rule in the list
 
@@ -132,7 +132,7 @@ The block was read as a quiz for the next branch. Fix in app-fixed strings and s
 
 ## 8. Constants
 
-`PathStepCardPadding = 16.dp` · `PathStepStackMaxWidth = 840.dp` · `PathStepStackFontScale = 1.3f` · `MethodSheetFlagKey = "method_intro_seen:{topicId}:{userId}"` (existing flag, same key) · `ToastWithActionMs = 6000` · `NewStepFocusDelayMs = 300`.
+`PathStepCard` padding = `spacing.md` (16 dp) · `PATH_STEP_STACK_FONT_SCALE = 1.3f` (the card also stacks below the expanded width class; there is no 840 dp constant) · method-sheet flag key `method_intro_seen:{userId-scope}:{topicId}` (DataStore, per user and Topic) · toasts use the shared `TeachToast` durations (4 s, 6 s with an action) · `NEW_STEP_FOCUS_DELAY_MS = 300`.
 
 ## 9. Notes for android-dev
 

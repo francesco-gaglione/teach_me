@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-27
 - Context: the learning loop today explains first and then tests. Lessons are pre-generated SDUI; the Grader gives no second attempt, and its feedback teaches the right idea; LearningRecords are per lesson, with free-text evidence and no stable identity across lessons; there is no per-topic mastery level; there is no diagnostic (the Tutor only asks what the person already knows); there is no final assessment and no topic-level "learned" criterion. The method is inspired by Jane Street's socratic-tutor skill (https://github.com/janestreet/agent_skills, MIT licence): ideas taken, no text copied.
+- Updated: 2026-12-10, GitHub issue #73. The Open points and the contracts listed under Consequences are now specified: see the sections below.
 
 ## Problem
 
@@ -39,3 +40,12 @@ To be specified in the stage contracts:
 - How surprise checks are selected and how often.
 - How skills are generated (Planner/Researcher at mission confirmation).
 - Contract field names.
+
+## Resolution of the open points (2026-12-10)
+
+- **Evidence weighting and independence:** each evidence row carries `result`, `recall` and `probe` (`skills.md` §6). A promotion needs two `pass` evidences created after `level_changed_at`, in different sessions and at least 24 hours apart, one of them `unprompted`; level 5 needs an `edge_case` and a `teach_back` proof, and `closed` or `guided` evidence does not count to reach level 4 or 5 (`skills.md` §7.1, §7.2).
+- **Levels removed by a failure:** a `fail` evidence lowers the level by 1, if the level is above 0 and the last demotion is older than 24 hours (rolling); there is no further penalty (`skills.md` §7.3).
+- **Surprise check selection and frequency:** the backend picks the skill, first among the rechecks that are due, then among the active skills at level 2 or more not checked for 48 hours; a lesson has at most one surprise check, and in chat one is offered at most every 48 hours (`skills.md` §7.6, §7.7).
+- **Skill generation:** the decomposition is produced by the job `skill_decomposition` after the research and after a confirmed mission change (`mission.md` §5, `jobs.md` §1); the `GET` of skills and next-step queue it when the map is stale, and existing Topics get their skills and estimated levels from `skill_backfill` (`skills.md` §7.5, §10).
+- **Field names:** Topic `tutoring_mode` and `target_level` (`folders-topics.md` §1), SkillMap (`skills.md` §3), Skill (`skills.md` §5), evidence (`skills.md` §6).
+- **Contracts updated with this resolution:** `folders-topics.md` v1.3, `lessons.md` v1.18, `reviews.md` v1.7, `mission.md` v1.7, `sdui.md` v1.12, `skills.md` v1.20, `chat.md` v1.13, `jobs.md` v1.9 (versions from the file headers).

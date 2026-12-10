@@ -6,7 +6,11 @@ Politica: ADR `docs/adr/0021-politica-eval.md` (punto 5: i risultati si confront
 
 Il risultato di una run reale di una suite, con la `prompt_version` che l'ha prodotta, sul modello di produzione del ruolo (vedi `evals/README.md`), con **almeno 3 run per caso** (il giudice oscilla di 0,2-0,3 tra run: con una sola run non si distingue il rumore da una regressione).
 
-Un file per suite: `<ruolo>__<suite>__<prompt_version>.json`, per esempio `tutor__conversation__tutor-v4.json`. Quando una modifica ai prompt è accettata, si aggiunge il nuovo file e si rimuove il vecchio della stessa suite (la storia è in git).
+Un file per suite: `<ruolo>__<suite>__<prompt_version>.json`, per esempio `tutor__conversation__tutor-v4.json` (nome di esempio: i file reali sono quelli elencati in «Baseline presenti»). Quando una modifica ai prompt è accettata, si aggiunge il nuovo file e si rimuove il vecchio della stessa suite (la storia è in git).
+
+## Baseline presenti
+
+Un file per suite, nella versione di prompt con cui è stata registrata (non sempre l'ultima: una baseline resta finché una modifica accettata non la sostituisce). Al 2026-12-10, `ls evals/baselines`: `generator/{english,lessons,rich-lessons}` (`generator-v23`), `planner/{concepts,english,pdf,skills}` (`planner-v18`), `recorder/{english,records}` (`recorder-v9`), `skills/{backfill,decomposition}` (`skills-v6`), `tutor/{conversation,english,request-lesson,starting-point,tools}` (`tutor-v8`) e `tutor/modes` (`tutor-v9`). Non hanno baseline: le suite del Researcher e del Grader, le altre suite del Generator (tra cui `generator/assessment` e `generator/socratic`) e `recorder/skills`. Il confronto salta con avviso le suite senza baseline.
 
 ## Formato
 
@@ -34,7 +38,7 @@ Il runner produce questo formato da solo (`crates/evals/src/baseline.rs`): il re
 Salvare, dopo una run reale (con `--runs 3`):
 
 ```
-cargo run -p evals --bin run-evals -- --suite tutor/conversation --runs 3 --save-baseline evals/baselines/tutor__conversation__tutor-v4.json
+cargo run -p evals --bin run-evals -- --suite tutor/conversation --runs 3 --save-baseline evals/baselines/tutor__conversation__tutor-v4.json   # nome di esempio
 ```
 
 Con più suite nella stessa run, `--save-baseline` vuole una **cartella esistente** e scrive un file per suite, già col nome `<ruolo>__<suite>__<prompt_version>.json`. Le suite saltate non producono file.
@@ -44,7 +48,7 @@ Con più suite nella stessa run, `--save-baseline` vuole una **cartella esistent
 `--baseline <FILE|CARTELLA>` (anche insieme a `--save-baseline`) confronta la run con la baseline, per caso, dopo la run: stampa una tabella breve e termina con **exit code 3** se c'è almeno una regressione. Il file si legge, e la destinazione di `--save-baseline` si verifica, prima della run: un percorso sbagliato non costa nulla. Con una cartella si leggono tutti i `*.json`, abbinati per `suite`.
 
 ```
-cargo run -p evals --bin run-evals -- --suite tutor/conversation --runs 3 --baseline evals/baselines/tutor__conversation__tutor-v4.json
+cargo run -p evals --bin run-evals -- --suite tutor/conversation --runs 3 --baseline evals/baselines/tutor__conversation__tutor-v8.json
 ```
 
 Non sono fatali, ma compaiono nelle note: suite o casi presenti solo da un lato; `prompt_version` diversa (è il caso normale); due file della stessa suite in una cartella (si usa il primo, con avviso). Modello o giudice diversi: la suite **non** è confrontabile, compare in evidenza come «NOT COMPARED» e viene saltata. Se alla fine nessun caso è stato confrontato, l'exit code è **4** (non 0: «niente da confrontare» non è un via libera). Un caso la cui `rubric_mean` passa da un valore a nessuno (giudice fallito) è una regressione.

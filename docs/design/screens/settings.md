@@ -45,11 +45,22 @@ Tre cose, in quest'ordine di frequenza: **sistemare la chiave LLM** (l'unica imp
 
 Colonna scorrevole, margini 16 dp, gap fra sezioni 24 dp, intestazioni di sezione 24 dp sopra e 8 dp sotto (come «Cartelle» in Home). **Larghezza massima `readingMaxWidth` 600 dp** (prima 840): ora la schermata contiene moduli, e un campo password a 840 dp spinge righe troppo lunghe; la sotto-schermata «Componenti mancanti» resta a 840. In medium/expanded la colonna è centrata, margini `screenMarginMedium`/`screenMarginExpanded`; nessun list-detail (è una schermata di servizio, un solo compito alla volta). Con la tastiera aperta (`imePadding`) il campo attivo, il suo errore e il bottone restano visibili.
 
-Ordine delle sezioni: Account, Chiave LLM, Password, **Ripasso** (solo se `suspended_count` > 0: una ListRow 56 dp «Schede sospese» con conteggio, che apre `suspended.md`; assente durante il caricamento e in caso di errore), Notifiche (ADR 0012), **Ascolto** (solo se la lettura ad alta voce è attiva: `lesson-audio.md` §4), Connessione, poi le due righe di servizio. La chiave sta sopra la password perché è l'azione che l'utente viene a fare dai messaggi di errore e al primo accesso.
+Ordine delle sezioni: Account, Chiave LLM, Password, **Ripasso** (solo se `suspended_count` > 0: una ListRow 56 dp «Schede sospese» con conteggio, che apre `suspended.md`; assente durante il caricamento e in caso di errore), Notifiche (ADR 0012), **Ascolto** (solo se la lettura ad alta voce è attiva: `lesson-audio.md` §4), **Dettatura** (solo se il server la dichiara disponibile: `../components/dictation.md` §11), Connessione, poi le due righe di servizio. La chiave sta sopra la password perché è l'azione che l'utente viene a fare dai messaggi di errore e al primo accesso.
 
 ### Ingresso diretto dalla chiave (`settings?section=llm-key&reason=missing|rejected`)
 
 Aperta da un messaggio su chiave mancante o rifiutata (`../llm-key.md`): la lista scorre in modo che la sezione «Chiave LLM» sia **in cima** (sotto la TopBar), la sezione è **già in modalità di scrittura** (campo visibile, anche se la chiave era «Impostata»: nel caso `rejected` si sostituisce) e il campo prende il **focus con la tastiera**. Indietro riporta alla schermata di partenza intatta (bozze, scroll). Non c'è un ingresso diretto per le altre sezioni.
+
+## Sezioni Ascolto e Dettatura (motore e voce)
+
+Due gruppi opzionali, specificati altrove; qui solo posizione e comportamento in sintesi (verificato in `SettingsScreen.kt`, `ListeningSection.kt`, `ListeningViewModel.kt`, `DictationSection.kt`). Ognuno è una `Surface` statica con il proprio titolo e **non si disegna affatto** (nessuna sezione vuota, nessun errore) quando il server dice che la funzione è spenta o la richiesta non ha risposto.
+
+| Gruppo | Contenuto | Fonte dei dati | Dove vale |
+|---|---|---|---|
+| **Ascolto** (lettura ad alta voce) | Velocità 0,75× / 1× / 1,25× / 1,5× (a 4 segmenti; in colonna da font scale 1,3); riga **Motore** (solo con 2+ motori: «Sul tuo server», «ElevenLabs (cloud)», tag «Predefinito»); avviso sull'invio del testo a un servizio esterno, che segue il motore effettivo; **Voce** (una riga per voce del motore scelto, con «Prova» che non la sceglie) | `GET /tts/voices`, `PUT /me/tts-voice` | velocità: solo questo dispositivo; motore e voce: l'account (il motore è implicito nella voce: toccare un motore salva la sua `default_voice`) |
+| **Dettatura** (voce in testo) | Interruttore «Dettatura vocale»; riga **Motore** (solo con interruttore acceso e 2+ motori) con avviso sull'audio inviato; **Lingua** (Automatica, it, en, es, fr, de, pt) | `GET /stt` | solo questo dispositivo |
+
+Le voci ElevenLabs compaiono nell'elenco «Voce» solo scegliendo il motore «ElevenLabs (cloud)»; il loro campione «Prova» scarica una clip già pronta e non invia testo di lezione. Misure, stati, testi, TalkBack e casi limite: `lesson-audio.md` §4 e §4.1 (Ascolto), `../components/dictation.md` §11 (Dettatura).
 
 ## Sezione Account
 
