@@ -149,9 +149,9 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let first = calls.first().and_then(|c| parse_object(&c.text).ok());
     // The plan the backend keeps has its `estimated_minutes` computed by the
     // backend, not the model's: the minutes checks must read that one.
-    let last = calls
-        .last()
-        .and_then(|c| parse_object(&c.text).ok())
+    let raw_last = calls.last().and_then(|c| parse_object(&c.text).ok());
+    let last = raw_last
+        .clone()
         .map(|plan| world.finalized(&plan).unwrap_or(plan));
     // Every attempt, not only the last: what was wrong with each, and the head
     // of the answer when it is not a valid plan. `usage` has no thinking count.
@@ -188,6 +188,10 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             },
         ));
     }
+    // The inventory is read from the raw object of the last call: the backend
+    // drops it from the plan it keeps.
+    let inventory = inventory_checks(&mut spec, raw_last.as_ref());
+    checks.extend(inventory.checks);
     match (&first, &last) {
         (Some(first), Some(last)) => {
             let errors = world.reference_errors(first);
@@ -235,6 +239,9 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     };
     run.metrics
         .insert("planner_calls".into(), calls.len() as f64);
+    if let Some(n) = inventory.support_concepts {
+        run.metrics.insert("support_concepts".into(), n as f64);
+    }
     if let Some(plan) = &last {
         // Share of `general` prerequisites over all of them, in percent (the
         // report prints metrics without decimals): beginner profiles should
@@ -245,6 +252,107 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             .insert("concepts".into(), list(plan, "concepts").len() as f64);
     }
     Ok(run)
+}
+
+/// Result of [`inventory_checks`].
+struct Inventory {
+    checks: Vec<Check>,
+    /// Number of `support_concept` entries, when the inventory reads.
+    support_concepts: Option<usize>,
+}
+
+/// Name or idea as compared: trimmed, whitespace collapsed, lowercase.
+fn normalized(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The `support_concept` ideas of the raw `needed_ideas`, or why it does not read.
+fn support_ideas(raw: &Value) -> Result<Vec<String>, String> {
+    let entries = raw
+        .get("needed_ideas")
+        .ok_or("`needed_ideas` is missing from the Planner's JSON")?
+        .as_array()
+        .ok_or("`needed_ideas` is not an array")?;
+    let mut support = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        let idea = e.get("idea").and_then(Value::as_str);
+        let coverage = e.get("coverage").and_then(Value::as_str);
+        match (idea, coverage) {
+            (Some(idea), Some("support_concept")) => support.push(idea.to_owned()),
+            (Some(_), Some("record" | "mission" | "recall")) => {}
+            _ => {
+                return Err(format!(
+                    "`needed_ideas[{i}]` is malformed: expected {{idea: string, coverage: record|mission|recall|support_concept}}, got {e}"
+                ));
+            }
+        }
+    }
+    Ok(support)
+}
+
+/// The checks `needed_ideas_support_concepts` and `needed_ideas_first`, taken
+/// out of `spec`; both read the raw object of the Planner's last call. A
+/// missing or malformed inventory fails visibly, it never skips the check.
+fn inventory_checks(spec: &mut Map<String, Value>, raw: Option<&Value>) -> Inventory {
+    let mut checks = Vec::new();
+    let mut support_concepts = None;
+    let support = raw.map(support_ideas);
+    if let Some(Ok(s)) = &support {
+        support_concepts = Some(s.len());
+    }
+    if spec.remove("needed_ideas_support_concepts").is_some() {
+        let name = "needed_ideas_support_concepts";
+        checks.push(match (raw, &support) {
+            (Some(raw), Some(Ok(ideas))) => {
+                let mut free: Vec<String> = list(raw, "concepts")
+                    .iter()
+                    .map(|c| normalized(field(c, "name")))
+                    .collect();
+                let unmatched: Vec<&String> = ideas
+                    .iter()
+                    .filter(|idea| {
+                        let wanted = normalized(idea);
+                        // Each concept explains one idea: a name taken is not free.
+                        match free.iter().position(|n| *n == wanted) {
+                            Some(at) => {
+                                free.swap_remove(at);
+                                false
+                            }
+                            None => true,
+                        }
+                    })
+                    .collect();
+                Check::of(name, unmatched.is_empty(), || {
+                    format!(
+                        "support_concept ideas with no distinct concept of the same name: {unmatched:?}"
+                    )
+                })
+            }
+            (Some(_), Some(Err(why))) => Check::of(name, false, || why.clone()),
+            _ => Check::of(name, false, || {
+                "the Planner gave no readable JSON object, so there is no inventory".into()
+            }),
+        });
+    }
+    if let Some(v) = spec.remove("needed_ideas_first") {
+        let first = raw
+            .and_then(Value::as_object)
+            .and_then(|o| o.keys().next())
+            .map(String::as_str);
+        checks.push(
+            Check::of("needed_ideas_first", first == Some("needed_ideas"), || {
+                format!("the first field of the Planner's JSON is {first:?}, not `needed_ideas`")
+            })
+            .with_severity(&v),
+        );
+    }
+    Inventory {
+        checks,
+        support_concepts,
+    }
 }
 
 /// The `branch` of the case: the key of the branch the lesson belongs to.
@@ -906,7 +1014,8 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
         "document_sections_empty"
         | "primary_is_document"
         | "concept_skill_keys_valid"
-        | "concept_skill_keys_in_branch" => top(key, v, Want::Bool),
+        | "concept_skill_keys_in_branch"
+        | "needed_ideas_support_concepts" => top(key, v, Want::Bool),
         "document_sections_include_one_of"
         | "document_sections_exclude"
         | "document_sections_only_from" => top(key, v, Want::StrList),
@@ -933,6 +1042,14 @@ pub fn value_problem(key: &str, v: &Value) -> Option<String> {
         "record_numbers_subset_of" => top(key, v, Want::UIntList),
         "estimated_minutes_formula" => object_problem(key, v, &[("tolerance", Want::Int, false)]),
         "estimated_minutes_range" => top(key, v, Want::RangeOrWrapped),
+        "needed_ideas_first" => match v {
+            Value::Bool(_) => None,
+            Value::String(s) if s == "warn" => None,
+            Value::Object(o) if o.get("severity").and_then(Value::as_str) == Some("warn") => None,
+            _ => Some(format!(
+                "`{key}`: expected `true`, `\"warn\"` or `{{\"severity\": \"warn\"}}`, got {v}"
+            )),
+        },
         _ => crate::structure::value_problem(key, v),
     }
 }
@@ -969,6 +1086,8 @@ pub const KNOWN_KEYS: &[&str] = &[
     "record_numbers_subset_of",
     "example_not_in_exercises",
     "exercises_at_least_one_per_concept",
+    "needed_ideas_support_concepts",
+    "needed_ideas_first",
     "estimated_minutes_formula",
     "estimated_minutes_range",
     crate::structure::SKILL_KEYS_VALID_UNIQUE,
@@ -1230,6 +1349,89 @@ mod tests {
         assert_eq!(planned_minutes(&p), 8);
     }
 
+    fn inventory(text: &str, spec: Value) -> Inventory {
+        let raw = parse_object(text).ok();
+        let mut spec = spec.as_object().unwrap().clone();
+        inventory_checks(&mut spec, raw.as_ref())
+    }
+
+    const SUPPORT: &str = r#"{"needed_ideas": [
+        {"idea": "Cos'è una variabile", "coverage": "record"},
+        {"idea": "Tipi con  heap", "coverage": "support_concept"}],
+        "title": "T", "concepts": [{"name": "Uno"}, {"name": " tipi CON heap "}]}"#;
+
+    #[test]
+    fn support_concepts_must_match_distinct_concept_names() {
+        let spec = json!({"needed_ideas_support_concepts": true, "needed_ideas_first": "warn"});
+        let inv = inventory(SUPPORT, spec.clone());
+        assert_eq!(
+            status_of(&inv.checks, "needed_ideas_support_concepts"),
+            Status::Pass
+        );
+        assert_eq!(status_of(&inv.checks, "needed_ideas_first"), Status::Pass);
+        assert_eq!(inv.support_concepts, Some(1));
+        // Unmatched: named in the message.
+        let text = SUPPORT.replace("Tipi con  heap", "Puntatori");
+        let inv = inventory(&text, spec.clone());
+        let c = &inv.checks[0];
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("Puntatori"), "{}", c.detail);
+        // Two entries, one concept.
+        let text = SUPPORT.replace(
+            r#"{"idea": "Cos'è una variabile", "coverage": "record"}"#,
+            r#"{"idea": "tipi con heap", "coverage": "support_concept"}"#,
+        );
+        let inv = inventory(&text, spec);
+        assert_eq!(inv.checks[0].status, Status::Fail);
+        assert_eq!(inv.support_concepts, Some(2));
+    }
+
+    #[test]
+    fn a_missing_or_malformed_inventory_fails_visibly() {
+        let spec = json!({"needed_ideas_support_concepts": true});
+        for text in [
+            r#"{"title": "T", "concepts": []}"#,
+            r#"{"needed_ideas": "x", "concepts": []}"#,
+            r#"{"needed_ideas": [{"idea": "a", "coverage": "other"}], "concepts": []}"#,
+            r#"{"needed_ideas": [{"idea": 3, "coverage": "record"}], "concepts": []}"#,
+            "not json",
+        ] {
+            let inv = inventory(text, spec.clone());
+            assert_eq!(inv.checks.len(), 1, "{text}");
+            assert_eq!(inv.checks[0].status, Status::Fail, "{text}");
+            assert!(!inv.checks[0].detail.is_empty());
+            assert_eq!(inv.support_concepts, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn needed_ideas_first_warns_on_key_order() {
+        let spec = json!({"needed_ideas_first": "warn"});
+        let late = r#"{"title": "T", "needed_ideas": []}"#;
+        assert_eq!(
+            status_of(&inventory(late, spec.clone()).checks, "needed_ideas_first"),
+            Status::Warn
+        );
+        let hard = json!({"needed_ideas_first": true});
+        assert_eq!(
+            status_of(&inventory(late, hard).checks, "needed_ideas_first"),
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn the_inventory_keys_are_known_and_their_values_checked() {
+        for k in ["needed_ideas_support_concepts", "needed_ideas_first"] {
+            assert!(KNOWN_KEYS.contains(&k));
+        }
+        assert!(value_problem("needed_ideas_support_concepts", &json!(true)).is_none());
+        assert!(value_problem("needed_ideas_support_concepts", &json!("yes")).is_some());
+        for ok in [json!(true), json!("warn"), json!({"severity": "warn"})] {
+            assert!(value_problem("needed_ideas_first", &ok).is_none());
+        }
+        assert!(value_problem("needed_ideas_first", &json!(3)).is_some());
+    }
+
     /// The suites of the repository: which checks the runner can compute, and
     /// whether the fixed plans of the Generator cases are accepted by the
     /// backend's own validation.
@@ -1247,7 +1449,13 @@ mod tests {
         for suite in shipped(&["planner/pdf", "planner/concepts"]) {
             for case in &suite.cases {
                 let mut spec = suite.deterministic(case);
-                for k in ["plan_valid", "plan_valid_first_try", "planner_calls_max"] {
+                for k in [
+                    "plan_valid",
+                    "plan_valid_first_try",
+                    "planner_calls_max",
+                    "needed_ideas_support_concepts",
+                    "needed_ideas_first",
+                ] {
                     spec.remove(k);
                 }
                 let world = World::new(

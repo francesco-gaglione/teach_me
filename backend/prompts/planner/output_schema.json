@@ -1,10 +1,11 @@
 {
-  "version": "planner-v3",
+  "version": "planner-v4",
   "name": "lesson_plan",
   "schema": {
     "type": "object",
     "additionalProperties": false,
     "required": [
+      "needed_ideas",
       "title",
       "objective",
       "why_now",
@@ -19,6 +20,31 @@
       "document_sections"
     ],
     "properties": {
+      "needed_ideas": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idea",
+            "coverage"
+          ],
+          "properties": {
+            "idea": {
+              "type": "string"
+            },
+            "coverage": {
+              "type": "string",
+              "enum": [
+                "record",
+                "mission",
+                "recall",
+                "support_concept"
+              ]
+            }
+          }
+        }
+      },
       "title": {
         "type": "string"
       },

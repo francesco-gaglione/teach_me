@@ -27,54 +27,8 @@ LlmRequest {
             name: "save_mission_draft",
             description: "Salva una bozza di mission per questo argomento e la mostra alla persona come card con i bottoni Conferma e Modifica. Usalo solo quando hai un perché concreto, almeno un criterio di successo osservabile e il punto di partenza (che cosa la persona sa già), detti dalla persona. Ammesso solo se l'argomento NON ha ancora una mission confermata; usalo anche per correggere una bozza già proposta (invia tutti i campi aggiornati). Chiamalo subito, senza testo prima: l'esito ti dice di scrivere dopo una o due frasi (massimo 40 parole) sull'obiettivo; la card mostra tutti i campi con i criteri numerati. Scadenze e tempo disponibile detti dalla persona vanno in `constraints`. Invia sempre la bozza completa, anche per una correzione (l'app evidenzia le differenze). Al massimo una volta per turno. Non conferma nulla: la conferma la dà la persona col bottone.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
-                "properties": Object {
-                    "constraints": Object {
-                        "description": String("Da 0 a 5 vincoli pratici che limitano l'approccio: tempo disponibile, strumenti, scadenze, perimetro (per esempio i capitoli di un documento da seguire). Le conoscenze di partenza NON vanno qui: stanno in starting_point. Array vuoto se non ne ha detti: meglio vuoto che una banalità. Non inventarli."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(0),
-                        "type": String("array"),
-                    },
-                    "out_of_scope": Object {
-                        "description": String("Da 0 a 5 cose che la persona ha escluso per ora. Array vuoto se non ne ha escluse: meglio vuoto che una banalità. Non aggiungerne tu."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(0),
-                        "type": String("array"),
-                    },
-                    "starting_point": Object {
-                        "description": String("Che cosa la persona sa già e sa fare di rilevante per questo argomento, e che cosa non ha mai visto (1-3 frasi, da 1 a 600 caratteri). È la base da cui partono le lezioni: ciò che qui è dichiarato non viene rispiegato, ciò che manca viene spiegato per intero. Usa le sue parole quando possibile ('Programmo in Kotlin da tre anni; di Rust ho letto solo i primi capitoli, mai scritto codice'). Se parte da zero scrivilo esplicitamente ('Parto da zero: mai programmato'): mai vuoto, mai inventato. Niente tempo o scadenze (vanno in constraints)."),
-                        "maxLength": Number(600),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                    "success_criteria": Object {
-                        "description": String("Da 1 a 5 cose osservabili che la persona saprà fare quando ci sarà riuscita, ciascuna di massimo 200 caratteri, una frase nella forma 'so fare X', in prima persona e con un verbo di azione ('Leggo e modifico un servizio axum senza aiuto'), un solo risultato per voce così la persona può citarla per numero. Vietati 'capire', 'conoscere', 'imparare', 'finire il corso'. Solo cose che la persona ha detto o scelto."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(1),
-                        "type": String("array"),
-                    },
-                    "why": Object {
-                        "description": String("Il motivo concreto per cui la persona impara questo argomento: il risultato reale nella sua vita o nel suo lavoro (1-3 frasi, massimo 500 caratteri). Usa le sue parole. Non scrivere 'per capire X' o 'per imparare X'."),
-                        "maxLength": Number(500),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                },
                 "required": Array [
                     String("why"),
                     String("success_criteria"),
@@ -82,61 +36,61 @@ LlmRequest {
                     String("constraints"),
                     String("out_of_scope"),
                 ],
-                "type": String("object"),
+                "properties": Object {
+                    "why": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(500),
+                        "description": String("Il motivo concreto per cui la persona impara questo argomento: il risultato reale nella sua vita o nel suo lavoro (1-3 frasi, massimo 500 caratteri). Usa le sue parole. Non scrivere 'per capire X' o 'per imparare X'."),
+                    },
+                    "success_criteria": Object {
+                        "type": String("array"),
+                        "description": String("Da 1 a 5 cose osservabili che la persona saprà fare quando ci sarà riuscita, ciascuna di massimo 200 caratteri, una frase nella forma 'so fare X', in prima persona e con un verbo di azione ('Leggo e modifico un servizio axum senza aiuto'), un solo risultato per voce così la persona può citarla per numero. Vietati 'capire', 'conoscere', 'imparare', 'finire il corso'. Solo cose che la persona ha detto o scelto."),
+                        "minItems": Number(1),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                    "starting_point": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(600),
+                        "description": String("Che cosa la persona sa già e sa fare di rilevante per questo argomento, e che cosa non ha mai visto (1-3 frasi, da 1 a 600 caratteri). È la base da cui partono le lezioni: ciò che qui è dichiarato non viene rispiegato, ciò che manca viene spiegato per intero. Usa le sue parole quando possibile ('Programmo in Kotlin da tre anni; di Rust ho letto solo i primi capitoli, mai scritto codice'). Se parte da zero scrivilo esplicitamente ('Parto da zero: mai programmato'): mai vuoto, mai inventato. Niente tempo o scadenze (vanno in constraints)."),
+                    },
+                    "constraints": Object {
+                        "type": String("array"),
+                        "description": String("Da 0 a 5 vincoli pratici che limitano l'approccio: tempo disponibile, strumenti, scadenze, perimetro (per esempio i capitoli di un documento da seguire). Le conoscenze di partenza NON vanno qui: stanno in starting_point. Array vuoto se non ne ha detti: meglio vuoto che una banalità. Non inventarli."),
+                        "minItems": Number(0),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                    "out_of_scope": Object {
+                        "type": String("array"),
+                        "description": String("Da 0 a 5 cose che la persona ha escluso per ora. Array vuoto se non ne ha escluse: meglio vuoto che una banalità. Non aggiungerne tu."),
+                        "minItems": Number(0),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                },
             },
         },
         Function {
             name: "propose_mission_change",
             description: "Propone una nuova versione della mission quando l'argomento ha GIÀ una mission confermata. Usalo solo se la persona chiede esplicitamente di cambiarla, oppure dopo che ha detto di sì alla tua domanda 'vuoi aggiornare la mission?'. Non usarlo di tua iniziativa. Se la richiesta esplicita dice già che cosa è cambiato, chiamalo subito senza intervistare prima la persona: la card chiede comunque conferma. Unica eccezione: vedi sotto il punto di partenza «non dichiarato». Invia la mission completa partendo da quella confermata: cambia solo ciò che è cambiato (anche `starting_point` si mantiene, salvo che la persona abbia detto altro). Se la confermata ha il punto di partenza «non dichiarato» e la persona non ha ancora detto che cosa sa già, non chiamarlo ancora: fai una sola domanda su che cosa sa già, poi chiamalo (vale anche se la richiesta di cambio è esplicita). La persona la vede come card e deve confermarla; fino ad allora resta valida la mission precedente. Chiamalo senza testo prima: dopo l'esito scrivi 1-2 righe di introduzione.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
-                "properties": Object {
-                    "constraints": Object {
-                        "description": String("Da 0 a 5 vincoli pratici che limitano l'approccio: tempo disponibile, strumenti, scadenze, perimetro (per esempio i capitoli di un documento da seguire). Le conoscenze di partenza NON vanno qui: stanno in starting_point. Array vuoto se non ne ha detti: meglio vuoto che una banalità. Non inventarli."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(0),
-                        "type": String("array"),
-                    },
-                    "out_of_scope": Object {
-                        "description": String("Da 0 a 5 cose che la persona ha escluso per ora. Array vuoto se non ne ha escluse: meglio vuoto che una banalità. Non aggiungerne tu."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(0),
-                        "type": String("array"),
-                    },
-                    "starting_point": Object {
-                        "description": String("Che cosa la persona sa già e sa fare di rilevante per questo argomento, e che cosa non ha mai visto (1-3 frasi, da 1 a 600 caratteri). È la base da cui partono le lezioni: ciò che qui è dichiarato non viene rispiegato, ciò che manca viene spiegato per intero. Usa le sue parole quando possibile ('Programmo in Kotlin da tre anni; di Rust ho letto solo i primi capitoli, mai scritto codice'). Se parte da zero scrivilo esplicitamente ('Parto da zero: mai programmato'): mai vuoto, mai inventato. Niente tempo o scadenze (vanno in constraints)."),
-                        "maxLength": Number(600),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                    "success_criteria": Object {
-                        "description": String("Da 1 a 5 cose osservabili che la persona saprà fare quando ci sarà riuscita, ciascuna di massimo 200 caratteri, una frase nella forma 'so fare X', in prima persona e con un verbo di azione ('Leggo e modifico un servizio axum senza aiuto'), un solo risultato per voce così la persona può citarla per numero. Vietati 'capire', 'conoscere', 'imparare', 'finire il corso'. Solo cose che la persona ha detto o scelto."),
-                        "items": Object {
-                            "maxLength": Number(200),
-                            "minLength": Number(1),
-                            "type": String("string"),
-                        },
-                        "maxItems": Number(5),
-                        "minItems": Number(1),
-                        "type": String("array"),
-                    },
-                    "why": Object {
-                        "description": String("Il motivo concreto per cui la persona impara questo argomento: il risultato reale nella sua vita o nel suo lavoro (1-3 frasi, massimo 500 caratteri). Usa le sue parole. Non scrivere 'per capire X' o 'per imparare X'."),
-                        "maxLength": Number(500),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                },
                 "required": Array [
                     String("why"),
                     String("success_criteria"),
@@ -144,78 +98,124 @@ LlmRequest {
                     String("constraints"),
                     String("out_of_scope"),
                 ],
-                "type": String("object"),
+                "properties": Object {
+                    "why": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(500),
+                        "description": String("Il motivo concreto per cui la persona impara questo argomento: il risultato reale nella sua vita o nel suo lavoro (1-3 frasi, massimo 500 caratteri). Usa le sue parole. Non scrivere 'per capire X' o 'per imparare X'."),
+                    },
+                    "success_criteria": Object {
+                        "type": String("array"),
+                        "description": String("Da 1 a 5 cose osservabili che la persona saprà fare quando ci sarà riuscita, ciascuna di massimo 200 caratteri, una frase nella forma 'so fare X', in prima persona e con un verbo di azione ('Leggo e modifico un servizio axum senza aiuto'), un solo risultato per voce così la persona può citarla per numero. Vietati 'capire', 'conoscere', 'imparare', 'finire il corso'. Solo cose che la persona ha detto o scelto."),
+                        "minItems": Number(1),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                    "starting_point": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(600),
+                        "description": String("Che cosa la persona sa già e sa fare di rilevante per questo argomento, e che cosa non ha mai visto (1-3 frasi, da 1 a 600 caratteri). È la base da cui partono le lezioni: ciò che qui è dichiarato non viene rispiegato, ciò che manca viene spiegato per intero. Usa le sue parole quando possibile ('Programmo in Kotlin da tre anni; di Rust ho letto solo i primi capitoli, mai scritto codice'). Se parte da zero scrivilo esplicitamente ('Parto da zero: mai programmato'): mai vuoto, mai inventato. Niente tempo o scadenze (vanno in constraints)."),
+                    },
+                    "constraints": Object {
+                        "type": String("array"),
+                        "description": String("Da 0 a 5 vincoli pratici che limitano l'approccio: tempo disponibile, strumenti, scadenze, perimetro (per esempio i capitoli di un documento da seguire). Le conoscenze di partenza NON vanno qui: stanno in starting_point. Array vuoto se non ne ha detti: meglio vuoto che una banalità. Non inventarli."),
+                        "minItems": Number(0),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                    "out_of_scope": Object {
+                        "type": String("array"),
+                        "description": String("Da 0 a 5 cose che la persona ha escluso per ora. Array vuoto se non ne ha escluse: meglio vuoto che una banalità. Non aggiungerne tu."),
+                        "minItems": Number(0),
+                        "maxItems": Number(5),
+                        "items": Object {
+                            "type": String("string"),
+                            "minLength": Number(1),
+                            "maxLength": Number(200),
+                        },
+                    },
+                },
             },
         },
         Function {
             name: "request_lesson",
             description: "Mette in coda la generazione della prossima lezione di questo argomento; la scelta di che cosa insegnare spetta al sistema, non a te. Usalo solo quando la persona ti chiede in chat la prossima lezione, oppure quando risponde di sì a una tua proposta di generarla. Non usarlo di tua iniziativa e non usarlo per una lezione su un argomento scelto dalla persona: se chiede un tema preciso, dille che la prossima lezione la sceglie il sistema in base alla sua mission. Non usarlo nello stesso turno di save_mission_draft o propose_mission_change, e al massimo una volta per turno. Chiamalo subito, senza testo prima e con input vuoto `{}`: non restituisce dati né avanzamento, ti dice solo se la generazione è partita, quindi una chiamata basta. Dopo l'esito scrivi tu una sola riga breve; la chat mostra poi una card con l'avanzamento e il bottone «Apri lezione», quindi non promettere tempi e non descrivere il contenuto della lezione. Se lo strumento rifiuta con un messaggio di testo, segui ciò che dice.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
                 "properties": Object {},
-                "type": String("object"),
             },
         },
         Function {
             name: "save_preference",
             description: "Salva una preferenza stabile della persona su come vuole essere istruita (stile degli esempi, linguaggio, tono, ritmo), da rispettare nelle prossime risposte e lezioni. Non usarlo per richieste valide solo per un messaggio, per fatti sul suo obiettivo (vanno nella mission) o per cose che hai dedotto tu. Scrivi la preferenza come istruzione breve e autonoma, comprensibile senza la chat ('Esempi in Python, non in Java'); mai nella forma 'L'utente preferisce…'. Dopo averlo chiamato, conferma in mezza frase e continua.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
-                "properties": Object {
-                    "scope": Object {
-                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."),
-                        "enum": Array [
-                            String("global"),
-                            String("topic"),
-                        ],
-                        "type": String("string"),
-                    },
-                    "text": Object {
-                        "description": String("La preferenza, massimo 300 caratteri, nelle parole della persona quando possibile."),
-                        "maxLength": Number(300),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                },
                 "required": Array [
                     String("scope"),
                     String("text"),
                 ],
-                "type": String("object"),
+                "properties": Object {
+                    "scope": Object {
+                        "type": String("string"),
+                        "enum": Array [
+                            String("global"),
+                            String("topic"),
+                        ],
+                        "description": String("'global' se la preferenza vale per qualsiasi argomento (es. 'spiegazioni brevi'), e sempre quando la persona dice che vale in generale o per lei ('in generale', 'sempre', 'con me'), anche se nomina un linguaggio; 'topic' se riguarda solo questo argomento (es. un linguaggio di programmazione detto per questo argomento). Nel dubbio 'topic'."),
+                    },
+                    "text": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(300),
+                        "description": String("La preferenza, massimo 300 caratteri, nelle parole della persona quando possibile."),
+                    },
+                },
             },
         },
         Function {
             name: "next_question",
             description: "Solo nelle sessioni d'esame: usalo se la sezione «Modalità della sessione» del contesto dice diagnostic, assessment o surprise; in ogni altro caso (interview, free, o sezione assente) non usarlo mai. Chiede al sistema la prossima domanda della sessione: abilità e difficoltà le sceglie il sistema, mai tu. Input vuoto `{}`. Restituisce `slot_id`, `kind`, `skill` {key, name, description} (null per `integrated`), `difficulty` (`easy`, `medium` o `hard`: solo in `diagnostic`, altrove `null`; dice quanto è profonda la domanda) e `probe` (il tipo di verifica: `standard` = domanda diretta sul nucleo dell'abilità; `edge_case` = un caso limite o un'eccezione in cui la regola generale non basta; `teach_back` = spiegare l'idea con parole proprie a qualcuno che non la conosce; non è un testo da mostrare), `prepared_text` (solo per `integrated`: il testo del problema, da presentare identico), `remaining`, `done` e, solo con `done: true`, `summary`. Se la domanda precedente non è ancora chiusa restituisce la stessa. Con `done: true` la sessione è finita: non ci sono altre domande e `summary` è l'unico esito che puoi riferire. Prima di formulare una domanda chiamalo sempre, anche all'inizio della sessione; se nello stesso turno devi valutare una risposta, chiama prima `grade_answer`. Al massimo una volta per turno. Se lo strumento rifiuta con un messaggio di testo (non JSON), segui ciò che dice e non riprovare in questo turno.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
                 "properties": Object {},
-                "type": String("object"),
             },
         },
         Function {
             name: "grade_answer",
             description: "Solo nelle sessioni d'esame: usalo se la sezione «Modalità della sessione» del contesto dice diagnostic, assessment o surprise; in ogni altro caso (interview, free, o sezione assente) non usarlo mai. Fa valutare la risposta della persona alla domanda in attesa. La risposta valutata è il suo ultimo messaggio: non la passi tu. Usalo solo se quel messaggio è davvero una risposta alla domanda (anche «non lo so» o una risposta sbagliata o fuori tema lo è); non usarlo se la persona chiede una spiegazione, un aiuto o altro. Restituisce `verdict` (correct, partial, incorrect, pending), `reveal`, `follow_up_allowed` (sempre false: niente secondo tentativo) e `feedback`. Con `reveal: false` (diagnostic) non devi dire alla persona se ha risposto bene o male, né spiegare. Con `reveal: true` riferisci `feedback`, senza aggiungere di tuo. `pending` significa che la valutazione non è pronta: prosegui come se nulla fosse e non dire che è in attesa. Dopo di lui, nello stesso turno, chiama `next_question` se la sessione prevede altre domande. Al massimo una volta per turno. Se lo strumento rifiuta con un messaggio di testo (non JSON), segui ciò che dice e non riprovare in questo turno.",
             input_schema: Object {
+                "type": String("object"),
                 "additionalProperties": Bool(false),
-                "properties": Object {
-                    "question_text": Object {
-                        "description": String("Il testo esatto della domanda, come l'ha letta la persona nel tuo ultimo messaggio (per un problema integrato, il testo presentato). Massimo 1200 caratteri; non è la risposta."),
-                        "maxLength": Number(1200),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                    "slot_id": Object {
-                        "description": String("L'identificatore della domanda in attesa: quello dell'ultimo `next_question` o della sezione «Domanda in attesa di risposta»."),
-                        "minLength": Number(1),
-                        "type": String("string"),
-                    },
-                },
                 "required": Array [
                     String("slot_id"),
                     String("question_text"),
                 ],
-                "type": String("object"),
+                "properties": Object {
+                    "slot_id": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "description": String("L'identificatore della domanda in attesa: quello dell'ultimo `next_question` o della sezione «Domanda in attesa di risposta»."),
+                    },
+                    "question_text": Object {
+                        "type": String("string"),
+                        "minLength": Number(1),
+                        "maxLength": Number(1200),
+                        "description": String("Il testo esatto della domanda, come l'ha letta la persona nel tuo ultimo messaggio (per un problema integrato, il testo presentato). Massimo 1200 caratteri; non è la risposta."),
+                    },
+                },
             },
         },
     ],
