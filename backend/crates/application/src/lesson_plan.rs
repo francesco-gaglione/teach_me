@@ -134,6 +134,25 @@ fn is_key(key: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// The Planner's inventory of the ideas the lesson needs, written before the
+/// plan to reason with (issue #86). Only the Planner uses it: the backend takes
+/// it out before the checks, so it is never validated, saved in `plan_json` or
+/// passed to the Generator.
+const NEEDED_IDEAS: &str = "needed_ideas";
+
+/// The schema without [`NEEDED_IDEAS`] in `properties` and `required`, so the
+/// plan without it passes whether or not the schema lists the field.
+fn without_needed_ideas(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.remove(NEEDED_IDEAS);
+    }
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|key| key.as_str() != Some(NEEDED_IDEAS));
+    }
+    schema
+}
+
 /// Parses the model's text and checks it against the schema and the Topic.
 #[allow(clippy::too_many_lines)] // a flat sequence of independent steps; helpers would only hide the order
 pub fn validate_plan(
@@ -142,9 +161,12 @@ pub fn validate_plan(
     facts: &PlanFacts<'_>,
 ) -> Result<ValidPlan, Vec<String>> {
     let mut plan = parse_object(model_text)?;
+    if let Some(object) = plan.as_object_mut() {
+        object.remove(NEEDED_IDEAS);
+    }
     default_skill_keys(&mut plan);
     if let Some(schema) = schema {
-        let shape = check_schema(&plan, schema);
+        let shape = check_schema(&plan, &without_needed_ideas(schema));
         if !shape.is_empty() {
             return Err(shape);
         }
@@ -701,13 +723,17 @@ mod tests {
     }
 
     fn check(plan: &Value) -> Result<ValidPlan, Vec<String>> {
+        check_against(plan, None)
+    }
+
+    fn check_against(plan: &Value, schema: Option<&Value>) -> Result<ValidPlan, Vec<String>> {
         let resources: HashSet<Uuid> = [RESOURCE, RESOURCE_2].map(Uuid::from_u128).into();
         let lessons: HashSet<Uuid> = [Uuid::from_u128(0x77)].into();
         let records: HashSet<u32> = [1].into();
         let keys: HashSet<String> = ["move".to_owned()].into();
         validate_plan(
             &plan.to_string(),
-            None,
+            schema,
             &PlanFacts {
                 resource_ids: &resources,
                 lesson_ids: &lessons,
@@ -1311,5 +1337,92 @@ mod tests {
             "{errors:?}"
         );
         assert_eq!(errors.len(), 4);
+    }
+
+    /// The Planner's real schema, as the backend loads it.
+    fn planner_schema() -> Value {
+        let file: Value =
+            serde_json::from_str(include_str!("../../../prompts/planner/output_schema.json"))
+                .unwrap();
+        file["schema"].clone()
+    }
+
+    /// The Planner's schema with `needed_ideas` as its first required field.
+    fn schema_with_needed_ideas() -> Value {
+        let mut schema = planner_schema();
+        schema["properties"]["needed_ideas"] = json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "idea": {"type": "string"},
+                    "coverage": {"type": "string", "enum": ["record", "mission", "recall", "support_concept"]}
+                },
+                "required": ["idea", "coverage"],
+                "additionalProperties": false
+            }
+        });
+        schema["required"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!("needed_ideas"));
+        schema
+    }
+
+    fn with_needed_ideas(mut p: Value) -> Value {
+        p["needed_ideas"] = json!([
+            {"idea": "Cos'è una variabile", "coverage": "record"},
+            {"idea": "Tipi semplici e tipi con heap", "coverage": "support_concept"}
+        ]);
+        p
+    }
+
+    /// The fixture filled in with the fields the real schema requires.
+    fn schema_plan() -> Value {
+        let mut p = plan();
+        p["document_sections"] = json!([]);
+        for c in p["concepts"].as_array_mut().unwrap() {
+            c["skill_key"] = Value::Null;
+        }
+        p
+    }
+
+    #[test]
+    fn needed_ideas_is_accepted_and_dropped_from_the_plan() {
+        for schema in [
+            None,
+            Some(planner_schema()),
+            Some(schema_with_needed_ideas()),
+        ] {
+            let valid = check_against(&with_needed_ideas(schema_plan()), schema.as_ref())
+                .unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(valid.raw.get("needed_ideas").is_none(), "{}", valid.raw);
+            assert_eq!(valid.raw["title"], plan()["title"]);
+        }
+    }
+
+    #[test]
+    fn needed_ideas_is_not_validated() {
+        let mut p = schema_plan();
+        p["needed_ideas"] = json!("not a list");
+        let valid = check_against(&p, Some(&schema_with_needed_ideas())).unwrap();
+        assert!(valid.raw.get("needed_ideas").is_none());
+    }
+
+    #[test]
+    fn a_plan_without_needed_ideas_passes_as_before() {
+        for schema in [
+            None,
+            Some(planner_schema()),
+            Some(schema_with_needed_ideas()),
+        ] {
+            let valid =
+                check_against(&schema_plan(), schema.as_ref()).unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(valid.raw.get("needed_ideas").is_none());
+        }
+        // Only `needed_ideas` is dropped: other unknown fields still fail.
+        let mut p = schema_plan();
+        p["extra"] = json!(1);
+        assert!(check_against(&p, Some(&planner_schema())).is_err());
     }
 }

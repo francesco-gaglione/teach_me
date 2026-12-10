@@ -105,6 +105,41 @@ async fn a_valid_document_at_the_first_try_is_saved_with_its_extras() {
 }
 
 #[tokio::test]
+async fn needed_ideas_reaches_neither_the_stored_plan_nor_the_generator() {
+    let mut plan = plan_json();
+    plan["needed_ideas"] = json!([
+        {"idea": "Cos'è l'esposizione", "coverage": "record"},
+        {"idea": "SENTINELLA_IDEA_PLANNER", "coverage": "support_concept"}
+    ]);
+    let env = LessonEnv::new(vec![say(&plan.to_string()), say(&lesson_doc().to_string())]).await;
+    let job = env.generate().await;
+
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    let stored = env.f.repo.0.lock().unwrap().lessons[0].plan.clone();
+    assert!(stored.get("needed_ideas").is_none(), "{stored}");
+    assert_eq!(stored["objective"], plan_json()["objective"]);
+    let calls = env.f.llm.requests.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        2,
+        "no repair: the schema does not reject the field"
+    );
+    assert_eq!(calls[1].role, domain::llm::LlmRole::Generator);
+    for block in &calls[1].system {
+        assert!(
+            !block.text.contains("SENTINELLA_IDEA_PLANNER"),
+            "{}",
+            block.text
+        );
+        assert!(!block.text.contains("needed_ideas"), "{}", block.text);
+    }
+    for message in &calls[1].messages {
+        let text = format!("{message:?}");
+        assert!(!text.contains("SENTINELLA_IDEA_PLANNER"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn a_mission_without_starting_point_reaches_planner_and_generator_as_undeclared() {
     let env = LessonEnv::new(vec![
         say(&plan_json().to_string()),
