@@ -81,7 +81,7 @@ evals/
 
 ## Risultati
 
-Le prime esecuzioni reali di `tutor/conversation` non hanno lasciato una baseline committata; le misure reali delle altre suite sono nelle sezioni sotto (storiche, per data e versione di prompt). La prima baseline ufficiale in `baselines/` è ancora da registrare.
+Le misure reali delle altre suite sono nelle sezioni sotto (storiche, per data e versione di prompt). Le baseline committate sono in `baselines/` (una per suite, per `prompt_version`; l'elenco è `ls evals/baselines`).
 
 ## Suite con tool e multi-turno (`tutor/tools.cases.json`)
 
@@ -198,7 +198,7 @@ Risultati reali (2026-11-15, Sonnet 5.5 su Anthropic diretto, 2 run per caso; il
 | `researcher-v7` | 6 (dal 2026-11-15 anche in produzione e nella suite) | 5-6, 2/2, 0,66 (min 0,50) | 5-6, 2/2, 0,75 (min 0,67) | 6-6, 1/2, 0,75 | 7-8, 2/2, 0,85 (min 0,69) | 0,19-0,23 $ (suite: 1,73 $) |
 | `researcher-v8` (correzioni della revisione) | 6 | 5-8 fonti, 2/2, 0,69 (min 0,69) | 5-6, 2/2, 0,67 (min 0,50) | 4-6, 1/2 (la run con 4 fonti non ha community), 0,42 (min 0,33) | 6-8, 2/2, 0,54 (min 0,46) | 0,20-0,23 $ (suite: 1,76 $) |
 | `researcher-v9` (community facoltative, 2026-11-15) | 6 | 7-9 fonti, 3/3, 0,51 (min 0,35), 0 community, `communities_skipped: true` | 5-6, 3/3, 0,64 (min 0,50), 0 community | 6-6, 3/3, 0,58 (min 0,50), 1 community in ogni run (caso opt-in) | 7-8, 3/3, 0,79 (min 0,64), 0 community | 0,21-0,24 $ (suite da 3 run per caso: 2,75 $) |
-| `researcher-v10` (revisione della v9, 2026-11-16, **versione attuale**) | 6 | 8 fonti in ogni run, 3/3, 0,78 (min 0,71), 0 community | 6, 2/3 («ottima» in un'annotazione), 0,72 (min 0,50), 0 community | 5-6, 1/3 (community in 1 run su 3), 0,36 (min 0,17) | 7-8, 3/3, 0,88 (min 0,79), community salvata scartata in ogni run | 0,22-0,24 $ (suite: 2,73 $) |
+| `researcher-v10` (revisione della v9, 2026-11-16, **ultima versione misurata qui**; il prompt attuale è `researcher-v11`, di cui questo file non riporta misure) | 6 | 8 fonti in ogni run, 3/3, 0,78 (min 0,71), 0 community | 6, 2/3 («ottima» in un'annotazione), 0,72 (min 0,50), 0 community | 5-6, 1/3 (community in 1 run su 3), 0,36 (min 0,17) | 7-8, 3/3, 0,88 (min 0,79), community salvata scartata in ogni run | 0,22-0,24 $ (suite: 2,73 $) |
 
 Con 4 ricerche il numero di fonti passa da 2-4 a 3-6 (mediana 5); `urls_must_be_in_search_results` e `opt_out` passano in tutte le 16 run misurate. Con 6 ricerche le fonti sono 5-8 in tutte le run e fallisce solo un controllo di forma (`annotation_words`, 62 parole). Il costo sale di circa 0,03-0,05 $ per run. **Decisione del tech lead (2026-11-15): `max_searches = 6` in `deploy/teach_me.toml` e `search_budget` 6 nella suite.** `pause_turn` reale: mai osservato in 46 chiamate (4 e 6 ricerche): il modello lancia tutte le ricerche nello stesso passo e il turno finisce con `end_turn`; la continuazione resta coperta dai test con risposte reali registrate (`infrastructure/tests/anthropic.rs`, fixture `web_search_pause_turn.json`). Lo strumento di ricerca non restituisce mai pagine di reddit.com: un subreddit non può superare `urls_must_be_in_search_results`.
 
@@ -476,10 +476,11 @@ Da `backend/` (o dalla radice del repo). Usa la configurazione del server (`TEAC
 
 ```
 cargo run -p evals --bin run-evals -- [--suite <ruolo/suite>]... [--case <id|suite:id>]... \
-    [--runs N] [--judge-model claude-sonnet-5-5] [--batch] [--max-cost-usd X | --no-budget] [--dry-run]
+    [--runs N] [--judge-model claude-sonnet-5-5] [--batch] [--max-cost-usd X | --no-budget] [--dry-run] \
+    [--evals-dir DIR] [--out-dir DIR] [--save-baseline FILE|DIR] [--baseline FILE|DIR]
 ```
 
-- `--suite`: ripetibile; senza, tutte (`tutor/conversation`, `tutor/tools`, `tutor/starting-point`, `researcher/sources`, `generator/lessons`, `generator/pdf`, `generator/rich-lessons`, `planner/pdf`, `planner/concepts`, `grader/grading`, `recorder/records`).
+- `--suite`: ripetibile; senza, **tutte** quelle che esistono sotto `evals/<ruolo>/*.cases.json`: `generator/{assessment,diagram,english,exercise-code,lessons,missing_component,pdf,rich-lessons,socratic,web-fetch}`, `grader/{english,follow-up,grading,integrated,strict}`, `planner/{concepts,english,pdf,skills}`, `recorder/{english,records,skills}`, `researcher/{english,sources}`, `skills/{backfill,decomposition}`, `tutor/{conversation,english,modes,request-lesson,starting-point,tools}`. Un nome di suite sconosciuto è un errore (elenca quelle disponibili).
 - `--case`: ripetibile. `suite:id` sceglie un caso di quella suite; un `id` nudo filtra solo le suite che hanno un caso con quell'id. Le suite a cui nessun `--case` si riferisce girano per intero.
 - `--runs N`: sovrascrive `runs_per_case`. `--judge-model`: modello del giudice (default `claude-sonnet-5-5`).
 - `--max-cost-usd X`: tetto di spesa, **2 USD se omesso**. `--max-cost-usd 0` o `--no-budget` lo tolgono. Prima di ogni run si controlla spesa + stima della run; prima di ogni chiamata se ne prenota la stima (prompt a ~3 caratteri per token, risposta fino al limite reale della richiesta del ruolo, per esempio 32.000 token per il Generator, più le ricerche) e la chiamata è rifiutata se spesa + prenotazioni in corso + stima supererebbero il tetto. La prenotazione è atomica e viene sostituita dal costo reale (usage e prezzi di `prompts/llm-port.md` §9) a chiamata finita: lo sforamento possibile è al massimo la differenza fra stima e costo reale. Il costo del giudice conta nello stesso tetto.
@@ -489,6 +490,7 @@ cargo run -p evals --bin run-evals -- [--suite <ruolo/suite>]... [--case <id|sui
   - Budget: the 50% applies to the estimate (`--dry-run --batch` shows it), to the per-call booking and to the settled cost, all against the same `--max-cost-usd`. Runs are admitted up front by estimate, so a budget too small for all of them starts only the first ones and lists the rest under "Not run (budget)".
   - Needs the Anthropic API directly (OpenRouter has no Message Batches) and an API key in the configuration (the request's own key is not used).
 - `--dry-run`: nessuna chiamata; elenca i casi e stima il costo.
+- `--evals-dir DIR` / `--out-dir DIR`: cartella delle suite (se omessa si cerca `evals` o `backend/evals`) e cartella dei risultati. `--save-baseline` e `--baseline`: vedi «Baseline» e `evals/baselines/README.md`. `--help` stampa l'uso.
 - A run that already **failed a deterministic check is not judged**: no judge call, no judge cost. Its report says `rubric: not judged (a check failed)`; it has no rubric score at all (not a 0 and not a pass), so it does not pull a case's rubric mean or a baseline down, and the baseline comparison says "runs that failed their checks are not judged" instead of "judge failed?". Warnings and skipped checks do not skip the judge.
 - Risultati in `evals/results/<timestamp>/` (`report.json`, `summary.md`; git-ignored).
 

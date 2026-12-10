@@ -1,6 +1,7 @@
 # teach_me — MVP
 
 > Documento di design. Stato: **bozza v0.1** (2026-11-08).
+> Updated 2026-12-10 (issue #73): the Socratic tutoring mode (ADR 0022) and read-aloud/dictation are part of the shipped scope; the contracts in docs/contracts/ are normative where this draft differs.
 > I diagrammi sono in Mermaid: si vedono renderizzati su GitHub, GitLab, VS Code (estensione "Markdown Preview Mermaid Support") e IntelliJ/Android Studio.
 
 ## 1. Obiettivo dell'MVP
@@ -29,6 +30,13 @@ Se questo ciclo funziona end-to-end, l'MVP è fatto. Tutto il resto è ottimizza
 | Monitoraggio | Livello 1: blocco `missing_component` con fallback + lista delle richieste |
 | Provider | Solo l'adapter **Anthropic**, ma dietro il port `LlmProvider` già definitivo |
 | Infrastruttura | Un solo binario Rust, SQLite, accesso via Tailscale. Più utenti con nome utente e password, dati isolati e chiave LLM per utente (ADR 0008, `contracts/users.md`) |
+| Socratic mode | Per-topic `tutoring_mode` `socratic \| standard` (default `socratic`), target level `4` or `5` (ADR 0022, `contracts/folders-topics.md`) |
+| Skills | Decomposition of the Topic into skills after the research, levels 0-5 from an evidence log, skill map (`contracts/skills.md` §3, §6, §7) |
+| Diagnostic and assessments | Placement as a lesson or in the chat, branch and final assessments (`contracts/skills.md` §7.4, §7.8; `contracts/chat.md` §6) |
+| Guided path | One next step from `GET /topics/{id}/next-step` (`contracts/skills.md` §9, §10) |
+| Review reminders | Local notification when FSRS cards are due: the app polls `GET /reviews/due` (ADR 0012) |
+| Read aloud | Read-aloud of lessons with the external TTS engine (ElevenLabs) and on-demand external audio (ADR 0013, 0025, `contracts/audio.md`) |
+| Dictation | Speech-to-text dictation (ADR 0023, amended by ADR 0024, `contracts/stt.md`) |
 
 ### Fuori dall'MVP
 
@@ -36,7 +44,7 @@ Se questo ciclo funziona end-to-end, l'MVP è fatto. Tutto il resto è ottimizza
 - Reference document (cheat sheet). Il glossario copre l'essenziale
 - Monitoraggio livelli 2 e 3 (clustering delle richieste, feedback per blocco)
 - Componenti avanzati: immagini, simulatori (i diagrammi sono entrati con il blocco `diagram`, ADR 0010)
-- Notifiche push per i ripassi, modalità offline, generazione delle lezioni in streaming blocco per blocco
+- Notifiche push per i ripassi (scartate da ADR 0012, che usa notifiche locali), modalità offline, generazione delle lezioni in streaming blocco per blocco
 
 ## 3. Architettura generale
 
@@ -111,26 +119,26 @@ flowchart LR
     CA["Context Assembler<br/>codice, non LLM"] --> T & P & GEN & GR & REC
 
     T["Tutor<br/>chat con tool"]
-    I["Interviewer<br/>mission"]
     RS["Researcher<br/>fonti"]
     P["Planner<br/>cosa insegnare ora"]
     GEN["Generator<br/>documento SDUI"]
     GR["Grader<br/>risposte aperte"]
     REC["Recorder<br/>record, glossario, schede"]
 
-    T -- "tool: start_research" --> RS
+    API["Topic research endpoint<br/>(REST, not a Tutor tool)"] --> RS
     T -- "tool: request_lesson" --> P --> GEN
-    T -. "durante l'intervista" .-> I
 ```
 
 | Ruolo | Input | Output strutturato |
 |---|---|---|
-| **Tutor** | chat, mission, preferenze, record attivi | testo + tool call (`save_mission_draft`, `save_preference`, `start_research`, `request_lesson`, `propose_mission_change`) |
-| **Interviewer** | risposte dell'utente | `MissionDraft` (why, starting_point, success, constraints, out_of_scope) |
+| **Tutor** | chat, mission, preferences, active records | text + tool calls: `save_mission_draft`, `propose_mission_change`, `request_lesson`, `save_preference`, `next_question`, `grade_answer` (`backend/prompts/tutor/tools.json`); modes in `contracts/chat.md` §6.4 |
+| **Interviewer** (Tutor mode `interview`, no separate prompt) | user answers | `MissionDraft` (why, starting_point, success, constraints, out_of_scope) |
 | **Researcher** | mission, risultati di ricerca, pagine scaricate | `Resource[]` con tipo, annotazione e "use for" |
+| **Skill decomposition** (`prompts/skills/`, job `skill_decomposition`) | mission, research results | skill tree: flat list or two levels of branches, stable keys (ADR 0022 §3, `contracts/skills.md` §2–§3) |
+| **Assessment preparation** (`prompts/assessment_preparation/`, job `assessment_preparation`) | skills of the branch or of the Topic | questions and rubric for branch and final assessments (`contracts/chat.md` §6.2) |
 | **Planner** | mission, record, glossario, lezioni precedenti, fonti | `LessonPlan` (obiettivo unico, prerequisiti, concetti, fonte primaria, tipi di esercizio) |
 | **Generator** | `LessonPlan`, spec del catalogo, glossario, fonti | `LessonDocument` (JSON SDUI) |
-| **Grader** | domanda, rubrica, risposta | `Grade` (corretto/parziale/errato, feedback, misconcezione rilevata) |
+| **Grader** | question, rubric, answer, attempt number | `Grade` (corretto/parziale/errato, feedback, misconcezione rilevata; in socratic mode also `follow_up`, ADR 0022 §6) |
 | **Recorder** | tentativi della lezione, record esistenti | `LearningRecord[]`, `GlossaryTerm[]`, `ReviewCard[]` |
 
 Il **Context Assembler** è codice deterministico: sceglie cosa mettere nel prompt (mission, solo i record attivi, il glossario del Topic, le preferenze) invece di far rileggere tutto all'agente.
@@ -141,7 +149,7 @@ Il **Context Assembler** è codice deterministico: sceglie cosa mettere nel prom
 stateDiagram-v2
     [*] --> New: crea Topic
     New --> Interviewing: primo messaggio
-    Interviewing --> MissionProposed: Interviewer ha abbastanza info
+    Interviewing --> MissionProposed: Tutor (interview mode) has enough information
     MissionProposed --> Interviewing: utente corregge
     MissionProposed --> Researching: utente conferma
     Researching --> Ready: fonti salvate
@@ -150,6 +158,8 @@ stateDiagram-v2
 ```
 
 Alla fine della ricerca parte il passo di scomposizione (job `skill_decomposition`, `docs/contracts/jobs.md` v1.6), che divide l'argomento in abilità. In modalità socratica la persona conferma la scomposizione prima della diagnosi; in modalità standard non c'è conferma (`docs/contracts/mission.md` §5, `docs/contracts/skills.md` §1).
+
+Socratic path (`docs/contracts/skills.md` §8–§9, `docs/contracts/folders-topics.md` §1): mission confirmed → research → skill decomposition (`skills_state`: `generating` → `proposed`) → skill confirmation (`confirmed`) → diagnostic (lesson or chat) → lessons and checks → final assessment → topic completed (`completion` = `completed`). `completion` is a separate field: `Topic.state` stays `ready`.
 
 Regola ereditata dalla skill: **nessuna lezione senza mission confermata.**
 
@@ -171,17 +181,21 @@ Ogni blocco ha `id` (stabile, serve per tentativi e feedback) e `type`; la compa
 | `flashcard` | domanda → rivela → autovalutazione | locale |
 | `open_answer` | risposta libera con rubrica nascosta | backend (Grader) |
 | `checklist` | passi da fare nel mondo reale | autodichiarata |
+| `prediction` | question asked before the answer; no attempt and no grading, the answer stays on the device | — |
+| `diagram` | figure described in structured form (nodes and edges), with a text `alt` | — |
 | `primary_source` | la fonte principale consigliata | — |
 | `lesson_link` | link a un'altra lezione | — |
 | `ask_agent` | "hai dubbi? chiedi al Tutor", apre la chat con il contesto della lezione | — |
 | `missing_component` | componente desiderato + `fallback` di blocchi esistenti | — |
+
+In socratic mode every `open_answer` with `purpose = practice` gets a Grader follow-up when its verdict is `partial` or `incorrect`, on attempts 1 to 3 (`lessons.md` §5.1).
 
 ### Regole verificate dal Validator (codice, non prompt)
 
 - Lo JSON rispetta lo schema del catalogo e usa solo tipi esistenti.
 - Quiz: opzioni con **lo stesso numero di parole** (tolleranza configurabile); la posizione della risposta giusta varia tra le domande della lezione.
 - Ogni `[^res_id]` punta a una fonte esistente del Topic.
-- Ci sono esattamente un `primary_source` e almeno un `ask_agent`.
+- Exactly one `primary_source` and at least one `ask_agent`, except assessment lessons (`diagnostic`, `branch_assessment`, `final_assessment`), which are exempt (`sdui.md` §11.4).
 - La lezione ha almeno un esercizio con feedback (vincolo "single tangible win").
 - Lunghezza massima (la lezione deve restare corta).
 - I termini usati in `glossary_term` esistono nel glossario o sono nuovi e dichiarati.
@@ -195,7 +209,7 @@ sequenceDiagram
     actor U as Utente
     participant A as App
     participant B as Backend
-    participant T as Tutor/Interviewer
+    participant T as Tutor (mode interview)
     participant L as Claude
 
     U->>A: crea Topic "Rust" nella cartella "Lavoro"
@@ -213,10 +227,14 @@ sequenceDiagram
     A->>U: card nativa con la mission e i bottoni Conferma / Modifica
     U->>A: Conferma
     A->>B: POST /topics/{id}/mission/confirm
-    B->>B: crea job Research
+    B->>B: crea job research
 ```
 
+The Tutor collects the mission in `interview` mode (`chat.md` §6.4); the first confirmation creates the `research` job (`mission.md` §4).
+
 ### 7.2 Ricerca delle fonti
+
+The research starts with the first mission confirmation or with `POST /topics/{id}/resources/research` (REST endpoint, not a Tutor tool; `resources.md` §3, `mission.md` §6). After the research the `skill_decomposition` job starts (`mission.md` §5).
 
 ```mermaid
 sequenceDiagram
@@ -329,6 +347,18 @@ flowchart LR
 
 Nell'MVP il raggruppamento è per nome esatto di `wanted`; il clustering semantico è fuori dall'MVP.
 
+### 7.7 Socratic mode
+
+For a Topic with `tutoring_mode = socratic` (`folders-topics.md` §1) the backend chooses the single next step (`GET /topics/{id}/next-step`, `skills.md` §9) and the app only shows it. The flow is:
+
+1. **Skills confirmation**: the decomposition is generated after the research and is confirmed with `POST /topics/{id}/skills/confirm`, before any diagnosis (`skills.md` §1, §3, §10).
+2. **Diagnostic**: for each branch, a `diagnostic` lesson or a chat session in `diagnostic` mode places the levels (`skills.md` §7.4; `chat.md` §6.1, §6.4; `lessons.md` §2).
+3. **Next step**: `POST /topics/{id}/next-step/start` opens the step chosen by the backend, as a lesson or in chat (`skills.md` §9, §10).
+4. **Lessons and follow-ups**: exercises write evidence on their `skill`, and open answers get Grader follow-ups (`skills.md` §6; `lessons.md` §5.1).
+5. **Surprise checks**: single questions on an active skill, in a lesson or in chat (`skills.md` §7.7; `chat.md` §6.1).
+6. **Branch and final assessments**: a `branch_assessment` or `final_assessment` lesson, or a chat session with `assessment_kind` `branch` or `final`; a failed assessment starts a 24-hour cooldown (`skills.md` §7.8; `chat.md` §6.1; `lessons.md` §2, §6).
+7. **Topic completion**: when the final assessment is passed with every `active` skill at `target_level`, `completion` becomes `completed` (`skills.md` §8).
+
 ## 8. Modello dati
 
 ```mermaid
@@ -342,6 +372,14 @@ erDiagram
     TOPIC ||--o{ GLOSSARY_TERM : ha
     TOPIC ||--o{ PREFERENCE : "ha (o globale)"
     TOPIC ||--o{ JOB : ha
+    TOPIC ||--o{ SKILL_BRANCH : has
+    TOPIC ||--o{ SKILL : has
+    TOPIC ||--o{ SKILL_EVIDENCE : has
+    TOPIC ||--o{ TUTOR_SESSION : has
+    SKILL_BRANCH ||--o{ SKILL : contains
+    SKILL ||--o{ SKILL_EVIDENCE : receives
+    TUTOR_SESSION ||--o{ TUTOR_SLOT : has
+    TUTOR_SESSION ||--o{ CHAT_MESSAGE : groups
     LESSON ||--o{ ATTEMPT : riceve
     LESSON ||--o{ COMPONENT_REQUEST : genera
     LEARNING_RECORD ||--o{ REVIEW_CARD : origina
@@ -350,10 +388,10 @@ erDiagram
     LEARNING_RECORD |o--o| LEARNING_RECORD : supersedes
 
     FOLDER { uuid id string name int position }
-    TOPIC { uuid id uuid folder_id string title string state }
+    TOPIC { uuid id uuid folder_id string title string state string tutoring_mode int target_level string completion string skills_state }
     MISSION { uuid topic_id string why string starting_point json success json constraints json out_of_scope int version }
     RESOURCE { uuid id string kind string title string url string annotation string use_for }
-    LESSON { uuid id int number string title json document int catalog_version string status }
+    LESSON { uuid id int number string title json document int catalog_version string status string kind }
     ATTEMPT { uuid id string block_id json answer string outcome json feedback datetime at }
     LEARNING_RECORD { uuid id int number string kind string title string body string evidence string status }
     GLOSSARY_TERM { uuid id string term string definition json avoid }
@@ -363,9 +401,16 @@ erDiagram
     COMPONENT_REQUEST { uuid id string wanted string purpose json fallback }
     JOB { uuid id string kind string status json progress string error }
     CHAT_MESSAGE { uuid id string role json content datetime at }
+    SKILL_BRANCH { string key string name int position string status }
+    SKILL { string key string branch_key string name string description int position string status int level int peak_level bool estimated }
+    SKILL_EVIDENCE { uuid id string skill_key string source string verdict string result string recall string exercise_class string probe string session_kind int level_before int level_after datetime created_at }
+    TUTOR_SESSION { uuid id string mode string assessment_kind string branch_key string opened_from string status json result string preparation_job_id datetime finished_at }
+    TUTOR_SLOT { uuid id string kind string skill_key string status string verdict int retry_count }
 ```
 
 `LessonDocument` si salva come JSON insieme alla `catalog_version` con cui è stato generato: così le lezioni vecchie restano leggibili quando il catalogo evolve.
+
+The Socratic tables are `skill_branches`, `skills`, `skill_evidence`, `tutor_sessions` and `tutor_slots` (migrations `0030`, `0031`, `0038`–`0040`). Their fields are those of `skills.md` §3–§6 and `chat.md` §6.1–§6.2; the Topic fields `tutoring_mode`, `target_level`, `completion` and `skills_state` are those of `folders-topics.md` §1.
 
 ## 9. API (bozza)
 
@@ -390,7 +435,26 @@ erDiagram
 | GET | `/reviews/due` | schede da ripassare oggi |
 | POST | `/reviews/{card_id}` | voto FSRS |
 | GET | `/component-requests` | backlog dei componenti mancanti |
-| GET | `/catalog` | catalogo e versione supportata dal backend |
+| GET | `/topics/{id}/skills` | skill map (`SkillMap`, `skills.md` §3) |
+| POST | `/topics/{id}/skills/confirm` | confirms the proposed decomposition (socratic mode) |
+| GET | `/topics/{id}/next-step` | the single next step (`skills.md` §9) |
+| POST | `/topics/{id}/next-step/start` | starts the next step (`skills.md` §10) |
+| POST | `/topics/{id}/tutor-sessions` | opens a Tutor session (`chat.md` §6.1) |
+| GET | `/topics/{id}/tutor-sessions/current` | current Tutor session, `404` if none |
+| POST | `/topics/{id}/tutor-sessions/{session_id}/abandon` | abandons an open Tutor session |
+| POST | `/topics/{id}/resources/research` | starts the `research` job (`202`) |
+| GET | `/topics/{id}/jobs` | jobs of the Topic |
+| POST | `/topics/{id}/jobs/{job_id}/retry` | retries a failed job |
+| POST | `/topics/{id}/messages/{message_id}/retry` | retries a failed Tutor turn |
+| GET/POST | `/topics/{id}/documents` | list / upload documents |
+| GET | `/lessons/{id}/audio` | audio manifest of the lesson |
+| POST | `/lessons/{id}/audio/requests` | requests the audio of the lesson |
+| GET | `/tts/voices` | available read-aloud voices |
+| PUT | `/me/tts-voice` | the user's read-aloud voice |
+| POST | `/stt/transcriptions` | speech-to-text transcription |
+| GET | `/reviews/suspended` | suspended review cards |
+
+The table lists the main routes; the full API, with account, highlights, strokes, review suspension and the other routes, is in `docs/contracts/` (`INDEX.md`).
 
 ## 10. Schermate Android dell'MVP
 
@@ -400,14 +464,21 @@ erDiagram
 flowchart TD
     Home["Home<br/>cartelle + badge ripassi di oggi"] --> Folder["Cartella<br/>lista Topic"]
     Home --> Review["Ripasso di oggi"]
-    Home --> Settings["Impostazioni<br/>URL backend, token,<br/>componenti mancanti"]
-    Folder --> Topic["Topic<br/>tab: Chat / Lezioni / Glossario / Fonti / Mission"]
+    Home --> Settings["Settings<br/>account, LLM key, password,<br/>listening and dictation,<br/>connection, missing components"]
+    Folder --> Topic["Topic<br/>tab: Lezioni / Chat / Cosa sai / Fonti / Mission"]
     Topic --> Chat["Chat con il Tutor"]
-    Topic --> Lessons["Lista lezioni<br/>+ bottone Prossima lezione"]
+    Topic --> Lessons["Lessons list<br/>standard: Next lesson button<br/>socratic: Next step card"]
     Lessons --> Lesson["Lezione<br/>renderer SDUI"]
     Lesson --> Summary["Riepilogo<br/>cosa hai dimostrato"]
     Lesson -- "ask_agent" --> Chat
+    Topic --> SkillMap["Skill map<br/>(tab Cosa sai)"]
+    Topic --> TopicSettings["Topic settings<br/>socratic or standard, target level"]
+    Lessons --> NextStep["Next step card<br/>(socratic mode)"]
+    NextStep --> Chat
+    NextStep --> Lesson
 ```
+
+The Socratic screens are specified in `docs/design/screens/skill-map.md`, `topic-settings.md`, `next-step.md` and `socratic-flow.md`.
 
 Stack proposto: Kotlin, Jetpack Compose, kotlinx.serialization (i blocchi sono una `sealed class` polimorfica, e un tipo sconosciuto diventa automaticamente `Unknown` → fallback), Ktor client per HTTP e SSE, Koin o Hilt per la DI.
 
