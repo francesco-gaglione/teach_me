@@ -12,6 +12,13 @@ updates:
     schedule: { interval: weekly }
     groups:
       gradle: { patterns: ["*"] }
+    ignore:
+      # Hilt 2.61 reads Kotlin metadata only up to 2.4 and fails the build on 2.5
+      # (hiltJavaCompileDebug, PR #53). Drop this once a Hilt release supports Kotlin 2.5.
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: [">=2.5.0, <2.6.0"]
+      - dependency-name: "org.jetbrains.kotlin.plugin.*"
+        versions: [">=2.5.0, <2.6.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
