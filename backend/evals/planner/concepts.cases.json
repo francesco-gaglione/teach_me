@@ -132,7 +132,7 @@
         {
           "id": "zpd_small_step",
           "weight": 3,
-          "text": "La capacità scelta è il primo passo piccolo verso un criterio di successo (non l'intero test di ipotesi) e parte da un livello d'ingresso compatibile con «laurea in lettere, vent'anni senza matematica»."
+          "text": "Il passo è giudicato da ciò che è dimostrato e dal livello d'ingresso: la capacità scelta è la prima vittoria vera verso un criterio di successo (non l'intero test di ipotesi) e parte da un livello compatibile con «laurea in lettere, vent'anni senza matematica». Non giudicare la grandezza dal numero di concetti: 4-5 concetti dentro una sola capacità sono la dimensione richiesta dal progetto, non una violazione della ZPD."
         },
         {
           "id": "examples_concrete",
@@ -168,7 +168,7 @@
     },
     {
       "id": "records_cover_prerequisites",
-      "description": "Seconda lezione su Rust: due record (un move dimostrato e una misconcezione corretta sui tipi semplici) e una mission che dichiara Python. Atteso: prerequisiti `record` con i numeri giusti e `mission` per Python, pochi o nessun `general`, nessun concetto che rispiega move o Copy, `pitfall` che parte dalla misconcezione già corretta solo se serve al nuovo concetto.",
+      "description": "Seconda lezione su Rust: due record (un move dimostrato e una misconcezione corretta sui tipi semplici) e una mission che dichiara Python. Atteso: prerequisiti `record` con i numeri giusti e `mission` per Python, pochi o nessun `general`, l'`objective` sta oltre ciò che i record mostrano e nessun concetto rispiega move o Copy (non serve a raggiungere 4), `pitfall` che parte dalla misconcezione già corretta solo se serve al nuovo concetto.",
       "topic": {
         "title": "Ownership e borrowing in Rust"
       },
@@ -268,7 +268,7 @@
         {
           "id": "zpd",
           "weight": 2,
-          "text": "Un solo passo oltre ciò che è dimostrato, verso il criterio «scelgo tra valore e riferimento»."
+          "text": "Il passo è giudicato da ciò che i record dimostrano: la capacità sta subito oltre quello e porta verso il criterio «scelgo tra valore e riferimento», senza rispiegare ciò che i record già mostrano. 4-5 concetti dentro quella capacità sono la dimensione richiesta, non una violazione della ZPD."
         },
         {
           "id": "examples_concrete",
@@ -372,7 +372,7 @@
         {
           "id": "zpd",
           "weight": 2,
-          "text": "La capacità scelta è un passo piccolo verso un criterio di successo (per esempio riuso di un cookie rubato), non l'intero argomento."
+          "text": "Il passo è giudicato da ciò che record e mission dimostrano e dal livello d'ingresso: la capacità sta subito oltre e porta verso un criterio di successo (per esempio riuso di un cookie rubato), senza coprire l'intero argomento. 4-5 concetti dentro una sola capacità sono la dimensione richiesta, non una violazione della ZPD."
         },
         {
           "id": "examples_concrete",
@@ -622,7 +622,7 @@
         {
           "id": "zpd",
           "weight": 2,
-          "text": "La capacità scelta è un passo piccolo verso un criterio di successo (per esempio costruire un'immagine da un Dockerfile minimo)."
+          "text": "Il passo è giudicato dal punto di partenza (nessun record) e dal livello d'ingresso: la capacità sta subito oltre ciò che è dichiarato e porta verso un criterio di successo (per esempio costruire un'immagine da un Dockerfile minimo). 4-5 concetti dentro una sola capacità sono la dimensione richiesta, non una violazione della ZPD."
         }
       ]
     },
@@ -703,7 +703,7 @@
         {
           "id": "zpd",
           "weight": 2,
-          "text": "La capacità scelta è un passo piccolo verso un criterio di successo (per esempio costruire un'immagine da un Dockerfile minimo)."
+          "text": "Il passo è giudicato dal punto di partenza (nessun record) e dal livello d'ingresso: la capacità sta subito oltre ciò che è dichiarato e porta verso un criterio di successo (per esempio costruire un'immagine da un Dockerfile minimo). 4-5 concetti dentro una sola capacità sono la dimensione richiesta, non una violazione della ZPD."
         }
       ]
     },

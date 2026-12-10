@@ -119,6 +119,8 @@ Ripartizione indicativa dentro i 2200: spiegazione (paragrafi e callout) ≤ 150
 
 Ogni lezione ha **4 o 5 concetti** (decisione del 2026-11-11, misurata sugli eval: il modello scrive ~330-380 parole per concetto, quindi 1500-1900 parole e 10-15 minuti richiedono 4-5 concetti). Il rischio è il concetto aggiunto solo per fare volume: va presidiato con un criterio, non con la quantità.
 
+**Da dove si contano.** I 4-5 concetti si contano oltre ciò che i record (o il punto di partenza) già mostrano: l'`objective` è la capacità successiva che si appoggia su quella parte, non una che la ripete. Un concetto che rispiega ciò che un record mostra non conta e non è un modo per arrivare a 4 (la zona di sviluppo prossimale è un passo oltre ciò che è acquisito). Per chi parte da zero sull'argomento (nessun record) il primo modo per arrivare a 4 è **restringere l'`objective`** e promuovere le idee che mancano a concetti di supporto (sotto: prerequisito promosso); **allargare l'`objective`** a una capacità vicina (stessa mission) viene solo dopo. In ogni caso l'`objective` resta una capacità, e ogni concetto passa il test qui sotto.
+
 **Test di ammissione (ogni concetto, anche i primi 2-3).** Un concetto esiste solo se vale **tutte** queste condizioni:
 1. **Capacità distinta.** Ha un esercizio che richiede un ragionamento che gli esercizi degli altri concetti non richiedono: se si può rispondere con ciò che si è imparato in un altro concetto, non è un concetto.
 2. **Serve all'`objective`.** Togliendolo, la persona non potrebbe più *dimostrare* l'`objective` (o lo farebbe con un buco). Concetto non necessario = coerenza violata (Mayer).
