@@ -4,7 +4,7 @@
 # must be in the context but nothing else is needed at runtime).
 
 # Keep in step with rust-toolchain.toml.
-FROM rust:1.100.0-bookworm AS build
+FROM rust:1.100.1-bookworm AS build
 WORKDIR /src
 # cmake: the `opus` crate builds libopus from source and links it statically,
 # so the runtime image needs no audio library (docs/adr/0013).
