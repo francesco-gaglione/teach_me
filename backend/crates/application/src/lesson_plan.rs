@@ -1350,6 +1350,11 @@ mod tests {
     /// The Planner's schema with `needed_ideas` as its first required field.
     fn schema_with_needed_ideas() -> Value {
         let mut schema = planner_schema();
+        // The real schema may already carry the field (issue #86): then it is
+        // left as it is.
+        if schema["properties"].get("needed_ideas").is_some() {
+            return schema;
+        }
         schema["properties"]["needed_ideas"] = json!({
             "type": "array",
             "items": {
@@ -1367,6 +1372,20 @@ mod tests {
             .unwrap()
             .insert(0, json!("needed_ideas"));
         schema
+    }
+
+    /// The model writes fields in the order of `properties`, so the schema
+    /// must reach the provider in file order (`serde_json` `preserve_order`).
+    #[test]
+    fn the_planner_schema_keeps_its_properties_in_file_order() {
+        let text = include_str!("../../../prompts/planner/output_schema.json");
+        // The first `"properties"` in the text is the root's: its nested ones
+        // come inside its fields.
+        let after = &text[text.find("\"properties\"").unwrap() + "\"properties\"".len()..];
+        let first_in_file = after.split('"').nth(1).unwrap();
+        let schema = planner_schema();
+        let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(keys[0], first_in_file);
     }
 
     fn with_needed_ideas(mut p: Value) -> Value {
