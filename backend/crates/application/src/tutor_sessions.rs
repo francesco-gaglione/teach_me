@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use domain::{
     AssessmentStatus, Clock, EvidenceRepository, IdGenerator, IntegratedProblem, LevelChange,
-    MessageId, MissionRepository, OpenedFrom, Probe, RUBRIC_MAX_CHARS, RepositoryError,
-    SESSION_IDLE_LIMIT, SessionKind, SessionResult, SkillBranch, SkillKey, SkillRepository,
-    SkillStatus, Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic, TopicEvent,
+    MessageId, MissionRepository, NextStepKind, OpenedFrom, Probe, RUBRIC_MAX_CHARS,
+    RepositoryError, SESSION_IDLE_LIMIT, SessionKind, SessionResult, SkillBranch, SkillKey,
+    SkillRepository, SkillStatus, Slot, SlotId, SlotKind, SlotPlan, SlotStatus, Topic, TopicEvent,
     TopicEventPayload, TopicEventPublisher, TopicId, TopicRepository, TutorMode, TutorRuleError,
     TutorSession, TutorSessionId, TutorSessionRepository, TutorSessionStatus, UserId,
 };
@@ -299,6 +299,53 @@ impl TutorSessionService {
             }
             other => Ok(other),
         }
+    }
+
+    /// The open exam session that starting `step` would itself open, if there is
+    /// one: the start then resumes it instead of answering `session_active`
+    /// (the very press that opened it must not be refused by it). A session
+    /// of another kind, branch or skill is not the step's: `None`, and the
+    /// start refuses it as before. Nothing is written.
+    pub async fn resumable_for(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        kind: NextStepKind,
+        branch_key: Option<&SkillKey>,
+        skill_key: Option<&SkillKey>,
+    ) -> Result<Option<TutorSession>, AppError> {
+        let Some(open) = self.live_session(user, topic_id).await? else {
+            return Ok(None);
+        };
+        let same = match kind {
+            // The skill of a recheck session is the one of its only slot.
+            NextStepKind::Recheck => match skill_key {
+                Some(skill) if open.mode == TutorMode::Surprise && open.for_recheck => self
+                    .sessions
+                    .slots(user, open.id)
+                    .await?
+                    .iter()
+                    .any(|s| s.plan.skill_key.as_ref() == Some(skill)),
+                _ => false,
+            },
+            NextStepKind::Diagnostic => {
+                open.mode == TutorMode::Diagnostic
+                    && branch_key.is_some()
+                    && open.branch_key.as_ref() == branch_key
+            }
+            NextStepKind::BranchAssessment => {
+                open.mode == TutorMode::Assessment
+                    && open.assessment_kind == Some(domain::AssessmentKind::Branch)
+                    && branch_key.is_some()
+                    && open.branch_key.as_ref() == branch_key
+            }
+            NextStepKind::FinalAssessment => {
+                open.mode == TutorMode::Assessment
+                    && open.assessment_kind == Some(domain::AssessmentKind::Final)
+            }
+            _ => false,
+        };
+        Ok(same.then_some(open))
     }
 
     /// A `diagnostic` session for the branch of the step.

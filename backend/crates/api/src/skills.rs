@@ -272,6 +272,17 @@ struct StartChatDto {
     session: TutorSessionDto,
 }
 
+fn chat_start(status: StatusCode, session: &domain::TutorSession) -> Response {
+    (
+        status,
+        Json(StartChatDto {
+            via: "chat",
+            session: TutorSessionDto::from(session),
+        }),
+    )
+        .into_response()
+}
+
 async fn start_step(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -292,13 +303,8 @@ async fn start_step(
             }),
         )
             .into_response()),
-        StartOutcome::Chat(session) => Ok((
-            StatusCode::CREATED,
-            Json(StartChatDto {
-                via: "chat",
-                session: TutorSessionDto::from(&session),
-            }),
-        )
-            .into_response()),
+        // A resume answers 200, as `POST /tutor-sessions` does for an open exam.
+        StartOutcome::Chat(session) => Ok(chat_start(StatusCode::CREATED, &session)),
+        StartOutcome::ChatResumed(session) => Ok(chat_start(StatusCode::OK, &session)),
     }
 }

@@ -1333,6 +1333,37 @@ impl domain::TutorSessionRepository for MemRepo {
         Ok(found)
     }
 
+    async fn skills_with_pending_recheck(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<domain::SkillKey>, RepositoryError> {
+        use domain::{SlotStatus, TutorSessionStatus};
+        let s = self.0.lock().unwrap();
+        let mut found: Vec<domain::SkillKey> = s
+            .tutor_sessions
+            .iter()
+            .filter(|(u, x)| {
+                *u == user
+                    && x.topic_id == topic
+                    && x.for_recheck
+                    && matches!(
+                        x.status,
+                        TutorSessionStatus::Finished | TutorSessionStatus::Abandoned
+                    )
+            })
+            .flat_map(|(_, x)| {
+                s.tutor_slots
+                    .iter()
+                    .filter(|(_, l)| l.session_id == x.id && l.status == SlotStatus::Pending)
+                    .filter_map(|(_, l)| l.plan.skill_key.clone())
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
     async fn topics_with_pending_slots(&self) -> Result<Vec<TopicId>, RepositoryError> {
         use domain::{SlotStatus, TutorSessionStatus};
         let s = self.0.lock().unwrap();

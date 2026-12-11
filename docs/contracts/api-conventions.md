@@ -137,7 +137,7 @@ Ogni risposta di errore (4xx, 5xx) ha questo corpo:
 | 409 | `no_active_skills` | Socratic mode: Topic confermato senza skill `active`: `GET /topics/{id}/next-step` e `POST /topics/{id}/next-step/start` (`skills.md` §9–10) |
 | 409 | `assessment_locked` | Branch or final assessment not unlocked, or in cooldown. Also applies in standard mode (`skills.md` §7.8, §10) |
 | 409 | `attempt_pending` | Attempt N+1 while attempt N is still `pending` (`lessons.md` §5) |
-| 409 | `session_active` | Start of an assessment or diagnosis in chat while another examination session is already active on the Topic (`skills.md` §10) |
+| 409 | `session_active` | Start of an assessment or diagnosis in chat while another examination session is already active on the Topic, other than the one the same step would open; the same step's session is resumed with `200` (`skills.md` §10) |
 | 409 | `session_preparing` | Chat message sent, or failed assistant message retried, while the Topic's open Tutor session is `preparing`: no turn runs, nothing changes (`chat.md` §2, §6.1) |
 | 413 | `payload_too_large` | corpo oltre il limite (default 1 MiB; 4 MiB per le note a mano, `lessons.md` §11; 50 MiB per l'upload dei documenti, `documents.md`; 5 MiB per la trascrizione vocale, `stt.md` §3.1) |
 | 415 | `unsupported_media_type` | il file caricato non è del tipo atteso (es. non è un PDF, `documents.md`) |

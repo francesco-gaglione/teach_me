@@ -9,9 +9,13 @@ import com.teachme.core.model.JobStatus
 import com.teachme.core.model.LoadError
 import com.teachme.core.model.NextStepKind
 import com.teachme.core.model.NextStepReason
+import com.teachme.core.model.SessionOpenedFrom
 import com.teachme.core.model.SkillMapStatus
 import com.teachme.core.model.StartedStep
 import com.teachme.core.model.StepVia
+import com.teachme.core.model.TutorSession
+import com.teachme.core.model.TutorSessionMode
+import com.teachme.core.model.TutorSessionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -404,6 +408,42 @@ class NextStepViewModelTest {
             assertEquals(base + 2, steps.gets)
             vm.setVisible(false)
             vm.onEvent(ChatEvent.ResyncRequired)
+            runCurrent()
+            assertEquals(base + 2, steps.gets)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a closed tutor session reads the step again, an open one does not`() =
+        runTest {
+            // Issue #97: once the recheck question is answered and graded the session finishes, and the card must leave.
+            fun recheck(
+                status: TutorSessionStatus,
+                topic: String = "T1",
+            ) = TutorSession(
+                id = "S1",
+                topicId = topic,
+                createdAt = java.time.Instant.EPOCH,
+                finishedAt = null,
+                mode = TutorSessionMode.Surprise,
+                assessmentKind = null,
+                branchKey = null,
+                openedFrom = SessionOpenedFrom.NextStep,
+                status = status,
+                result = null,
+            )
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            val base = steps.gets
+            vm.onEvent(ChatEvent.SessionUpdated(recheck(TutorSessionStatus.Active)))
+            // A session of another Topic says nothing about this step.
+            vm.onEvent(ChatEvent.SessionUpdated(recheck(TutorSessionStatus.Finished, topic = "T2")))
+            runCurrent()
+            assertEquals(base, steps.gets)
+            vm.onEvent(ChatEvent.SessionUpdated(recheck(TutorSessionStatus.Finished)))
+            runCurrent()
+            vm.onEvent(ChatEvent.SessionUpdated(recheck(TutorSessionStatus.Abandoned)))
             runCurrent()
             assertEquals(base + 2, steps.gets)
             vm.viewModelScope.cancel()

@@ -512,6 +512,32 @@ impl TutorSessionRepository for SqliteTutorSessionRepository {
             .collect()
     }
 
+    async fn skills_with_pending_recheck(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<SkillKey>, RepositoryError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT s.skill_key FROM tutor_slots s \
+             JOIN tutor_sessions t ON t.id = s.session_id \
+             WHERE t.user_id = ? AND t.topic_id = ? AND t.for_recheck = 1 \
+             AND t.status IN ('finished', 'abandoned') \
+             AND s.status = 'pending' AND s.skill_key IS NOT NULL \
+             ORDER BY s.skill_key",
+        )
+        .bind(user.to_string())
+        .bind(topic.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.iter()
+            .map(|row| {
+                let key: String = row.try_get("skill_key").map_err(storage)?;
+                SkillKey::parse(&key).map_err(|_| corrupt("slot skill key", &key))
+            })
+            .collect()
+    }
+
     async fn topics_with_pending_slots(&self) -> Result<Vec<TopicId>, RepositoryError> {
         let rows = sqlx::query(
             "SELECT DISTINCT t.topic_id FROM tutor_sessions t \
@@ -1252,6 +1278,87 @@ mod tests {
         assert_eq!(
             f.repo.topics_with_pending_slots().await.unwrap(),
             vec![tid(1)]
+        );
+    }
+
+    /// A closed recheck session with one slot, shaped by `make`.
+    async fn closed_recheck(f: &Fixture, id: u128, make: impl FnOnce(&mut Slot)) {
+        let session = TutorSession::new(
+            sid(id),
+            tid(1),
+            TutorMode::Surprise,
+            OpenedFrom::NextStep,
+            T0,
+        )
+        .and_then(TutorSession::for_recheck)
+        .unwrap();
+        f.repo.create_session(ALICE, &session).await.unwrap();
+        let mut s = slot(id, id, 0, SlotKind::Surprise);
+        f.repo.create_slot(ALICE, &s).await.unwrap();
+        make(&mut s);
+        f.repo.update_slot(ALICE, &s).await.unwrap();
+        let mut stored = f.repo.get_session(ALICE, sid(id)).await.unwrap().unwrap();
+        stored.abandon(None, T0).unwrap();
+        f.repo.update_session(ALICE, &stored).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn skills_with_pending_recheck_counts_only_closed_recheck_sessions_pending_slots() {
+        let f = fixture().await;
+        let message = MessageId::new(Uuid::from_u128(77));
+        // Counted: closed recheck session, pending slot.
+        closed_recheck(&f, 10, |s| s.leave_pending("q".into(), message).unwrap()).await;
+        // Not counted: a void slot, a graded slot.
+        closed_recheck(&f, 11, |s| {
+            s.leave_pending("q".into(), message).unwrap();
+            s.void().unwrap();
+        })
+        .await;
+        closed_recheck(&f, 12, |s| {
+            s.grade(
+                "q".into(),
+                message,
+                SlotVerdict::Correct,
+                Some("f".into()),
+                T0,
+            )
+            .unwrap();
+        })
+        .await;
+        // Not counted: a closed session that is not a recheck.
+        closed_with_slot(&f, 14, SlotKind::Surprise, T0, |s| {
+            s.leave_pending("q".into(), message).unwrap();
+        })
+        .await;
+        // Not counted: the recheck session is still open.
+        let open_session = TutorSession::new(
+            sid(13),
+            tid(1),
+            TutorMode::Surprise,
+            OpenedFrom::NextStep,
+            T0,
+        )
+        .and_then(TutorSession::for_recheck)
+        .unwrap();
+        f.repo.create_session(ALICE, &open_session).await.unwrap();
+        let mut open_slot = slot(13, 13, 0, SlotKind::Surprise);
+        f.repo.create_slot(ALICE, &open_slot).await.unwrap();
+        open_slot.leave_pending("q".into(), message).unwrap();
+        f.repo.update_slot(ALICE, &open_slot).await.unwrap();
+
+        assert_eq!(
+            f.repo
+                .skills_with_pending_recheck(ALICE, tid(1))
+                .await
+                .unwrap(),
+            vec![SkillKey::parse("ownership").unwrap()]
+        );
+        assert_eq!(
+            f.repo
+                .skills_with_pending_recheck(ALICE, tid(2))
+                .await
+                .unwrap(),
+            Vec::<SkillKey>::new()
         );
     }
 

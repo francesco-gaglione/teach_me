@@ -533,18 +533,179 @@ async fn a_recheck_in_chat_opens_a_surprise_session_with_its_slot_on_the_skill()
 }
 
 #[tokio::test]
-async fn an_open_exam_session_refuses_the_start_and_changes_nothing() {
+async fn an_open_exam_session_of_another_step_refuses_the_start_and_changes_nothing() {
     let s = start().await;
     s.set_branch(BranchStatus::NotStarted).await;
     s.go(diagnostic_chat()).await.unwrap();
-    // The same start again, and a recheck that would become the step.
-    let e = s.refusal(diagnostic_chat()).await;
-    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
-    assert_eq!(s.stored_sessions().len(), 1);
+    // A recheck that became the step while the diagnostic is open.
     s.due_recheck().await;
     let e = s.refusal(recheck_chat()).await;
     assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
     assert_eq!(s.stored_sessions().len(), 1);
+}
+
+/// The start of the same step again answers the open session and writes nothing.
+async fn assert_resumed(s: &Start, a: RequestedAction, opened: &domain::TutorSession) {
+    let before = (s.stored_sessions(), s.stored_slots());
+    let StartOutcome::ChatResumed(again) = s.go(a).await.unwrap() else {
+        panic!("the same step must resume its open session");
+    };
+    assert_eq!(again.id, opened.id);
+    assert_eq!((s.stored_sessions(), s.stored_slots()), before);
+}
+
+#[tokio::test]
+async fn the_same_diagnostic_start_again_resumes_its_session() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    let StartOutcome::Chat(session) = s.go(diagnostic_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_resumed(&s, diagnostic_chat(), &session).await;
+}
+
+#[tokio::test]
+async fn the_same_recheck_start_again_resumes_its_session() {
+    let s = start().await;
+    s.due_recheck().await;
+    let StartOutcome::Chat(session) = s.go(recheck_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_resumed(&s, recheck_chat(), &session).await;
+    // The step is still the recheck: nothing finished it.
+    assert_eq!(
+        s.steps.next(USER, s.env.f.topic).await.unwrap().kind,
+        NextStepKind::Recheck
+    );
+}
+
+#[tokio::test]
+async fn the_same_assessment_starts_again_resume_their_sessions() {
+    let s = start().await;
+    s.levels(4).await;
+    s.set_branch(BranchStatus::AssessmentReady).await;
+    let branch = || {
+        action(
+            NextStepKind::BranchAssessment,
+            Some("main"),
+            Some(CheckVia::Chat),
+        )
+    };
+    let StartOutcome::Chat(session) = s.go(branch()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_resumed(&s, branch(), &session).await;
+
+    let s = start().await;
+    s.levels(4).await;
+    s.set_branch(BranchStatus::Passed).await;
+    let fin = || action(NextStepKind::FinalAssessment, None, Some(CheckVia::Chat));
+    let StartOutcome::Chat(session) = s.go(fin()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    assert_resumed(&s, fin(), &session).await;
+}
+
+#[tokio::test]
+async fn the_loser_of_a_double_tap_resumes_the_winners_session_of_the_same_step() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    // The other tap's diagnostic is stored between our read and our insert.
+    let won = domain::TutorSession::diagnostic(
+        domain::TutorSessionId::new(uuid::Uuid::from_u128(902)),
+        s.env.f.topic,
+        key("main"),
+        domain::OpenedFrom::NextStep,
+        domain::Clock::now(s.env.f.clock.as_ref()),
+    );
+    s.env.f.repo.0.lock().unwrap().race_winner = Some(won.clone());
+    let StartOutcome::ChatResumed(session) = s.go(diagnostic_chat()).await.unwrap() else {
+        panic!("the loser must resume the same step's session");
+    };
+    assert_eq!(session.id, won.id);
+    assert_eq!(s.stored_sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn the_loser_of_a_race_with_another_steps_session_gets_session_active() {
+    let s = start().await;
+    s.set_branch(BranchStatus::NotStarted).await;
+    // The winner's session is a diagnostic of another branch.
+    let won = domain::TutorSession::diagnostic(
+        domain::TutorSessionId::new(uuid::Uuid::from_u128(903)),
+        s.env.f.topic,
+        key("other"),
+        domain::OpenedFrom::NextStep,
+        domain::Clock::now(s.env.f.clock.as_ref()),
+    );
+    s.env.f.repo.0.lock().unwrap().race_winner = Some(won);
+    let e = s.refusal(diagnostic_chat()).await;
+    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
+}
+
+#[tokio::test]
+async fn a_recheck_session_on_another_skill_is_not_resumed() {
+    let s = start().await;
+    let first = s.due_recheck().await;
+    s.go(recheck_chat()).await.unwrap();
+    // Another skill's recheck is older, so it becomes the step.
+    let branches = s.env.f.repo.branches(USER, s.env.f.topic).await.unwrap();
+    let mut other = branches
+        .into_iter()
+        .flat_map(|b| b.skills)
+        .find(|k| k.key != first)
+        .unwrap();
+    other.recheck_due_at =
+        Some(domain::Clock::now(s.env.f.clock.as_ref()) - time::Duration::hours(5));
+    s.env
+        .f
+        .repo
+        .update_skill(USER, s.env.f.topic, &other)
+        .await
+        .unwrap();
+    let e = s.refusal(recheck_chat()).await;
+    assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
+    assert_eq!(s.stored_sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_recheck_whose_answer_awaits_its_grade_is_not_offered_again() {
+    let s = start().await;
+    let skill = s.due_recheck().await;
+    let StartOutcome::Chat(session) = s.go(recheck_chat()).await.unwrap() else {
+        panic!("a chat start must answer with a session");
+    };
+    // The learner answered, the Grader was late: the slot is pending and the
+    // session is closed, but `recheck_due_at` is untouched.
+    {
+        let mut st = s.env.f.repo.0.lock().unwrap();
+        for (_, slot) in &mut st.tutor_slots {
+            slot.leave_pending("q".into(), domain::MessageId::new(uuid::Uuid::from_u128(7)))
+                .unwrap();
+        }
+        for (_, x) in &mut st.tutor_sessions {
+            x.status = domain::TutorSessionStatus::Finished;
+        }
+    }
+    let repo = s.env.f.repo.clone();
+    let steps = NextStepService::new(
+        repo.clone(),
+        repo.clone(),
+        Arc::new(FakeReviews::default()),
+        repo.clone(),
+        repo.clone(),
+        s.env.f.clock.clone(),
+    );
+    // Without the sessions port the recheck would be offered again.
+    assert_eq!(
+        steps.next(USER, s.env.f.topic).await.unwrap().kind,
+        NextStepKind::Recheck
+    );
+    let steps = steps.with_chat_assessments(repo);
+    let step = steps.next(USER, s.env.f.topic).await.unwrap();
+    assert_ne!(step.kind, NextStepKind::Recheck, "{step:?}");
+    assert_ne!(step.skill_key, Some(skill));
+    assert!(session.for_recheck);
 }
 
 #[tokio::test]
@@ -558,7 +719,9 @@ async fn a_refused_start_does_not_save_the_via() {
         .update_last_check_via(USER, s.env.f.topic, CheckVia::Lesson)
         .await
         .unwrap();
-    let e = s.refusal(diagnostic_chat()).await;
+    // Refused by the open diagnostic: the recheck is another step's session.
+    s.due_recheck().await;
+    let e = s.refusal(recheck_chat()).await;
     assert!(is_conflict(&e, ConflictReason::SessionActive), "{e:?}");
     assert_eq!(s.last_via(), Some(CheckVia::Lesson));
 }

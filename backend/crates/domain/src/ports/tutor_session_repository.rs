@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 
 use super::RepositoryError;
 use crate::ids::{TopicId, TutorSessionId, UserId};
+use crate::skill::SkillKey;
 use crate::tutor_session::{IntegratedProblem, SessionResult, Slot, TutorSession};
 
 /// Tutor sessions and their slots (`docs/contracts/chat.md` §6).
@@ -117,6 +118,16 @@ pub trait TutorSessionRepository: Send + Sync {
     /// background sweep, so not scoped: it finds the work that no job was
     /// queued for (a failed enqueue, a crash after the close).
     async fn topics_with_pending_slots(&self) -> Result<Vec<TopicId>, RepositoryError>;
+
+    /// The skills of the topic whose recheck answer waits for its grade: the
+    /// skill of every `pending` slot of a closed `for_recheck` session. Read by
+    /// the next step to not offer the same recheck again (one cheap query,
+    /// whatever the history of the topic).
+    async fn skills_with_pending_recheck(
+        &self,
+        user: UserId,
+        topic: TopicId,
+    ) -> Result<Vec<SkillKey>, RepositoryError>;
 
     /// [`RepositoryError::Duplicate`] when the session already has a slot at
     /// that `position`; [`RepositoryError::Conflict`] when it already has an
