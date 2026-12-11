@@ -27,6 +27,7 @@ import com.teachme.core.model.StartedStep
 import com.teachme.core.model.StepVia
 import com.teachme.core.model.TopicJob
 import com.teachme.core.model.TutorSession
+import com.teachme.core.model.TutorSessionStatus
 import com.teachme.core.model.budgetResetAt
 import com.teachme.core.model.toLoadError
 import dagger.assisted.Assisted
@@ -245,6 +246,17 @@ class NextStepViewModel
                 is ChatEvent.JobUpdated ->
                     if (event.job.topicId == topicId && event.job.status != JobStatus.Running) refresh()
                 is ChatEvent.TopicUpdated -> refresh()
+                // A session that closes (a recheck answered and graded, an exam ended or abandoned) can move the step:
+                // the card must not keep offering a question that is no longer waiting (issue #97).
+                is ChatEvent.SessionUpdated ->
+                    if (event.session.topicId == topicId &&
+                        (
+                            event.session.status == TutorSessionStatus.Finished ||
+                                event.session.status == TutorSessionStatus.Abandoned
+                        )
+                    ) {
+                        refresh()
+                    }
                 ChatEvent.ResyncRequired -> refresh()
                 else -> Unit
             }

@@ -188,6 +188,10 @@ pub struct NextStepInput<'a> {
     pub failed_assessments: &'a [FailedAssessment],
     pub open_lessons: &'a [OpenLesson],
     pub last_check_via: Option<CheckVia>,
+    /// Skills whose recheck answer was given and is waiting for its grade
+    /// (the slot stayed `pending`). Their `recheck_due_at` is still past, but
+    /// asking again before the grade settles would be a duplicate.
+    pub rechecks_awaiting_grade: &'a [SkillKey],
     pub now: OffsetDateTime,
 }
 
@@ -264,6 +268,7 @@ pub fn next_step(input: &NextStepInput<'_>) -> Result<NextStep, NoActiveSkills> 
     let due = ordered
         .iter()
         .flat_map(|b| active(b).map(move |s| (b.position, s)))
+        .filter(|(_, s)| !input.rechecks_awaiting_grade.contains(&s.key))
         .filter_map(|(bp, s)| {
             s.recheck_due_at
                 .filter(|at| *at <= input.now)
@@ -578,6 +583,7 @@ mod tests {
         failed: Vec<FailedAssessment>,
         open: Vec<OpenLesson>,
         last_check_via: Option<CheckVia>,
+        awaiting: Vec<SkillKey>,
         target: TargetLevel,
     }
 
@@ -593,6 +599,7 @@ mod tests {
                 failed: vec![],
                 open: vec![],
                 last_check_via: None,
+                awaiting: vec![],
                 target: TargetLevel::Four,
             }
         }
@@ -609,6 +616,7 @@ mod tests {
                 failed_assessments: &self.failed,
                 open_lessons: &self.open,
                 last_check_via: self.last_check_via,
+                rechecks_awaiting_grade: &self.awaiting,
                 now: NOW,
             }
         }
@@ -903,6 +911,24 @@ mod tests {
         )]);
         fx.last_check_via = Some(CheckVia::Lesson);
         assert_eq!(fx.step().default_via, None);
+    }
+
+    #[test]
+    fn rule3_a_recheck_awaiting_its_grade_is_skipped() {
+        let mut fx = Fx::new(vec![with_recheck(
+            branch("a", 0, Learning, &[1, 2]),
+            0,
+            NOW - Duration::hours(1),
+        )]);
+        fx.branches[0].skills[1].recheck_due_at = Some(NOW - Duration::hours(2));
+        fx.awaiting = vec![key("a_s1")];
+        // The skill with the older due date is waiting for its grade: the
+        // other one is the step.
+        let s = fx.step();
+        assert_eq!(s.kind, NextStepKind::Recheck);
+        assert_eq!(s.skill_key, Some(key("a_s0")));
+        fx.awaiting.push(key("a_s0"));
+        assert_eq!(fx.step().kind, NextStepKind::Lesson);
     }
 
     #[test]

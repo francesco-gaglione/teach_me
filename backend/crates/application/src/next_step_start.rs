@@ -24,6 +24,9 @@ pub enum StartOutcome {
     Lesson(Job),
     /// A Tutor session opened for the step (`201 {"via": "chat", "session"}`).
     Chat(TutorSession),
+    /// The open exam session this same step would open, answered as it is
+    /// (`200`, same body): the press that opened it, repeated, resumes it.
+    ChatResumed(TutorSession),
 }
 
 pub struct StepStarter {
@@ -142,7 +145,10 @@ impl StepStarter {
             // from the start itself, before it writes anything: `last_check_via`
             // is saved only once the session exists (§10: a refused start
             // writes nothing).
-            let session = self.open_session(user, topic_id, &action, &step).await?;
+            let session = match self.open_or_resume(user, topic_id, &action, &step).await? {
+                Opened::Created(session) => session,
+                Opened::Resumed(open) => return Ok(StartOutcome::ChatResumed(open)),
+            };
             // The session is already there: failing now would answer a 500 for
             // something that happened, so a failed save is only logged.
             if let Err(e) = self
@@ -179,7 +185,58 @@ impl StepStarter {
     }
 }
 
+enum Opened {
+    Created(TutorSession),
+    Resumed(TutorSession),
+}
+
 impl StepStarter {
+    /// The exam session this step itself opened is resumed, not refused, and
+    /// nothing is written (`last_check_via` is already chat). The same holds
+    /// for a double tap whose other request created the session between our
+    /// read and our insert: the loser of that race resumes it when it is this
+    /// step's. Another step's session stays `session_active`.
+    async fn open_or_resume(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        action: &RequestedAction,
+        step: &domain::NextStep,
+    ) -> Result<Opened, AppError> {
+        if let Some(open) = self.resumable(user, topic_id, action, step).await? {
+            return Ok(Opened::Resumed(open));
+        }
+        match self.open_session(user, topic_id, action, step).await {
+            Ok(session) => Ok(Opened::Created(session)),
+            Err(AppError::Conflict(ConflictReason::SessionActive)) => {
+                match self.resumable(user, topic_id, action, step).await? {
+                    Some(open) => Ok(Opened::Resumed(open)),
+                    None => Err(AppError::Conflict(ConflictReason::SessionActive)),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The open exam session that this step would itself open.
+    async fn resumable(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        action: &RequestedAction,
+        step: &domain::NextStep,
+    ) -> Result<Option<TutorSession>, AppError> {
+        self.sessions
+            .resumable_for(
+                user,
+                topic_id,
+                action.kind,
+                step.branch_key.as_ref(),
+                step.skill_key.as_ref(),
+            )
+            .await
+    }
+
     /// Opens the Tutor session of a chat start.
     async fn open_session(
         &self,

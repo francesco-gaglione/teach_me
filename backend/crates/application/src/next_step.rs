@@ -138,6 +138,22 @@ impl NextStepService {
         })
     }
 
+    /// The skills whose recheck session is closed with the answer still
+    /// `pending` (grading deferred or failed; the `tutor_grading` job retries
+    /// it). Until it settles `recheck_due_at` stays past, so without this the
+    /// step would offer the same recheck again. Needs the sessions port: a
+    /// service built without it (some tests) reads none.
+    async fn rechecks_awaiting_grade(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<Vec<SkillKey>, AppError> {
+        let Some(sessions) = &self.chat_assessments else {
+            return Ok(Vec::new());
+        };
+        Ok(sessions.skills_with_pending_recheck(user, topic_id).await?)
+    }
+
     /// The unfinished lessons of the topic as the decision reads them.
     async fn open_lessons(
         &self,
@@ -298,6 +314,11 @@ impl NextStepService {
         } else {
             Vec::new()
         };
+        let awaiting = if socratic {
+            self.rechecks_awaiting_grade(user, topic_id).await?
+        } else {
+            Vec::new()
+        };
         let input = NextStepInput {
             mode: topic.tutoring_mode,
             skills_state: topic.skills_state,
@@ -310,6 +331,7 @@ impl NextStepService {
             failed_assessments: &failed_assessments,
             open_lessons: &open_lessons,
             last_check_via: topic.last_check_via,
+            rechecks_awaiting_grade: &awaiting,
             now,
         };
         // `NoActiveSkills` was handled above; kept mapped in case the domain

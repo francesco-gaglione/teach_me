@@ -116,9 +116,9 @@ Body `{"kind", "branch_key", "via"}`, with the `kind` and `branch_key` **of the 
 | Response | Behaviour |
 |---|---|
 | `202 {via:"lesson", job}` | the card becomes the preparation panel (F3.C), the panel is the generic one of F3.C, titled «Sto preparando la lezione» (`lessons_preparing_title`); the per-step titles first specified here («Preparo la diagnosi», «Preparo la lezione», «Preparo la verifica») are **not implemented**. On `job_updated` done, the next `GET next-step` gives the lesson to open: the card shows **«Apri la lezione»** (primary; `lesson_id`), and a Toast «La lezione è pronta.» if the person left the tab (as F3.C) |
-| `201 {via:"chat", session}` | go to the tab **Chat** with the session open (`chat.md`); the Tutor asks the first question. Returning to Lezioni refetches the step |
+| `201 {via:"chat", session}` / `200 {via:"chat", session}` | go to the tab **Chat** with the session open (`chat.md`); the Tutor asks the first question. `201` = session created, `200` = the same step's open exam session is resumed (e.g. a second press on the recheck card «Vai alla chat»; `skills.md` v1.21 §10 check 7). Same behaviour for both. Returning to Lezioni refetches the step |
 | `409 not_next_step` | the step changed (another device, a job finished): silent refetch and Toast «Il passo è cambiato: ecco il prossimo.» |
-| `409 session_active` | there is already an open conversation: Toast «C'è già una conversazione in corso.» with action «Vai alla chat» |
+| `409 session_active` | only for a **different** open exam session (not the same step's, which answers `200`): there is already an open conversation: Toast «C'è già una conversazione in corso.» with action «Vai alla chat» |
 | `409 skills_not_confirmed` | refetch (the step becomes `confirm_skills`) |
 | `409 attempt_pending` | Toast «Hai una risposta da completare.» + refetch; the lesson route handles the rest |
 | `409 assessment_locked` | refetch + Toast «La verifica non è ancora sbloccata.» |

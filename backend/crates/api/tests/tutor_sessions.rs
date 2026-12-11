@@ -438,9 +438,21 @@ async fn a_diagnostic_in_chat_answers_201_with_the_session_and_saves_the_via() {
     let resumed = f.open("topic").await;
     assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.body);
     assert_eq!(resumed.body["id"], r.body["session"]["id"]);
-    // A second start is refused while the exam session is open.
+    // The same start again resumes the exam session it opened.
     let again = f.start(diagnostic_body()).await;
-    assert_error(&again, StatusCode::CONFLICT, "session_active");
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["via"], "chat");
+    assert_eq!(again.body["session"]["id"], r.body["session"]["id"]);
+    // Another step's start is refused while the exam session is open.
+    f.each_skill(|s| {
+        s.recheck_due_at = Some(time::macros::datetime!(2026-11-01 10:00:00 UTC));
+    })
+    .await;
+    let other = f
+        .start(json!({"kind": "recheck", "branch_key": "main", "via": "chat"}))
+        .await;
+    assert_error(&other, StatusCode::CONFLICT, "session_active");
+    f.each_skill(|s| s.recheck_due_at = None).await;
     // Abandoning frees the topic for another start.
     let id = r.body["session"]["id"].as_str().unwrap();
     assert_eq!(f.abandon(id).await.status, StatusCode::OK);
@@ -472,6 +484,52 @@ async fn a_recheck_in_chat_opens_a_surprise_session() {
     let resumed = f.open("topic").await;
     assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.body);
     assert_eq!(resumed.body["id"], r.body["session"]["id"]);
+}
+
+/// Issue #97: the Lessons card pressed twice. The second press used to be a
+/// 409 on the very session the first one opened; now it resumes it, and once
+/// the answer is graded the recheck is no longer the step.
+#[tokio::test]
+async fn pressing_the_recheck_twice_resumes_its_session_until_it_is_graded() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    let first = std::cell::Cell::new(true);
+    f.each_skill(|s| {
+        if first.replace(false) {
+            s.recheck_due_at = Some(time::macros::datetime!(2026-11-01 10:00:00 UTC));
+        }
+    })
+    .await;
+    let body = json!({"kind": "recheck", "branch_key": "main", "via": "chat"});
+    let started = f.start(body.clone()).await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+    let step = f.call(Method::GET, &f.path("/next-step"), None).await;
+    assert_eq!(step.body["kind"], "recheck", "{}", step.body);
+
+    let again = f.start(body).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["via"], "chat");
+    assert_eq!(again.body["session"]["id"], started.body["session"]["id"]);
+
+    // The learner answers the question of the session and it is graded.
+    let mut stream = Stream::open(&f).await;
+    let question = asked_surprise(&f, &mut stream).await;
+    f.h.set_time(common::harness::T0 + time::Duration::minutes(1));
+    f.h.llm.push(vec![Step::Tool {
+        id: "tu_2",
+        name: "grade_answer",
+        input: json!({"slot_id": question["slot_id"], "question_text": "Cosa succede dopo un move?"}),
+    }]);
+    f.h.llm.push(grader_says("correct"));
+    f.h.llm.push(vec![Step::Delta("Esatto.")]);
+    assert_eq!(
+        f.send("Il valore si sposta").await.status,
+        StatusCode::ACCEPTED
+    );
+    streamed_reply(&mut stream).await;
+
+    let step = f.call(Method::GET, &f.path("/next-step"), None).await;
+    assert_ne!(step.body["kind"], "recheck", "{}", step.body);
 }
 
 #[tokio::test]
@@ -513,11 +571,12 @@ async fn a_branch_assessment_in_chat_answers_201_active_and_a_final_one_preparin
     assert_eq!(session["branch_key"], "main");
     assert_eq!(session["status"], "active");
     assert_eq!(f.current().await.body["id"], session["id"]);
-    // The exam session is open: a second start is refused.
+    // The exam session is open: the same start resumes it.
     let again = f
         .start(json!({"kind": "branch_assessment", "branch_key": "main", "via": "chat"}))
         .await;
-    assert_error(&again, StatusCode::CONFLICT, "session_active");
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["session"]["id"], session["id"]);
 }
 
 #[tokio::test]
@@ -714,7 +773,7 @@ async fn messages_carry_the_session_and_null_without_one() {
 // ---------------------------------------------------- concurrent starts
 
 #[tokio::test]
-async fn two_concurrent_starts_make_one_session_and_one_session_active() {
+async fn two_concurrent_starts_of_the_same_step_make_one_session_and_resume_it() {
     let f = Fixture::new().await;
     f.learning().await;
     f.branch_status(BranchStatus::NotStarted).await;
@@ -725,7 +784,9 @@ async fn two_concurrent_starts_make_one_session_and_one_session_active() {
         (b, a)
     };
     assert_eq!(won.status, StatusCode::CREATED, "{}", won.body);
-    assert_error(&lost, StatusCode::CONFLICT, "session_active");
+    // The loser of the double tap resumes the winner's session.
+    assert_eq!(lost.status, StatusCode::OK, "{}", lost.body);
+    assert_eq!(lost.body["session"]["id"], won.body["session"]["id"]);
     let current = f.current().await;
     assert_eq!(current.body["id"], won.body["session"]["id"]);
 }
