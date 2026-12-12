@@ -434,6 +434,8 @@ fun TopicPane(
                             viewModel.selectTab(TopicTab.Chat)
                         }
                     }
+                NextStepEffect.TutorBusy ->
+                    launch { toast.show(resources.getString(R.string.next_step_toast_tutor_busy)) }
                 NextStepEffect.AttemptPending ->
                     launch { toast.show(resources.getString(R.string.next_step_toast_attempt_pending)) }
                 NextStepEffect.AssessmentLocked ->

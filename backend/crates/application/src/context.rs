@@ -4,7 +4,7 @@
 use domain::llm::{LlmMessage, LlmRequest, LlmRole, MessageRole as LlmMessageRole, SystemBlock};
 use domain::{
     ChatMessage, DocumentView, MessageRole, MessageStatus, Mission, Preference, PreferenceScope,
-    Topic,
+    Topic, TutorSessionId,
 };
 
 use crate::document_context::documents_index;
@@ -30,6 +30,19 @@ pub enum AssembleError {
     Template(#[from] TemplateError),
     #[error("there is no user message to answer")]
     NothingToAnswer,
+}
+
+/// Appends a turn; consecutive user turns are merged.
+fn push_turn(turns: &mut Vec<(LlmMessageRole, String)>, role: LlmMessageRole, text: String) {
+    match turns.last_mut() {
+        Some((last_role, last_text))
+            if *last_role == LlmMessageRole::User && role == LlmMessageRole::User =>
+        {
+            last_text.push_str("\n\n");
+            last_text.push_str(&text);
+        }
+        _ => turns.push((role, text)),
+    }
 }
 
 /// Local token estimate: deliberately pessimistic for Italian, so errors fall
@@ -182,6 +195,61 @@ fn append_turn_sections(prompts: &TutorPrompts, context: String, ctx: &TutorCont
     }
 }
 
+/// The turns of the history, oldest first: complete messages only, user
+/// messages merged, and the kickoff before each opening message of a session.
+/// Also the positions of the turns that hold a kickoff.
+fn history_turns(
+    prompts: &TutorPrompts,
+    history_newest_first: &[ChatMessage],
+) -> (Vec<(LlmMessageRole, String)>, Vec<usize>) {
+    let truncated = history_newest_first.len() > MAX_HISTORY_MESSAGES;
+    let mut turns: Vec<(LlmMessageRole, String)> = Vec::new();
+    // Turns that hold the kickoff of a session: kept together with the opening
+    // message that follows them.
+    let mut kickoffs: Vec<usize> = Vec::new();
+    // Sessions with a user message already seen: an assistant message of any
+    // other session is its opening message. When the window cuts the history,
+    // the session at the cut may have its start outside it: not an opening.
+    let mut spoken: Vec<TutorSessionId> = Vec::new();
+    let window = || history_newest_first.iter().take(MAX_HISTORY_MESSAGES).rev();
+    if truncated {
+        spoken.extend(window().next().and_then(|m| m.session_id));
+    }
+    for m in window() {
+        if m.role == MessageRole::User {
+            spoken.extend(m.session_id.filter(|s| !spoken.contains(s)));
+        } else if let Some(session) = m.session_id.filter(|s| !spoken.contains(s)) {
+            spoken.push(session);
+            // The opening message is shown after a kickoff turn that is never
+            // stored (`chat.md` §5). Only a message that is in the history
+            // (complete) or is the one being generated (the newest) gets it: a
+            // failed opening message that was left behind is not shown.
+            let newest = history_newest_first.first().is_some_and(|n| n.id == m.id);
+            if m.status == MessageStatus::Complete || newest {
+                push_turn(
+                    &mut turns,
+                    LlmMessageRole::User,
+                    prompts.opening.trim().to_owned(),
+                );
+                kickoffs.push(turns.len() - 1);
+            }
+        }
+        if m.status != MessageStatus::Complete {
+            continue;
+        }
+        let role = match m.role {
+            MessageRole::User => LlmMessageRole::User,
+            MessageRole::Assistant => LlmMessageRole::Assistant,
+        };
+        let text = m.text();
+        if text.is_empty() {
+            continue;
+        }
+        push_turn(&mut turns, role, text);
+    }
+    (turns, kickoffs)
+}
+
 /// Builds the request for answering the conversation as it stands.
 ///
 /// `history_newest_first` is what the repository returned. Left out: messages
@@ -198,32 +266,7 @@ pub fn assemble_tutor_request(
 ) -> Result<LlmRequest, AssembleError> {
     let mut older_omitted = history_newest_first.len() > MAX_HISTORY_MESSAGES;
 
-    // Oldest first, complete messages only, user messages merged.
-    let mut turns: Vec<(LlmMessageRole, String)> = Vec::new();
-    for m in history_newest_first
-        .iter()
-        .take(MAX_HISTORY_MESSAGES)
-        .rev()
-        .filter(|m| m.status == MessageStatus::Complete)
-    {
-        let role = match m.role {
-            MessageRole::User => LlmMessageRole::User,
-            MessageRole::Assistant => LlmMessageRole::Assistant,
-        };
-        let text = m.text();
-        if text.is_empty() {
-            continue;
-        }
-        match turns.last_mut() {
-            Some((last_role, last_text))
-                if *last_role == LlmMessageRole::User && role == LlmMessageRole::User =>
-            {
-                last_text.push_str("\n\n");
-                last_text.push_str(&text);
-            }
-            _ => turns.push((role, text)),
-        }
-    }
+    let (mut turns, kickoffs) = history_turns(prompts, history_newest_first);
 
     // Keep the newest messages that fit; the newest is always kept.
     let mut spent = 0;
@@ -234,6 +277,14 @@ pub fn assemble_tutor_request(
             break;
         }
         keep_from = i;
+    }
+    // An opening message is never cut from its kickoff, and the one right
+    // before the kept turns is kept too: it is the question being answered.
+    // Both cases stay contiguous with what follows.
+    if keep_from > 1 && kickoffs.contains(&(keep_from - 2)) {
+        keep_from -= 2;
+    } else if keep_from > 0 && kickoffs.contains(&(keep_from - 1)) {
+        keep_from -= 1;
     }
     if keep_from > 0 {
         older_omitted = true;
@@ -740,5 +791,53 @@ mod tests {
     fn estimate_counts_code_points_not_bytes() {
         assert_eq!(estimate_tokens(&"日".repeat(30)), 16);
         assert_eq!(estimate_tokens(""), 6);
+    }
+
+    #[test]
+    fn the_opening_message_of_a_session_is_preceded_by_the_kickoff() {
+        let s = TutorSessionId::new(Uuid::from_u128(9));
+        let kickoff = TutorPrompts::embedded().opening.trim().to_owned();
+        let opener = |status| assistant(2, "Una domanda.", status).in_session(s);
+        let answer = user(3, "la risposta").in_session(s);
+
+        // The opening turn: the opener is being generated, the request ends
+        // with the kickoff.
+        let earlier = assistant(1, "vecchia", MessageStatus::Complete);
+        let r = assemble(
+            vec![user(0, "prima"), earlier, opener(MessageStatus::Streaming)],
+            BIG,
+        );
+        assert_eq!(
+            texts(&r),
+            [
+                (LlmMessageRole::User, "prima".to_owned()),
+                (LlmMessageRole::Assistant, "vecchia".to_owned()),
+                (LlmMessageRole::User, kickoff.clone()),
+            ]
+        );
+
+        // The answer turn, with a budget that fits only the newest message:
+        // the opener is not cut from its kickoff.
+        let r = assemble(
+            vec![opener(MessageStatus::Complete), answer],
+            HistoryLimits { token_budget: 1 },
+        );
+        assert_eq!(
+            texts(&r),
+            [
+                (LlmMessageRole::User, kickoff),
+                (LlmMessageRole::Assistant, "Una domanda.".to_owned()),
+                (LlmMessageRole::User, "la risposta".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_opener_left_behind_gets_no_kickoff() {
+        let s = TutorSessionId::new(Uuid::from_u128(9));
+        let failed = assistant(1, "", MessageStatus::Failed).in_session(s);
+        let answer = user(2, "scrivo io").in_session(s);
+        let r = assemble(vec![failed, answer], BIG);
+        assert_eq!(texts(&r), [(LlmMessageRole::User, "scrivo io".to_owned())]);
     }
 }

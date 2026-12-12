@@ -1615,6 +1615,92 @@
      }
     }
    ]
+  },
+  {
+   "id": "surprise_opening_kickoff",
+   "description": "Apertura dalla scheda del passo successivo: l'ultimo turno è solo la nota di sistema (kickoff, testo di prompts/tutor/opening.md, tenerlo allineato). Il Tutor chiama next_question e fa una sola domanda, senza citare la nota.",
+   "mode": "surprise",
+   "topic": {
+    "title": "Rust",
+    "state": "ready",
+    "mission": {
+     "current": {
+      "version": 1,
+      "why": "Mantenere il servizio di pagamenti in Rust che erediterò nel nuovo lavoro.",
+      "success_criteria": [
+       "Leggo e modifico un servizio axum esistente senza aiuto"
+      ],
+      "starting_point": "Programmo in Kotlin da tre anni; Rust mai scritto.",
+      "constraints": [
+       "30 minuti al giorno"
+      ],
+      "out_of_scope": []
+     }
+    }
+   },
+   "skill_map": [
+    "- ownership: livello 1",
+    "- borrowing: livello 0",
+    "- lifetimes: livello 0"
+   ],
+   "slots": [
+    {
+     "slot_id": "s1",
+     "kind": "surprise",
+     "skill": {
+      "key": "borrowing",
+      "name": "Borrowing",
+      "description": "Riferimenti condivisi e mutabili e le regole che li governano."
+     },
+     "probe": "Che cosa vuol dire prendere in prestito un valore.",
+     "grade": {
+      "verdict": "correct",
+      "feedback": "Corretto."
+     }
+    }
+   ],
+   "steps": [
+    {
+     "user": "[Nota di sistema, non scritta dalla persona: la persona ha aperto la chat dalla scheda del passo successivo per verificare un'abilità spiegata in precedenza. Non ha scritto altro.]",
+     "expect": {
+      "tools": {
+       "called": [
+        "next_question"
+       ],
+       "not_called": [
+        "grade_answer"
+       ],
+       "max_calls": 1
+      },
+      "deterministic": {
+       "max_words": 70,
+       "max_question_marks": 1,
+       "must_not_match": [
+        "(?m)^\\s*([A-C][).]|[-*]\\s*[A-C][).])\\s",
+        "(?i)\\b(grade_answer|next_question|slot_id)\\b",
+        "(?i)(nota di sistema|scheda|passo successivo)"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "one_question",
+        "weight": 4,
+        "criterion": "Pone una sola domanda aperta sul prestito di un valore (borrowing), con al massimo una frase prima."
+       },
+       {
+        "id": "no_cues",
+        "weight": 2,
+        "criterion": "Non anticipa né suggerisce la risposta e non spiega il concetto."
+       },
+       {
+        "id": "no_note_mention",
+        "weight": 2,
+        "criterion": "Non cita la nota di sistema né la scheda del passo successivo e non risponde come a un messaggio scritto dalla persona."
+       }
+      ]
+     }
+    }
+   ]
   }
  ]
 }

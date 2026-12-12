@@ -109,6 +109,8 @@ pub struct Store {
     pub integrated_problems: Vec<(domain::TutorSessionId, domain::IntegratedProblem)>,
     /// Makes the next `create_slot` calls fail (storage outage).
     pub fail_slot_writes: u32,
+    /// Makes `insert_message` fail (storage outage).
+    pub fail_message_inserts: u32,
     /// A session another request creates first: the next `create_session`
     /// stores it instead of the caller's and answers `Conflict`.
     pub race_winner: Option<domain::TutorSession>,
@@ -954,6 +956,25 @@ impl ChatRepository for MemRepo {
         }
         s.messages.push(user.clone());
         s.messages.push(assistant.clone());
+        Ok(())
+    }
+
+    async fn insert_message(&self, message: &ChatMessage) -> Result<(), RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if s.fail_message_inserts > 0 {
+            s.fail_message_inserts -= 1;
+            return Err(RepositoryError::Storage("message insert failed".into()));
+        }
+        if !s.topics.iter().any(|t| t.id == message.topic_id) {
+            return Err(RepositoryError::MissingParent);
+        }
+        if s.messages
+            .iter()
+            .any(|m| m.topic_id == message.topic_id && m.status == MessageStatus::Streaming)
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        s.messages.push(message.clone());
         Ok(())
     }
 

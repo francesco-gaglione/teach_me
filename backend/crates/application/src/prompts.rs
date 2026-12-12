@@ -16,6 +16,9 @@ pub struct TutorPrompts {
     /// The text of each session mode (`modes/*.md`), appended to the context
     /// of a turn that has an open session.
     pub modes: TutorModePrompts,
+    /// The synthetic user turn placed before the opening message of a session
+    /// (`opening.md`); never stored.
+    pub opening: &'static str,
     pub version: &'static str,
 }
 
@@ -58,6 +61,7 @@ impl TutorPrompts {
                 assessment: include_str!("../../../prompts/tutor/modes/assessment.md"),
                 surprise: include_str!("../../../prompts/tutor/modes/surprise.md"),
             },
+            opening: include_str!("../../../prompts/tutor/opening.md"),
             version: include_str!("../../../prompts/tutor/VERSION"),
         }
     }

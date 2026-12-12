@@ -770,6 +770,110 @@ async fn messages_carry_the_session_and_null_without_one() {
     assert_eq!(done["session_id"], session.body["id"]);
 }
 
+// ------------------------------------------ the opening turn of a recheck
+
+fn recheck_body() -> Value {
+    json!({"kind": "recheck", "branch_key": "main", "via": "chat"})
+}
+
+impl Fixture {
+    /// The first skill's recheck is due: the next step is a recheck.
+    async fn recheck_due(&self) {
+        let first = std::cell::Cell::new(true);
+        self.each_skill(|s| {
+            if first.replace(false) {
+                s.recheck_due_at = Some(time::macros::datetime!(2026-11-01 10:00:00 UTC));
+            }
+        })
+        .await;
+    }
+
+    async fn messages(&self) -> Vec<Value> {
+        let r = self.call(Method::GET, &self.path("/messages"), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        r.body["items"].as_array().unwrap().clone()
+    }
+
+    async fn last_check_via(&self) -> Value {
+        self.call(Method::GET, &self.path(""), None).await.body["last_check_via"].clone()
+    }
+}
+
+#[tokio::test]
+async fn a_recheck_start_stores_the_opening_message_before_it_answers_201() {
+    let f = Fixture::with_scripts(vec![vec![Step::Delta("Una domanda.")]]).await;
+    f.learning().await;
+    f.recheck_due().await;
+    let r = f.start(recheck_body()).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    // Right after the 201 the messages already hold the opener, alone.
+    let messages = f.messages().await;
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages[0]["role"], "assistant");
+    // The model was asked with the kickoff as its last user turn.
+    for _ in 0..400 {
+        if !f.h.llm.requests.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let last_role = f.h.llm.requests.lock().unwrap()[0]
+        .messages
+        .last()
+        .unwrap()
+        .role;
+    assert_eq!(last_role, domain::llm::MessageRole::User);
+    assert_eq!(f.last_check_via().await, "chat");
+
+    // The same press again resumes: 200 and no second message.
+    let again = f.start(recheck_body()).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["session"]["id"], r.body["session"]["id"]);
+    assert_eq!(f.messages().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_recheck_start_without_a_key_is_refused_and_writes_nothing() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    f.recheck_due().await;
+    let removed =
+        f.h.request(Some(TOKEN), Method::DELETE, "/api/v1/me/llm-key", None)
+            .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let r = f.start(recheck_body()).await;
+    assert_error(&r, StatusCode::CONFLICT, "llm_key_missing");
+    assert_ne!(f.current().await.status, StatusCode::OK);
+    assert_eq!(f.messages().await.len(), 0);
+    assert_eq!(f.last_check_via().await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_recheck_start_during_an_active_turn_is_refused_and_writes_nothing() {
+    let f = Fixture::with_scripts(vec![vec![Step::Wait(std::sync::Arc::new(
+        tokio::sync::Notify::new(),
+    ))]])
+    .await;
+    f.learning().await;
+    f.recheck_due().await;
+    assert_eq!(f.send("ciao").await.status, StatusCode::ACCEPTED);
+    let r = f.start(recheck_body()).await;
+    assert_error(&r, StatusCode::CONFLICT, "conflict");
+    assert_ne!(f.current().await.status, StatusCode::OK);
+    assert_eq!(f.messages().await.len(), 2);
+    assert_eq!(f.last_check_via().await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_diagnostic_start_creates_no_message() {
+    let f = Fixture::new().await;
+    f.learning().await;
+    f.branch_status(BranchStatus::NotStarted).await;
+    let r = f.start(diagnostic_body()).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(f.messages().await.len(), 0);
+}
+
 // ---------------------------------------------------- concurrent starts
 
 #[tokio::test]

@@ -496,6 +496,44 @@ async fn a_retry_after_the_session_closed_gives_the_turn_no_sections() {
     assert!(!context.contains("## Modalità della sessione"), "{context}");
 }
 
+#[tokio::test]
+async fn retrying_an_opening_message_whose_session_is_closed_is_refused() {
+    let w = world(vec![vec![Step::Fail(
+        domain::ChatErrorCode::UpstreamFailed,
+    )]])
+    .await;
+    let session = w.new_session(TutorMode::Surprise);
+    w.open(session.clone()).await;
+    w.slot(session.id, SlotKind::Surprise).await;
+    let opener =
+        w.f.chat
+            .open_session_turn(USER, w.f.topic, &session)
+            .await
+            .unwrap();
+    w.f.wait_status(opener.id, MessageStatus::Failed).await;
+    let mut stored =
+        w.f.repo
+            .get_session(USER, session.id)
+            .await
+            .unwrap()
+            .unwrap();
+    stored.abandon(None, w.now()).unwrap();
+    w.f.repo.update_session(USER, &stored).await.unwrap();
+    assert!(matches!(
+        w.f.chat.retry(USER, w.f.topic, opener.id).await,
+        Err(crate::AppError::Conflict(
+            crate::ConflictReason::NotRetryable
+        ))
+    ));
+    // Nothing was written: still failed, the model was not asked again.
+    assert_eq!(w.f.requests().len(), 1);
+    let message = domain::ChatRepository::get(&*w.f.repo, w.f.topic, opener.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.status, MessageStatus::Failed);
+}
+
 #[test]
 fn the_shared_renderer_lays_the_sections_out_as_the_eval_runner_does() {
     let prompts = TutorPrompts::embedded();
@@ -1032,4 +1070,258 @@ async fn request_lesson_queues_the_job_when_the_step_is_a_lesson() {
     let results = w.f.results_of_request(1);
     assert!(!results[0].1, "{results:?}");
     assert_eq!(w.lesson_jobs(), 1);
+}
+
+// ------------------------------------------------------------ opening turn
+
+mod opening {
+    use super::*;
+    use domain::llm::{MessageRole as R, Part};
+    use domain::{ChatMessage, ChatRepository, MessageId, MessageText};
+
+    use crate::error::{AppError, ConflictReason};
+
+    fn kickoff() -> String {
+        TutorPrompts::embedded().opening.trim().to_owned()
+    }
+
+    /// Role and text of the messages the model was sent in request `n`.
+    fn sent(w: &World, n: usize) -> Vec<(R, String)> {
+        w.f.requests()[n]
+            .messages
+            .iter()
+            .map(|m| match &m.parts[0] {
+                Part::Text(t) => (m.role, t.clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn stored_count(w: &World) -> usize {
+        w.f.repo.0.lock().unwrap().messages.len()
+    }
+
+    async fn surprise(w: &World) -> (TutorSession, SlotId) {
+        let session = w.new_session(TutorMode::Surprise);
+        w.open(session.clone()).await;
+        let slot = w.slot(session.id, SlotKind::Surprise).await;
+        (session, slot)
+    }
+
+    #[tokio::test]
+    async fn the_opening_turn_stores_one_assistant_message_and_asks_with_the_kickoff() {
+        let w = world(vec![vec![Step::Delta("Una domanda.")]]).await;
+        let (session, _) = surprise(&w).await;
+        let opener =
+            w.f.chat
+                .open_session_turn(USER, w.f.topic, &session)
+                .await
+                .unwrap();
+        assert_eq!(opener.session_id, Some(session.id));
+        let done = w.f.wait_status(opener.id, MessageStatus::Complete).await;
+        assert_eq!(done.text(), "Una domanda.");
+        assert_eq!(stored_count(&w), 1, "no user message is written");
+        assert_eq!(w.f.kinds()[0], "created:assistant");
+        // The request ends with the kickoff, which is not stored.
+        assert_eq!(sent(&w, 0), [(R::User, kickoff())]);
+        // No answer yet: the question is not shown as pending.
+        let context = w.context_of_request(0);
+        assert!(
+            context.contains(&format!("{SECTION}surprise\n")),
+            "{context}"
+        );
+        assert!(!context.contains("## Domanda in attesa"), "{context}");
+    }
+
+    #[tokio::test]
+    async fn older_chat_history_stays_and_the_kickoff_sits_right_before_the_opener() {
+        let w = world(vec![vec![Step::Delta("Una domanda.")]]).await;
+        let (session, _) = surprise(&w).await;
+        // A message of an earlier session, written after the question was
+        // handed out (a retry of the opener): it is not the answer.
+        w.ask(session.id).await;
+        let at = w.now() + time::Duration::seconds(10);
+        let mut old_user = ChatMessage::user(
+            MessageId::new(Uuid::from_u128(0xa1)),
+            w.f.topic,
+            MessageText::parse("vecchia domanda").unwrap(),
+            at,
+        );
+        old_user.updated_at = at;
+        let mut old_reply =
+            ChatMessage::assistant_streaming(MessageId::new(Uuid::from_u128(0xa2)), w.f.topic, at);
+        old_reply.append_text("vecchia risposta", at);
+        old_reply.complete(at).unwrap();
+        w.f.repo.insert_turn(&old_user, &old_reply).await.unwrap();
+        w.f.repo.save(&old_reply).await.unwrap();
+        w.f.clock.set(at + time::Duration::seconds(10));
+
+        let opener =
+            w.f.chat
+                .open_session_turn(USER, w.f.topic, &session)
+                .await
+                .unwrap();
+        w.f.wait_status(opener.id, MessageStatus::Complete).await;
+        assert_eq!(
+            sent(&w, 0),
+            [
+                (R::User, "vecchia domanda".to_owned()),
+                (R::Assistant, "vecchia risposta".to_owned()),
+                (R::User, kickoff()),
+            ]
+        );
+        let context = w.context_of_request(0);
+        assert!(!context.contains("## Domanda in attesa"), "{context}");
+    }
+
+    #[tokio::test]
+    async fn the_answer_turn_keeps_the_kickoff_and_the_question() {
+        let w = world(vec![
+            vec![Step::Delta("Una domanda.")],
+            vec![Step::Delta("ok")],
+        ])
+        .await;
+        let (session, slot) = surprise(&w).await;
+        let opener =
+            w.f.chat
+                .open_session_turn(USER, w.f.topic, &session)
+                .await
+                .unwrap();
+        w.f.wait_status(opener.id, MessageStatus::Complete).await;
+        w.ask(session.id).await;
+        w.f.turn("la risposta").await;
+        assert_eq!(
+            sent(&w, 1),
+            [
+                (R::User, kickoff()),
+                (R::Assistant, "Una domanda.".to_owned()),
+                (R::User, "la risposta".to_owned()),
+            ]
+        );
+        // The message is the answer of the question that was asked.
+        let context = w.context_of_request(1);
+        assert!(context.contains(&format!("Slot: {slot}")), "{context}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_opener_is_retried_with_the_same_id_and_the_same_kickoff() {
+        let w = world(vec![
+            vec![Step::Fail(domain::ChatErrorCode::UpstreamFailed)],
+            vec![Step::Delta("Una domanda.")],
+        ])
+        .await;
+        let (session, _) = surprise(&w).await;
+        // The first attempt handed the question out before failing.
+        let opener =
+            w.f.chat
+                .open_session_turn(USER, w.f.topic, &session)
+                .await
+                .unwrap();
+        w.f.wait_status(opener.id, MessageStatus::Failed).await;
+        w.ask(session.id).await;
+
+        let again = w.f.chat.retry(USER, w.f.topic, opener.id).await.unwrap();
+        assert_eq!(again.id, opener.id);
+        let done = w.f.wait_status(opener.id, MessageStatus::Complete).await;
+        assert_eq!(done.text(), "Una domanda.");
+        assert_eq!(stored_count(&w), 1);
+        assert_eq!(sent(&w, 1), [(R::User, kickoff())]);
+        // Asked already, but nobody answered: still not a pending question.
+        let context = w.context_of_request(1);
+        assert!(!context.contains("## Domanda in attesa"), "{context}");
+        // `next_question` hands out the same slot again.
+        let open = w.f.repo.open_slot(USER, session.id).await.unwrap().unwrap();
+        assert!(open.asked_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_message_after_an_opener_that_failed_once_asked_is_not_an_answer() {
+        // The opener called `next_question` and then its stream failed: the
+        // question was handed out but the person never saw it.
+        let w = world(vec![
+            vec![Step::Fail(domain::ChatErrorCode::UpstreamFailed)],
+            vec![Step::Delta("ok")],
+        ])
+        .await;
+        let (session, _) = surprise(&w).await;
+        let opener =
+            w.f.chat
+                .open_session_turn(USER, w.f.topic, &session)
+                .await
+                .unwrap();
+        w.f.wait_status(opener.id, MessageStatus::Failed).await;
+        w.ask(session.id).await;
+
+        w.f.turn("ciao").await;
+        let context = w.context_of_request(1);
+        assert!(!context.contains("## Domanda in attesa"), "{context}");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_stored_without_a_key_or_during_a_turn() {
+        let w = world(vec![vec![Step::Delta("ok")]]).await;
+        let (session, _) = surprise(&w).await;
+
+        // Another turn is streaming.
+        let user = ChatMessage::user(
+            MessageId::new(Uuid::from_u128(0xb1)),
+            w.f.topic,
+            MessageText::parse("ciao").unwrap(),
+            w.now(),
+        );
+        let streaming = ChatMessage::assistant_streaming(
+            MessageId::new(Uuid::from_u128(0xb2)),
+            w.f.topic,
+            w.now(),
+        );
+        w.f.repo.insert_turn(&user, &streaming).await.unwrap();
+        let before = stored_count(&w);
+        assert!(matches!(
+            w.f.chat.open_session_turn(USER, w.f.topic, &session).await,
+            Err(AppError::Conflict(ConflictReason::TurnInProgress))
+        ));
+        assert!(matches!(
+            w.f.chat.check_can_open_session_turn(USER, w.f.topic).await,
+            Err(AppError::Conflict(ConflictReason::TurnInProgress))
+        ));
+        // The repository settles a race the pre-check missed.
+        let racing = ChatMessage::assistant_streaming(
+            MessageId::new(Uuid::from_u128(0xb3)),
+            w.f.topic,
+            w.now(),
+        );
+        assert!(matches!(
+            w.f.repo.insert_message(&racing).await,
+            Err(domain::RepositoryError::Conflict)
+        ));
+        assert_eq!(stored_count(&w), before);
+
+        // No key.
+        let users = crate::fakes::MemUsers::with_owner();
+        let no_key = ChatService::new(
+            w.f.repo.clone(),
+            w.f.repo.clone(),
+            w.f.repo.clone(),
+            w.f.repo.clone(),
+            w.f.events.clone(),
+            w.f.llm.clone(),
+            TutorPrompts::embedded(),
+            w.f.clock.clone(),
+            Arc::new(SeqIds::default()),
+            Arc::new(crate::LlmKeys::new(
+                users,
+                Arc::new(crate::fakes::FakeCipher),
+            )),
+            ChatSettings::default(),
+        );
+        assert!(matches!(
+            no_key.open_session_turn(USER, w.f.topic, &session).await,
+            Err(AppError::LlmKeyMissing)
+        ));
+        assert!(matches!(
+            no_key.check_can_open_session_turn(USER, w.f.topic).await,
+            Err(AppError::LlmKeyMissing)
+        ));
+        assert_eq!(stored_count(&w), before);
+    }
 }

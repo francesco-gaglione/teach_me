@@ -12,6 +12,7 @@ use domain::{
     TopicRepository, TutorSession, UserId, ValidationIssue, check_action, final_availability,
 };
 
+use crate::chat::ChatService;
 use crate::error::{AppError, ConflictReason};
 use crate::lessons::LessonService;
 use crate::next_step::NextStepService;
@@ -36,6 +37,9 @@ pub struct StepStarter {
     skills: Arc<dyn SkillRepository>,
     sessions: Arc<TutorSessionService>,
     clock: Arc<dyn Clock>,
+    /// Asks the opening question of a recheck session. Without it the session
+    /// opens silent and waits for the learner (a wiring without a chat).
+    chat: Option<Arc<ChatService>>,
 }
 
 impl StepStarter {
@@ -55,7 +59,15 @@ impl StepStarter {
             skills,
             sessions,
             clock,
+            chat: None,
         }
+    }
+
+    /// The chat that stores and generates the opening turn of a recheck.
+    #[must_use]
+    pub fn with_chat(mut self, chat: Arc<ChatService>) -> Self {
+        self.chat = Some(chat);
+        self
     }
 
     /// Runs the checks of §10 in order; the first one that fails answers.
@@ -149,6 +161,14 @@ impl StepStarter {
                 Opened::Created(session) => session,
                 Opened::Resumed(open) => return Ok(StartOutcome::ChatResumed(open)),
             };
+            // If the opener insert loses to a concurrent turn, the non-exam
+            // session that the start replaced stays finished: a narrow race
+            // we accept, the new session being abandoned.
+            // Only the press that created the recheck session asks its
+            // question: a resume never writes a message (skills.md §10).
+            if action.kind == NextStepKind::Recheck {
+                self.open_recheck_turn(user, topic_id, &session).await?;
+            }
             // The session is already there: failing now would answer a 500 for
             // something that happened, so a failed save is only logged.
             if let Err(e) = self
@@ -185,6 +205,29 @@ impl StepStarter {
     }
 }
 
+impl StepStarter {
+    /// The Tutor's first turn of a new recheck session. When it cannot be
+    /// stored the session is abandoned: `abandon` voids the open slot and
+    /// closes with `result = None`, so no outcome and no evidence is recorded.
+    async fn open_recheck_turn(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        session: &TutorSession,
+    ) -> Result<(), AppError> {
+        let Some(chat) = &self.chat else {
+            return Ok(());
+        };
+        if let Err(e) = chat.open_session_turn(user, topic_id, session).await {
+            if let Err(close) = self.sessions.abandon(user, topic_id, session.id).await {
+                tracing::error!(error = %close, "cannot abandon the session whose opening failed");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
 enum Opened {
     Created(TutorSession),
     Resumed(TutorSession),
@@ -205,6 +248,16 @@ impl StepStarter {
     ) -> Result<Opened, AppError> {
         if let Some(open) = self.resumable(user, topic_id, action, step).await? {
             return Ok(Opened::Resumed(open));
+        }
+        // Refuse before anything is written: a recheck opens with a Tutor turn,
+        // which needs a key and no turn in progress. After the exam-session
+        // check, so another open exam session answers `session_active` first
+        // (skills.md §10).
+        if action.kind == NextStepKind::Recheck
+            && let Some(chat) = &self.chat
+        {
+            self.sessions.ensure_no_exam_session(user, topic_id).await?;
+            chat.check_can_open_session_turn(user, topic_id).await?;
         }
         match self.open_session(user, topic_id, action, step).await {
             Ok(session) => Ok(Opened::Created(session)),
