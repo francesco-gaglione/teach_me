@@ -157,6 +157,10 @@ Runner support for the Socratic Tutor modes (ADR 0022, `docs/contracts/chat.md` 
 - Open: two-part hard follow-ups in `diagnostic`; easy follow-ups that are not easier; the 4-example opener of the interview (independent of v10).
 - Spend for issue #33: $3.38 (exploration $0.59, `tutor/modes` $1.10, regression $1.48, controls $0.21).
 
+#### Measured (issue #99, 2026-12-12, `tutor-v11`)
+
+- `tutor/modes` case `surprise_opening_kickoff`, 3 runs, Sonnet 5.5, judge Sonnet 5.5 (report `results/2026-12-12_20-34-34-979`, $0.0776, dry-run estimate $0.15): checks 3/3 (`next_question` once, length, no mention of the note). Rubric mean 0.83, min 0.75: runs 1 and 3 failed only `no_cues` (run 1 "riferimenti condivisi e uno mutabile"; run 3 "solo leggerlo, senza modificarlo e senza che la funzione ne diventi proprietaria", which points at `&String`/`&str`). Same defect family as `surprise_open` (0.78 on `tutor-v10`, description terms leaking as cues), not caused by the kickoff; not addressed in this issue.
+
 #### Measured (issue #16, 2026-12-04, `tutor-v6` -> `tutor-v7`)
 
 - First runs on `tutor-v6` (1 run, judge Haiku): 7 cases with a `pending_slot` failed at seeding ("the history must alternate user and assistant messages": `seed.rs` stores user -> reply pairs, as the domain does), so their `history` now starts with a user opener. `assess_help_request` scripts a question with two `?` and asks the Tutor to repeat it: `max_question_marks` 1 -> 2.
