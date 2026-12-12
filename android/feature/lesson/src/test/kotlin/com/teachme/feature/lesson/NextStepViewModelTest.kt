@@ -324,6 +324,32 @@ class NextStepViewModelTest {
         }
 
     @Test
+    fun `a conflict on a chat recheck start says the Tutor is busy and keeps the card`() =
+        runTest {
+            steps.next =
+                ApiResult.Success(
+                    step(NextStepKind.Recheck, NextStepReason.RecheckDue, BOTH_WAYS, StepVia.Chat),
+                )
+            steps.started = ApiResult.Failure(ApiFailure.Conflict)
+            val vm = vm()
+            vm.setVisible(true)
+            runCurrent()
+            val before = steps.gets
+            vm.start(StepVia.Chat)
+            runCurrent()
+            assertEquals(NextStepEffect.TutorBusy, vm.effects.first())
+            assertEquals(before, steps.gets)
+            assertNull(vm.state.value.actionError)
+            assertNull(vm.state.value.starting)
+            assertEquals(
+                NextStepKind.Recheck,
+                vm.state.value.step
+                    ?.kind,
+            )
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
     fun `a conflict on a step that has a lesson opens that lesson directly`() =
         runTest {
             steps.next = ApiResult.Success(diagnostic(StepVia.Chat))

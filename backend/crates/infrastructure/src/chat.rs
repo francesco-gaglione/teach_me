@@ -218,6 +218,28 @@ fn turn_constraint(err: sqlx::Error) -> RepositoryError {
     }
 }
 
+async fn insert_row(
+    tx: &mut sqlx::SqliteConnection,
+    m: &ChatMessage,
+) -> Result<(), RepositoryError> {
+    sqlx::query(INSERT)
+        .bind(m.id.to_string())
+        .bind(m.topic_id.to_string())
+        .bind(m.session_id.map(|s| s.to_string()))
+        .bind(m.role.as_str())
+        .bind(m.status.as_str())
+        .bind(parts_to_json(&m.parts))
+        .bind(m.error.as_ref().map(|e| e.code.as_str()))
+        .bind(m.error.as_ref().map(|e| e.message.as_str()))
+        .bind(format_ts(m.created_at))
+        .bind(event_id_column(m.last_event_id))
+        .bind(format_ts(m.updated_at))
+        .execute(tx)
+        .await
+        .map_err(turn_constraint)?;
+    Ok(())
+}
+
 #[async_trait]
 impl ChatRepository for SqliteChatRepository {
     async fn insert_turn(
@@ -227,22 +249,14 @@ impl ChatRepository for SqliteChatRepository {
     ) -> Result<(), RepositoryError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
         for m in [user, assistant] {
-            sqlx::query(INSERT)
-                .bind(m.id.to_string())
-                .bind(m.topic_id.to_string())
-                .bind(m.session_id.map(|s| s.to_string()))
-                .bind(m.role.as_str())
-                .bind(m.status.as_str())
-                .bind(parts_to_json(&m.parts))
-                .bind(m.error.as_ref().map(|e| e.code.as_str()))
-                .bind(m.error.as_ref().map(|e| e.message.as_str()))
-                .bind(format_ts(m.created_at))
-                .bind(event_id_column(m.last_event_id))
-                .bind(format_ts(m.updated_at))
-                .execute(&mut *tx)
-                .await
-                .map_err(turn_constraint)?;
+            insert_row(&mut tx, m).await?;
         }
+        tx.commit().await.map_err(storage)
+    }
+
+    async fn insert_message(&self, message: &ChatMessage) -> Result<(), RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        insert_row(&mut tx, message).await?;
         tx.commit().await.map_err(storage)
     }
 
@@ -607,6 +621,39 @@ mod tests {
         let assistant = ChatMessage::assistant_streaming(mid(2), ghost, T0);
         assert!(matches!(
             env.chat.insert_turn(&user, &assistant).await,
+            Err(RepositoryError::MissingParent)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_lone_message_is_stored_and_respects_the_one_streaming_guard() {
+        let env = env().await;
+        let opener = ChatMessage::assistant_streaming(mid(5), env.topic, T0);
+        env.chat.insert_message(&opener).await.unwrap();
+        assert_eq!(
+            env.chat
+                .get(env.topic, opener.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            opener.id
+        );
+        // A second streaming message (alone or in a turn) conflicts and stores nothing.
+        let second = ChatMessage::assistant_streaming(mid(6), env.topic, T0);
+        assert!(matches!(
+            env.chat.insert_message(&second).await,
+            Err(RepositoryError::Conflict)
+        ));
+        let (u, a) = turn(&env, 20, 1);
+        assert!(matches!(
+            env.chat.insert_turn(&u, &a).await,
+            Err(RepositoryError::Conflict)
+        ));
+        assert!(env.chat.get(env.topic, second.id).await.unwrap().is_none());
+        let ghost = ChatMessage::assistant_streaming(mid(7), TopicId::new(Uuid::from_u128(77)), T0);
+        assert!(matches!(
+            env.chat.insert_message(&ghost).await,
             Err(RepositoryError::MissingParent)
         ));
     }

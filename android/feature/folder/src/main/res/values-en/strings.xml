@@ -150,6 +150,7 @@
     <string name="next_step_toast_changed">The step changed: here is the next one.</string>
     <string name="next_step_toast_session_active">A conversation is already open.</string>
     <string name="next_step_toast_go_to_chat">Go to the chat</string>
+    <string name="next_step_toast_tutor_busy">The Tutor is still replying. Try again in a moment.</string>
     <string name="next_step_toast_attempt_pending">You have an answer to complete.</string>
     <string name="next_step_toast_assessment_locked">The assessment is not unlocked yet.</string>
     <string name="next_step_toast_not_available">This way is not available yet.</string>

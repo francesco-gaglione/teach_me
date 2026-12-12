@@ -12,7 +12,7 @@ use domain::{
     DocumentRepository, IdGenerator, LessonId, LessonRepository, MessageError, MessageId,
     MessageRole, MessageText, Mission, MissionRepository, Page, PageRequest, Preference,
     PreferenceRepository, RepositoryError, Secret, Topic, TopicEvent, TopicEventPayload,
-    TopicEventPublisher, TopicId, TopicRepository, UserId, has_active_turn,
+    TopicEventPublisher, TopicId, TopicRepository, TutorSession, UserId, has_active_turn,
 };
 use time::OffsetDateTime;
 use tokio::time::Instant;
@@ -366,6 +366,67 @@ impl ChatService {
         Ok(SentTurn { user, assistant })
     }
 
+    /// What starting a session whose first turn is the Tutor's would refuse
+    /// anyway: no key, or a turn in progress. Lets the caller refuse before it
+    /// writes anything; [`open_session_turn`](Self::open_session_turn) checks
+    /// again, since the answer can change in between.
+    pub async fn check_can_open_session_turn(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<(), AppError> {
+        let inner = &self.inner;
+        inner.require_topic(user, topic_id).await?;
+        inner.keys.require(user).await?;
+        let latest = inner.messages.latest(topic_id).await?;
+        if has_active_turn(latest.as_ref()) {
+            return Err(AppError::Conflict(ConflictReason::TurnInProgress));
+        }
+        Ok(())
+    }
+
+    /// The opening turn of `session`: stores one assistant message of the
+    /// session (no user message before it) and generates it in the background
+    /// (`chat.md` §3). The kickoff the model sees in its place is derived from
+    /// the stored messages, so a retry or a restart needs nothing more.
+    /// `Conflict(TurnInProgress)` when a turn is active; nothing is stored then.
+    pub async fn open_session_turn(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+        session: &TutorSession,
+    ) -> Result<ChatMessage, AppError> {
+        let inner = &self.inner;
+        let topic = inner.require_topic(user, topic_id).await?;
+        let key = inner.keys.require(user).await?;
+        let latest = inner.messages.latest(topic_id).await?;
+        if has_active_turn(latest.as_ref()) {
+            return Err(AppError::Conflict(ConflictReason::TurnInProgress));
+        }
+        let now = now_millis(inner.clock.as_ref());
+        let assistant =
+            ChatMessage::assistant_streaming(MessageId::new(inner.ids.new_id()), topic_id, now)
+                .in_session(session.id);
+        inner
+            .messages
+            .insert_message(&assistant)
+            .await
+            .map_err(|e| match e {
+                RepositoryError::Conflict => AppError::Conflict(ConflictReason::TurnInProgress),
+                RepositoryError::MissingParent | RepositoryError::NotFound => AppError::NotFound,
+                other => other.into(),
+            })?;
+        // Stored: from here nothing may fail, or the message would stay
+        // `streaming` with no worker.
+        if let Some(sessions) = &inner.sessions {
+            sessions.touch(user, session.id).await;
+        }
+        let mut assistant = assistant;
+        inner.announce(&mut assistant, now).await;
+        Inner::spawn_generation(&self.inner, topic, assistant.clone(), None, key);
+        Ok(assistant)
+    }
+
     /// Regenerates a failed reply, keeping the message id.
     pub async fn retry(
         &self,
@@ -390,6 +451,21 @@ impl ChatService {
             .get(topic_id, message_id)
             .await?
             .ok_or(AppError::NotFound)?;
+        // An opening message (no person's message in its session) whose session
+        // is gone has nothing to ask about: regenerating it would hand the model
+        // the kickoff with no session sections. Refused before anything is written.
+        if let (Some(sessions), Some(session)) = (&inner.sessions, message.session_id)
+            && message.role == MessageRole::Assistant
+            && !sessions.is_open(topic.user_id, session).await?
+        {
+            let history = inner.messages.list(topic_id, None, HISTORY_FETCH).await?;
+            if !history
+                .iter()
+                .any(|m| m.role == MessageRole::User && m.session_id == Some(session))
+            {
+                return Err(AppError::Conflict(ConflictReason::NotRetryable));
+            }
+        }
         let latest = inner.messages.latest(topic_id).await?;
         let is_last = latest.as_ref().is_some_and(|m| m.id == message.id);
 
@@ -669,7 +745,11 @@ impl Inner {
             return Ok((None, None));
         };
         // The person's message of this turn: the answer, if there is a question.
-        let person = history.iter().find(|m| m.role == MessageRole::User);
+        // Of this session only: on an opening turn there is none, and a message
+        // from an earlier session is not an answer to its question.
+        let person = history
+            .iter()
+            .find(|m| m.role == MessageRole::User && m.session_id == message.session_id);
         let view = sessions
             .turn_view(topic.user_id, id, person.map(|m| m.id))
             .await
@@ -685,12 +765,29 @@ impl Inner {
         // this message was written. A message at or before that instant is not
         // an answer: it is what the person wrote while the question was being
         // prepared, or a retry of the turn that prepared it.
+        //
+        // Handed out is not the same as delivered: the turn that asked it can
+        // fail after `next_question` (a later round of the stream), and then
+        // the person never saw the question. It counts as asked only if that
+        // turn's Tutor message (the latest of the session started at or before
+        // the ask) is complete.
         let asked = view
             .open_slot
             .as_ref()
             .and_then(|s| s.asked_at)
             .zip(person)
-            .is_some_and(|(at, m)| at < m.created_at);
+            .is_some_and(|(at, m)| {
+                at < m.created_at
+                    && history
+                        .iter()
+                        .filter(|h| {
+                            h.role == MessageRole::Assistant
+                                && h.session_id == message.session_id
+                                && h.created_at <= at
+                        })
+                        .max_by_key(|h| h.created_at)
+                        .is_none_or(|h| h.status == domain::MessageStatus::Complete)
+            });
         let sections = view.sections(asked);
         let answer = person.map(|m| m.id);
         let turn_session = TurnSession {

@@ -150,6 +150,7 @@
     <string name="next_step_toast_changed">Il passo è cambiato: ecco il prossimo.</string>
     <string name="next_step_toast_session_active">C\'è già una conversazione in corso.</string>
     <string name="next_step_toast_go_to_chat">Vai alla chat</string>
+    <string name="next_step_toast_tutor_busy" tools:ignore="Typos">Il Tutor sta ancora rispondendo. Riprova tra un momento.</string>
     <string name="next_step_toast_attempt_pending">Hai una risposta da completare.</string>
     <string name="next_step_toast_assessment_locked">La verifica non è ancora sbloccata.</string>
     <string name="next_step_toast_not_available">Questo modo non è ancora disponibile.</string>

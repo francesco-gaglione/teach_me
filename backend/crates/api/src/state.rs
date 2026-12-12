@@ -604,14 +604,6 @@ impl AppState {
             tutor_sessions.clone(),
             clock.clone(),
         ));
-        let step_starter = Arc::new(StepStarter::new(
-            next_step.clone(),
-            lessons.clone(),
-            topic_repo.clone(),
-            skill_repo.clone(),
-            tutor_sessions.clone(),
-            clock.clone(),
-        ));
         let highlights = Arc::new(HighlightService::new(lesson_repo.clone(), highlight_repo));
         let strokes = Arc::new(StrokeService::new(lesson_repo.clone(), stroke_repo));
         let attempts = Arc::new(
@@ -687,7 +679,7 @@ impl AppState {
         ));
         let chat = Arc::new(
             ChatService::new(
-                topic_repo,
+                topic_repo.clone(),
                 chat_repo,
                 mission_repo,
                 preference_repo,
@@ -705,6 +697,19 @@ impl AppState {
             .with_sessions(tutor_sessions.clone())
             .with_exam_tools(exam_tools)
             .with_documents(document_repo),
+        );
+        // The recheck's opening question goes through the chat, so the starter is
+        // built after it (and shares it only once it is complete).
+        let step_starter = Arc::new(
+            StepStarter::new(
+                next_step.clone(),
+                lessons.clone(),
+                topic_repo.clone(),
+                skill_repo.clone(),
+                tutor_sessions.clone(),
+                clock.clone(),
+            )
+            .with_chat(chat.clone()),
         );
         Self {
             clock,

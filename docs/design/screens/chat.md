@@ -542,7 +542,8 @@ Compact: same row, margins 16 dp. Font > 1.3x or no room: chip above, button bel
 
 | State | Strip | Slot at the end of the list (`SessionNotice`) | Composer |
 |---|---|---|---|
-| `active`, no message with this `session_id` yet | chip + Abandon | hint (14.4) | normal; placeholder «Scrivi per cominciare…» |
+| `active` exam session (`diagnostic`/`assessment`), no message with this `session_id` yet | chip + Abandon | hint (14.4) | normal; placeholder «Scrivi per cominciare…» |
+| `active` recheck session (`surprise` from a recheck), opening message present (streaming, completed or failed) | none (§14.1) | none: no hint, no placeholder; the opening message is a normal Tutor message (14.4) | as the turn: §6.3 during streaming, normal after; after a failed opening: §9.2 |
 | `active`, with messages | chip + Abandon | — | normal (§8, §6.3) |
 | `preparing`, job `queued`/`running` | chip «Preparo…» + Abandon | `StatusPanel progress`: title «Preparo la verifica finale», body «Ci vuole un momento. Potrai scrivere appena è pronta.» | **disabled**: field read-only, Send disabled, reason row (icon `clock`) «La verifica si sta preparando. Potrai scrivere appena è pronta.» No draft: there is nothing to answer yet |
 | `preparing`, job `failed` | chip «Preparo…» + Abandon | `StatusPanel danger` «Preparazione non riuscita», body «Non sono riuscito a preparare la verifica. Non hai perso niente: puoi riprovare o abbandonarla.» + `Button` secondary «Riprova» (icon `rotate-ccw`) | disabled, same reason row |
@@ -555,9 +556,9 @@ Compact: same row, margins 16 dp. Font > 1.3x or no room: chip above, button bel
 - **Riprova**: `POST /topics/{id}/jobs/{job_id}/retry` → `202`: the panel becomes progress again. «Riprova» retries that same id. `409 conflict`: silent refetch of jobs and of `GET .../current`, then render what they say. `409 llm_key_missing` / `502 llm_key_rejected` / `502 llm_credit_exhausted` (also as the failed job's `error.code`): the `LlmKeyNotice` of `../llm-key.md` in the same slot, instead of the danger panel; network error: Toast «Non sono riuscito a riprovare. Controlla la connessione.»
 - Preparing ends in 24 h at most (backend abandon): treat as 14.6.
 
-### 14.4 First turn: the person writes first
+### 14.4 First turn: exam sessions, the person writes first; recheck, the Tutor asks first
 
-The Tutor speaks only after the person's first message; the app sends nothing by itself. For an `active` exam session with no message of its `session_id`, the slot shows:
+**Exam sessions (diagnostic, assessment only).** The Tutor speaks only after the person's first message; the app sends nothing by itself. For an `active` exam session with no message of its `session_id`, the slot shows:
 
 ```
 Diagnosi:        title ui.title3  «Quando vuoi, cominciamo»
@@ -566,6 +567,12 @@ Verifica:        same title, body «Scrivi un messaggio, anche solo «Sono pront
 ```
 
 - Plain text on `bg`, `ink`, no panel, no suggestion chips (a ready-made reply is not needed, and a chip would invite a prepared answer). It disappears (100 ms) at the first message of the session, never returns.
+
+**Recheck session (started from the «Prossimo passo» card, `next-step.md` §3 row 4, §5).** The backend creates the session and the Tutor's **opening message** together (`201`): the person does not write first.
+- No hint, no slot, no strip, no placeholder text of its own: the screen is the plain chat of §2-§13 (no-cue rule, §14.1). The composer keeps its normal placeholder.
+- The opening message is an ordinary `TutorMessage` with no `user` message before it. On opening the tab it is already `streaming` (or just completed): §6.1 (typing placeholder before the first token), §6.2 (deltas), composer state of §6.3 during the turn (Send disabled, draft kept). The question is the Tutor's own words; the app adds nothing around it.
+- Resumed session (`200`) or a second tap: no new message, the existing conversation is shown as is.
+- Opening `failed`: the normal `ChatErrorPanel` with «Riprova» (§9.2), which retries that message (same id). No special copy. If the person writes instead of retrying, the Tutor still asks the recheck question first, then answers: the app does nothing different (the composer is enabled as in §9.2).
 - Focus as §9.1: physical keyboard focuses the composer on open; virtual keyboard is not opened.
 - The same text is the TalkBack hint: the composer's `stateDescription` stays empty; the slot is read in list order, just before the field.
 - Preparing to active: Polite announcement «La verifica è pronta. Scrivi per cominciare.» (once per session).

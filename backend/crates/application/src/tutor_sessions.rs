@@ -259,6 +259,25 @@ impl TutorSessionService {
         }
     }
 
+    /// Whether the session exists and is still open (no lazy idle abandon).
+    pub async fn is_open(&self, user: UserId, session: TutorSessionId) -> Result<bool, AppError> {
+        Ok(self
+            .sessions
+            .get_session(user, session)
+            .await?
+            .is_some_and(|s| s.is_open()))
+    }
+
+    /// An exam session of the topic that another step opened refuses a start
+    /// with `session_active`. Nothing is written besides the lazy idle abandon.
+    pub async fn ensure_no_exam_session(
+        &self,
+        user: UserId,
+        topic_id: TopicId,
+    ) -> Result<(), AppError> {
+        self.replaceable(user, topic_id).await.map(|_| ())
+    }
+
     /// `POST /topics/{id}/tutor-sessions/{session_id}/abandon`. A session of
     /// another topic or user is `NotFound`; one already closed is a conflict.
     pub async fn abandon(

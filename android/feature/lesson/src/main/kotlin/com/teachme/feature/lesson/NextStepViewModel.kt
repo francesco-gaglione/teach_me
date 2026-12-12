@@ -134,6 +134,9 @@ sealed interface NextStepEffect {
     /** `409 session_active`: "C'è già una conversazione in corso." with "Vai alla chat". */
     data object SessionActive : NextStepEffect
 
+    /** `409 conflict` on a chat recheck start: a Tutor reply is still streaming; "Il Tutor sta ancora rispondendo...". */
+    data object TutorBusy : NextStepEffect
+
     /** `409 attempt_pending`: "Hai una risposta da completare." */
     data object AttemptPending : NextStepEffect
 
@@ -292,7 +295,7 @@ class NextStepViewModel
             viewModelScope.launch {
                 when (val result = steps.start(topicId, step.kind, step.branchKey, via)) {
                     is ApiResult.Success -> onStarted(result.value)
-                    is ApiResult.Failure -> onRefused(result)
+                    is ApiResult.Failure -> onRefused(result, step, via)
                 }
             }
         }
@@ -306,7 +309,11 @@ class NextStepViewModel
             refresh()
         }
 
-        private fun onRefused(result: ApiResult.Failure) {
+        private fun onRefused(
+            result: ApiResult.Failure,
+            step: NextStep,
+            via: StepVia,
+        ) {
             val failure = result.failure
             val keyNotice = notices.of(result)
             val budgetReset = failure.budgetResetAt(clock.nowMs())
@@ -332,6 +339,10 @@ class NextStepViewModel
                 null ->
                     when {
                         // `409 conflict` (the step already has a lesson or a job) and `422`: a client that was out of date.
+                        // A chat recheck start has no lesson or job to resume: its `409 conflict` is a reply still streaming
+                        // (next-step.md section 5): nothing was created, the card stays.
+                        failure == ApiFailure.Conflict && step.kind == NextStepKind.Recheck && via == StepVia.Chat ->
+                            effectChannel.trySend(NextStepEffect.TutorBusy)
                         failure == ApiFailure.Conflict -> {
                             openResumeAfterLoad = true
                             refresh()

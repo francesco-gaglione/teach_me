@@ -180,6 +180,10 @@ pub trait ChatRepository: Send + Sync {
         user: &ChatMessage,
         assistant: &ChatMessage,
     ) -> Result<(), RepositoryError>;
+    /// Stores one message alone: the opening message of a session, which no
+    /// user message precedes. Same guarantees as `insert_turn`
+    /// ([`RepositoryError::Conflict`] when a message is already `streaming`).
+    async fn insert_message(&self, message: &ChatMessage) -> Result<(), RepositoryError>;
     async fn get(
         &self,
         topic_id: TopicId,

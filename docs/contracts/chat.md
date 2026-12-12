@@ -1,6 +1,7 @@
 # Contratto: Chat con il Tutor ed eventi SSE
 
-> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.14** (2026-12-11), v1.13 (2026-12-08), v1.12 (2026-12-06), v1.11 (2026-12-06), v1.10 (2026-12-06), v1.9 (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> Contratto condiviso tra backend e app. Proprietario: tech lead. Versione: **v1.15** (2026-12-12), v1.14 (2026-12-11), v1.13 (2026-12-08), v1.12 (2026-12-06), v1.11 (2026-12-06), v1.10 (2026-12-06), v1.9 (2026-12-06), v1.8.1 (2026-12-06), v1.8 (2026-12-06), v1.7 (2026-12-06), v1.6 (2026-12-05), v1.5 (2026-11-29), v1.4 (2026-11-29), v1.3 (2026-11-18).
+> **v1.15:** the opening turn of a recheck session: an `assistant` message with the new session's `session_id` and no `user` message before it, created with the session by `POST /topics/{id}/next-step/start` (`skills.md` §10, `201` only, never on `200`), generated and announced as a reply (§3); a failed opening message is retried like any failed last message, with the same id (§2); if the person writes instead, the Tutor still asks the recheck question first; retrying it when its session is no longer open (e.g. abandoned) answers `409 conflict` and writes nothing. Decided for #99.
 > **v1.14:** `POST /topics/{id}/next-step/start` resumes the same-step exam session (`skills.md` §10, check 7) and answers `200`, instead of refusing it with `409 session_active`; any other open exam session still refuses. Decided for #97: a second press on the recheck card was refused with `session_active` by the session the first press had opened (§6.1).
 > **v1.13:** a `preparing` final-assessment session abandoned while its `assessment_preparation` job is still active hands that job to the next final assessment start, which adopts it (no new job, the job activates the new session); `last_message_at` is set at activation, so the idle abandon counts from activation (decided for #55, §6.1).
 > **v1.12:** `TutorSession` gets `preparation_job_id`, the id of the session's `assessment_preparation` job, kept for the life of the session (§6.1); sending a chat message, or retrying a failed assistant message, while the Topic's open Tutor session is `preparing` answers `409 session_preparing` with no turn run and nothing changed (§2, `api-conventions.md` §7).
@@ -39,7 +40,7 @@
 
 | Campo | Tipo | Note |
 |---|---|---|
-| `session_id` | string \| `null` | (v1.4) The `TutorSession` (§6) the message belongs to. `null` when the message was sent while the Topic had no open Tutor session (messages before v1.4, or an app that does not open sessions); otherwise the id of the Topic's open session at that turn. |
+| `session_id` | string \| `null` | (v1.4) The `TutorSession` (§6) the message belongs to. `null` when the message was sent while the Topic had no open Tutor session (messages before v1.4, or an app that does not open sessions); otherwise the id of the Topic's open session at that turn. (v1.15) The opening message of a recheck session (§2, `skills.md` §10) carries the new session's id and has no `user` message before it. |
 | `role` | enum | `user` · `assistant`. (I messaggi di sistema e i tool call interni non sono esposti.) |
 | `status` | enum | `streaming` (risposta in generazione) · `complete` · `failed`. I messaggi `user` sono sempre `complete` |
 | `parts` | array | Contenuto ordinato. In v1 c'è solo `{"type": "text", "text": ...}`; si aggiungono parti native (es. `mission_proposal`; dalla v1.3 `lesson_request`, `lessons.md` §12; dalla v1.2 il suo snapshot della mission può avere `starting_point`, assente nei messaggi più vecchi: `mission.md` §8). L'app **ignora le parti di tipo sconosciuto** (le salta, non crasha). Un messaggio `streaming` contiene il testo accumulato fino a quel momento |
@@ -89,6 +90,7 @@ POST /topics/{id}/messages
 ### Riprova
 
 - Si può ritentare solo un messaggio `assistant` in stato `failed` **ed è l'ultimo del Topic**; altrimenti `409 conflict`. Il backend azzera `parts` ed `error`, lo rimette in `streaming` e rigenera la risposta allo stesso contesto (il messaggio mantiene lo stesso `id`) ed emette `message_created` con quel messaggio: **il client applica `message_created` come upsert per `id`** (sostituisce un messaggio esistente con lo stesso id).
+- (v1.15) Il messaggio di apertura di una sessione di recheck è un `assistant` senza `user` prima: si riprova come ogni messaggio `failed` ultimo del Topic, con lo stesso `id`. Se la persona scrive invece di riprovarlo, il Tutor chiede comunque per prima la domanda di ripasso. Il retry di questo messaggio quando la sessione Tutor non è più aperta (per esempio abbandonata) risponde `409 conflict` (il caso «messaggio non riprovabile») e non scrive nulla.
 - Se il backend si riavvia durante uno streaming, all'avvio i messaggi rimasti `streaming` diventano `failed` con `code: "internal"` (si possono ritentare).
 
 ## 3. Eventi della chat
@@ -110,6 +112,7 @@ Regole:
 - Ordine garantito per Topic: `message_created` → zero o più `message_delta` → `message_completed` o `message_failed`.
 - I `message_delta` di un messaggio arrivano nell'ordine di generazione; il client li applica in ordine di `id` dell'evento.
 - Dopo `message_completed`/`message_failed` non arrivano altri delta per quel messaggio.
+- (v1.15) Il messaggio di apertura di un recheck (`skills.md` §10) segue lo stesso ordine di eventi, senza un `message_created` di messaggio `user` prima.
 - L'app ignora eventi di tipo sconosciuto.
 
 ## 4. Stream SSE
@@ -128,7 +131,7 @@ Regole:
 
 Non fa parte del contratto HTTP, ma fissa l'intento: il Tutor riceve dal Context Assembler il prompt di sistema del ruolo, i dati del Topic (titolo, stato) e la cronologia della chat (troncata ai messaggi più recenti entro un budget di token). I messaggi `failed` e l'assistant in `streaming` non entrano nella cronologia inviata al modello (dettagli in `backend/prompts/llm-port.md` §10, decisioni in `docs/adr/0004-llm-provider-port.md`).
 
-Il testo del Tutor usa il sottoinsieme di markdown definito in `docs/design/screens/chat.md` (paragrafi, grassetto, corsivo, codice inline e a blocchi, elenchi fino a 2 livelli, link `https`); il backend lo inoltra così com'è, l'app lo rende. Il testo dell'utente è letterale.
+Il testo del Tutor usa il sottoinsieme di markdown definito in `docs/design/screens/chat.md` (paragrafi, grassetto, corsivo, codice inline e a blocchi, elenchi fino a 2 livelli, link `https`); il backend lo inoltra così com'è, l'app lo rende. Il testo dell'utente è letterale. (v1.15) Per il messaggio di apertura di un recheck il modello riceve prima un turno utente sintetico («kickoff»), mai salvato né mostrato, il cui testo sta in `backend/prompts/tutor/opening.md`.
 
 ## 6. Tutor sessions, modes and tools (v1.4)
 
@@ -170,6 +173,7 @@ End of a session:
 - Abandoning does not cancel the evidence already recorded.
 - An abandoned diagnosis does not apply the placement: the next step stays the same.
 - An abandoned assessment is not passed, but does not start the cooldown if it had no wrong answers.
+- (v1.15) A recheck session whose opening message cannot be stored is abandoned with no recheck outcome, as `skills.md` §10 says.
 - (decided for #40, v1.9) Result of a chat assessment (`mode` `assessment`, `assessment_kind` `branch` or `final`): as the assessment lessons (`skills.md` §7.8, `lessons.md` v1.14). When the session finishes, every slot still `open` (asked, left unanswered by the learner) is recorded as failed: it is not graded, it is not counted in `pending_count`, its skill goes into `failed_skill_keys` (`skills.md` §7.8), and it creates no `fail` evidence row. Only the first graded attempt of each slot counts. `result.passed = false` if any slot is failed (unanswered at the end, or graded other than `correct`; for `integrated`, also with a rubric point missing). (decided for #40 (v1.11)) `passed` stays `null` only while no slot is failed and `pending_count > 0`; a failed slot makes it `false` even while other slots are `pending`. Otherwise `passed` is `true` once every slot is graded `correct` (for `integrated`, also with all rubric points met). `pending_count` counts the slots in `pending` (answered, waiting for the Grader); a `pending` slot is not failed by the finish, so a Grader outage or a slow grade does not fail the learner. The result shape stays `{passed, level_changes, pending_count}`. A failed assessment starts the cooldown of `skills.md` §7.8 from `finished_at`.
 
 ### 6.2 Slots (internal, not exposed)

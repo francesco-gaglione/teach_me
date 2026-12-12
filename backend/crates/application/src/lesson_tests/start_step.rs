@@ -1426,3 +1426,250 @@ async fn check_3_does_not_apply_to_a_lesson_start_in_socratic_mode() {
     assert_eq!(s.jobs_of_generation(), 0);
     assert_eq!(s.stored_sessions().len(), 0);
 }
+
+// ------------------------------------------------ the opening turn of a recheck
+
+/// Skills.md §10: a recheck session opens with the Tutor's own turn.
+mod recheck_opening {
+    use super::*;
+    use domain::llm::{MessageRole as R, Part};
+    use domain::{ChatMessage, ChatRepository, MessageId, MessageStatus};
+
+    async fn start_with_chat(scripts: Vec<Vec<Step>>) -> Start {
+        let mut s = start_with(scripts).await;
+        let chat = chat_with(&s, crate::fakes::owner_keys());
+        s.starter = s.starter.with_chat(chat);
+        s
+    }
+
+    /// A chat over the fixture's storage and fake model, with these keys.
+    fn chat_with(s: &Start, keys: Arc<crate::LlmKeys>) -> Arc<crate::ChatService> {
+        let f = &s.env.f;
+        Arc::new(crate::ChatService::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.llm.clone(),
+            crate::TutorPrompts::embedded(),
+            f.clock.clone(),
+            Arc::new(SeqIds::default()),
+            keys,
+            crate::ChatSettings::default(),
+        ))
+    }
+
+    impl Start {
+        fn messages(&self) -> Vec<ChatMessage> {
+            self.env.f.repo.0.lock().unwrap().messages.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_created_recheck_stores_one_assistant_message_of_the_session() {
+        let s = start_with_chat(vec![vec![Step::Delta("Una domanda.")]]).await;
+        s.due_recheck().await;
+        let StartOutcome::Chat(session) = s.go(recheck_chat()).await.unwrap() else {
+            panic!("a chat start must answer with a session");
+        };
+        // Stored before `start` returned.
+        let messages = s.messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, domain::MessageRole::Assistant);
+        assert_eq!(messages[0].session_id, Some(session.id));
+        s.env
+            .f
+            .wait_status(messages[0].id, MessageStatus::Complete)
+            .await;
+        // The model was asked with the kickoff as its only (last) user turn.
+        let requests = s.env.f.requests();
+        let last = requests[0].messages.last().unwrap();
+        assert_eq!(last.role, R::User);
+        let Part::Text(text) = &last.parts[0] else {
+            panic!("text kickoff");
+        };
+        assert_eq!(text, crate::TutorPrompts::embedded().opening.trim());
+        assert_eq!(s.last_via(), Some(CheckVia::Chat));
+    }
+
+    #[tokio::test]
+    async fn a_resume_and_a_second_press_write_no_message() {
+        let s = start_with_chat(vec![vec![Step::Delta("Una domanda.")]]).await;
+        s.due_recheck().await;
+        let StartOutcome::Chat(session) = s.go(recheck_chat()).await.unwrap() else {
+            panic!("a chat start must answer with a session");
+        };
+        s.env
+            .f
+            .wait_status(s.messages()[0].id, MessageStatus::Complete)
+            .await;
+        let StartOutcome::ChatResumed(again) = s.go(recheck_chat()).await.unwrap() else {
+            panic!("the same press resumes");
+        };
+        assert_eq!(again.id, session.id);
+        assert_eq!(s.messages().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_a_key_nothing_is_written() {
+        let s = start_with_chat(vec![]).await;
+        let no_key = chat_with(
+            &s,
+            Arc::new(crate::LlmKeys::new(
+                crate::fakes::MemUsers::with_owner(),
+                Arc::new(crate::fakes::FakeCipher),
+            )),
+        );
+        let mut s = s;
+        s.starter = s.starter.with_chat(no_key);
+        s.due_recheck().await;
+        assert!(matches!(
+            s.refusal(recheck_chat()).await,
+            AppError::LlmKeyMissing
+        ));
+        assert!(s.stored_sessions().is_empty());
+        assert!(s.messages().is_empty());
+        assert_eq!(s.last_via(), None);
+    }
+
+    #[tokio::test]
+    async fn an_active_turn_refuses_the_start_and_writes_nothing() {
+        let s = start_with_chat(vec![]).await;
+        s.due_recheck().await;
+        let at = domain::Clock::now(s.env.f.clock.as_ref());
+        let user = ChatMessage::user(
+            MessageId::new(Uuid::from_u128(0xb1)),
+            s.env.f.topic,
+            domain::MessageText::parse("ciao").unwrap(),
+            at,
+        );
+        let streaming = ChatMessage::assistant_streaming(
+            MessageId::new(Uuid::from_u128(0xb2)),
+            s.env.f.topic,
+            at,
+        );
+        s.env.f.repo.insert_turn(&user, &streaming).await.unwrap();
+        assert!(is_conflict(
+            &s.refusal(recheck_chat()).await,
+            ConflictReason::TurnInProgress
+        ));
+        assert!(s.stored_sessions().is_empty());
+        assert_eq!(s.messages().len(), 2);
+        assert_eq!(s.last_via(), None);
+    }
+
+    #[tokio::test]
+    async fn another_open_exam_session_is_session_active_before_the_key_check() {
+        let s = start_with(vec![]).await;
+        let no_key = chat_with(
+            &s,
+            Arc::new(crate::LlmKeys::new(
+                crate::fakes::MemUsers::with_owner(),
+                Arc::new(crate::fakes::FakeCipher),
+            )),
+        );
+        let mut s = s;
+        s.starter = s.starter.with_chat(no_key);
+        s.set_branch(BranchStatus::NotStarted).await;
+        s.go(diagnostic_chat()).await.unwrap();
+        s.due_recheck().await;
+        assert!(is_conflict(
+            &s.refusal(recheck_chat()).await,
+            ConflictReason::SessionActive
+        ));
+        assert_eq!(s.stored_sessions().len(), 1);
+    }
+
+    /// An unanswered message of the person (its reply failed) is not dropped:
+    /// it shares the one user turn with the kickoff, and surprise.md tells the
+    /// Tutor to postpone it and ask the question.
+    #[tokio::test]
+    async fn an_unanswered_message_merges_with_the_kickoff_into_one_user_turn() {
+        let s = start_with_chat(vec![vec![Step::Delta("Una domanda.")]]).await;
+        s.due_recheck().await;
+        let at = domain::Clock::now(s.env.f.clock.as_ref());
+        let user = ChatMessage::user(
+            MessageId::new(Uuid::from_u128(0xc1)),
+            s.env.f.topic,
+            domain::MessageText::parse("ciao").unwrap(),
+            at,
+        );
+        let mut failed = ChatMessage::assistant_streaming(
+            MessageId::new(Uuid::from_u128(0xc2)),
+            s.env.f.topic,
+            at,
+        );
+        s.env.f.repo.insert_turn(&user, &failed).await.unwrap();
+        failed
+            .fail(
+                domain::MessageError::from_code(
+                    domain::ChatErrorCode::Internal,
+                    domain::ContentLanguage::default(),
+                ),
+                at,
+            )
+            .unwrap();
+        s.env.f.repo.save(&failed).await.unwrap();
+        // Later, as in production: messages of one millisecond would tie on
+        // `created_at` and fall back to the (random) id order.
+        s.env.f.clock.set(at + time::Duration::seconds(10));
+        s.go(recheck_chat()).await.unwrap();
+        let opener = s.messages().pop().unwrap();
+        s.env
+            .f
+            .wait_status(opener.id, MessageStatus::Complete)
+            .await;
+        let requests = s.env.f.requests();
+        let users: Vec<_> = requests[0]
+            .messages
+            .iter()
+            .filter(|m| m.role == R::User)
+            .collect();
+        assert_eq!(users.len(), 1, "one merged user turn");
+        let texts: Vec<_> = users[0]
+            .parts
+            .iter()
+            .map(|p| match p {
+                Part::Text(t) => t.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let all = texts.join("\n");
+        assert!(all.contains("ciao"), "{all}");
+        assert!(
+            all.contains(crate::TutorPrompts::embedded().opening.trim()),
+            "{all}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_opener_abandons_the_new_session_without_an_outcome() {
+        let s = start_with_chat(vec![]).await;
+        s.due_recheck().await;
+        s.env.f.repo.0.lock().unwrap().fail_message_inserts = 1;
+        assert!(matches!(
+            s.refusal(recheck_chat()).await,
+            AppError::Storage(_)
+        ));
+        let sessions = s.stored_sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, domain::TutorSessionStatus::Abandoned);
+        assert_eq!(sessions[0].result, None);
+        assert!(s.messages().is_empty());
+        assert!(
+            s.stored_slots()
+                .iter()
+                .all(|slot| slot.status == domain::SlotStatus::Void)
+        );
+        assert_eq!(s.last_via(), None);
+    }
+
+    #[tokio::test]
+    async fn a_diagnostic_start_writes_no_message_and_needs_no_key() {
+        let s = start_with_chat(vec![]).await;
+        s.set_branch(BranchStatus::NotStarted).await;
+        s.go(diagnostic_chat()).await.unwrap();
+        assert!(s.messages().is_empty());
+    }
+}

@@ -6,6 +6,7 @@ import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AppClock
 import com.teachme.core.model.AssessmentKind
 import com.teachme.core.model.ChatEvent
+import com.teachme.core.model.ChatMessageStatus
 import com.teachme.core.model.ChatRole
 import com.teachme.core.model.ChatStreamSignal
 import com.teachme.core.model.JobStatus
@@ -35,6 +36,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TutorSessionViewModelTest {
@@ -399,6 +401,50 @@ class TutorSessionViewModelTest {
             advanceUntilIdle()
             assertNull(vm.state.value.exam)
             assertEquals(ChatEffect.ExamEnded(ExamKind.Diagnosis, ExamEndReason.Finished), vm.drain().single())
+            vm.onStop()
+        }
+
+    @Test
+    fun `a recheck session opens with a Tutor message and no user message before it`() =
+        runTest {
+            val opening =
+                msg("a1", status = ChatMessageStatus.Streaming, text = null, second = 1)
+                    .copy(sessionId = "x")
+            repo.list = { ApiResult.Success(page(listOf(opening))) }
+            val vm = entered(session("x", TutorSessionMode.Surprise))
+            vm.onStart()
+            advanceUntilIdle()
+            // No exam hint or slot, the streaming opening message holds the composer like any reply (chat.md 14.3).
+            assertNull(vm.state.value.exam)
+            assertTrue(vm.state.value.turnInProgress)
+            assertFalse(vm.state.value.canSend)
+            // The opening fails: it is the last message, so it is retryable, and the retry keeps its id.
+            repo.push(ChatStreamSignal.Opened)
+            repo.push(
+                ChatStreamSignal.Event(
+                    1,
+                    ChatEvent.MessageFailed(
+                        opening.copy(status = ChatMessageStatus.Failed, updatedAt = Instant.ofEpochSecond(5)),
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals("a1", vm.state.value.retryableMessageId)
+            assertTrue(
+                vm.state.value.canSend
+                    .not() ||
+                    vm.state.value.messages
+                        .none { it.role == ChatRole.User },
+            )
+            repo.retry = { ApiResult.Success(opening.copy(updatedAt = Instant.ofEpochSecond(9))) }
+            vm.retry("a1")
+            advanceUntilIdle()
+            assertEquals(
+                listOf("a1"),
+                vm.state.value.messages
+                    .map { it.id },
+            )
+            assertTrue(vm.state.value.turnInProgress)
             vm.onStop()
         }
 
