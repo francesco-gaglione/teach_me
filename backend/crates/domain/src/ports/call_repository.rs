@@ -16,7 +16,8 @@ pub trait CallRepository: Send + Sync {
     /// is taken.
     async fn create(&self, call: &Call) -> Result<(), RepositoryError>;
     async fn get(&self, user: UserId, id: CallId) -> Result<Option<Call>, RepositoryError>;
-    /// Closes an open call. Returns `true` when this call closed it and
+    /// Closes an open call. A `None` `conversation_id` keeps the stored one.
+    /// Returns `true` when this call closed it and
     /// `false` when it was already closed (nothing is changed then), so a
     /// repeated end never counts the minutes twice.
     /// [`RepositoryError::NotFound`] when the call is not the user's.
@@ -28,6 +29,13 @@ pub trait CallRepository: Send + Sync {
         conversation_id: Option<&str>,
         duration_seconds: u32,
     ) -> Result<bool, RepositoryError>;
+    /// Open calls that started at or before `cutoff`, of every user: the
+    /// periodic closing of calls nobody ended (`calls.md` §4.3). The only
+    /// method not scoped to a user.
+    async fn open_started_before(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> Result<Vec<Call>, RepositoryError>;
     /// Seconds of the user's closed calls that started in the UTC calendar
     /// month of `now` (the caller reads it from the `Clock`). Open calls count
     /// 0. See [`crate::minutes_from_seconds`] for the minutes.
