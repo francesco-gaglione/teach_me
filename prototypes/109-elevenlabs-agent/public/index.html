@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>#109 ElevenLabs agent prototype</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  fieldset { margin-bottom: 1rem; }
+  textarea { width: 100%; height: 7rem; }
+  #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; background: #f4f4f4; padding: .5rem; height: 22rem; overflow: auto; }
+  #tool { display: none; border: 2px solid #c60; padding: .5rem; margin: 1rem 0; }
+  .stat { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Voice call prototype (#109)</h1>
+<p>The page gets a signed URL or a conversation token from <code>/session</code>; the API key stays on the server.</p>
+
+<fieldset>
+  <label>Language <select id="lang"><option value="it">Italiano</option><option value="en">English</option></select></label>
+  <label>Connection <select id="conn"><option value="webrtc">WebRTC (token)</option><option value="websocket">WebSocket (signed URL)</option></select></label>
+  <label>LLM <input id="llm" value="claude-haiku-4-5" size="18"></label>
+  <label>Tool for the exercise
+    <select id="toolName">
+      <option value="start_exercise_wait">start_exercise_wait (waits, no limit)</option>
+      <option value="start_exercise_capped">start_exercise_capped (waits, 120 s)</option>
+      <option value="start_exercise_now">start_exercise_now (returns at once)</option>
+    </select></label>
+  <label>Auto-answer the waiting tool after <input id="autoSecs" type="number" value="0" style="width:5em"> s (0 = by hand)</label>
+  <p><label>System prompt (override)<textarea id="prompt"></textarea></label></p>
+  <button id="start">Start call</button> <button id="stop" disabled>End call</button>
+</fieldset>
+
+<div id="tool">
+  <div>Tool call <b id="toolCall"></b>, waiting for <b id="toolElapsed">0</b> s</div>
+  <label>Outcome <input id="outcome" value="correct: the learner chose B (mitochondria)" size="50"></label>
+  <button id="sendResult">Return as tool result</button>
+  <button id="sendCtx">Send as contextual update</button>
+  <button id="sendUser">Send as user message</button>
+</div>
+
+<p>Reply latency (end of your speech &rarr; agent starts speaking): <span class="stat" id="lat">-</span>
+&nbsp; Barge-in (your voice &rarr; agent stops): <span class="stat" id="barge">-</span></p>
+<div id="log"></div>
+
+<script type="module">
+import { Conversation } from 'https://esm.sh/@elevenlabs/client@1.43.0';
+
+const $ = (id) => document.getElementById(id);
+const PROMPTS = {
+  it: "Sei un insegnante di biologia in una chiamata vocale. Parla in italiano, frasi brevi. Spiega la cellula a piccoli passi e fai domande. Quando l'allievo dice che è pronto per l'esercizio, chiama lo strumento TOOL con block_id \"ex1\" e non dire altro finché non arriva l'esito. Quando arriva un messaggio che inizia con [exercise_result], commenta l'esito in una frase e riprendi la spiegazione.",
+  en: "You are a biology teacher on a voice call. Speak English, short sentences. Explain the cell step by step and ask questions. When the learner says they are ready for the exercise, call the tool TOOL with block_id \"ex1\" and say nothing else until the outcome arrives. When a message starting with [exercise_result] arrives, comment on the outcome in one sentence and resume the explanation.",
+};
+const FIRST = { it: 'Ciao! Oggi parliamo della cellula. Sei pronto?', en: 'Hi! Today we talk about the cell. Ready?' };
+const fillPrompt = () => { $('prompt').value = PROMPTS[$('lang').value].replaceAll('TOOL', $('toolName').value); };
+$('lang').onchange = fillPrompt; $('toolName').onchange = fillPrompt; fillPrompt();
+
+const t0 = performance.now();
+const ts = () => ((performance.now() - t0) / 1000).toFixed(2).padStart(8);
+const log = (...a) => { $('log').textContent += ts() + '  ' + a.join(' ') + '\n'; $('log').scrollTop = 1e9; };
+
+let conv = null, mode = 'listening', lastVoice = 0, voiceOnset = 0, pending = null, timer = null, autoTimer = null;
+const lats = [], barges = [];
+const stat = (xs) => xs.length ? `median ${median(xs)} ms, min ${Math.min(...xs)}, max ${Math.max(...xs)}, n=${xs.length}` : '-';
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+function waitingTool(name, params) {
+  return new Promise((resolve) => {
+    const started = performance.now();
+    pending = { name, resolve, started };
+    $('tool').style.display = 'block'; $('toolCall').textContent = name + ' ' + JSON.stringify(params);
+    timer = setInterval(() => { $('toolElapsed').textContent = ((performance.now() - started) / 1000).toFixed(0); }, 500);
+    const auto = Number($('autoSecs').value);
+    if (auto > 0) autoTimer = setTimeout(() => finishTool(), auto * 1000);
+  });
+}
+function finishTool() {
+  if (!pending) return;
+  const secs = ((performance.now() - pending.started) / 1000).toFixed(1);
+  log('TOOL RESULT after', secs, 's');
+  pending.resolve(JSON.stringify({ block_id: 'ex1', outcome: $('outcome').value }));
+  pending = null; clearInterval(timer); clearTimeout(autoTimer); $('tool').style.display = 'none';
+}
+const resultText = () => '[exercise_result] block ex1: ' + $('outcome').value;
+
+$('sendResult').onclick = finishTool;
+// With a waiting tool still pending, the outcome goes back as its result instead.
+$('sendCtx').onclick = () => { if (pending) return finishTool(); conv?.sendContextualUpdate(resultText()); log('CONTEXTUAL UPDATE sent'); $('tool').style.display = 'none'; };
+$('sendUser').onclick = () => { if (pending) return finishTool(); conv?.sendUserMessage(resultText()); log('USER MESSAGE sent'); $('tool').style.display = 'none'; };
+
+$('start').onclick = async () => {
+  const lang = $('lang').value;
+  const kind = $('conn').value;
+  const session = await (await fetch('/session?kind=' + kind)).json();
+  log('session', kind, 'credential received (no API key in it)');
+  const clientTools = {
+    start_exercise_wait: (p) => waitingTool('start_exercise_wait', p),
+    start_exercise_capped: (p) => waitingTool('start_exercise_capped', p),
+    start_exercise_now: (p) => {
+      log('TOOL start_exercise_now', JSON.stringify(p), '-> returned at once');
+      $('tool').style.display = 'block'; $('toolCall').textContent = 'start_exercise_now (already returned)';
+      return 'The exercise is on screen. Stay silent: the outcome arrives as a message starting with [exercise_result].';
+    },
+  };
+  conv = await Conversation.startSession({
+    ...(kind === 'webrtc' ? { conversationToken: session.conversationToken, connectionType: 'webrtc' }
+                          : { signedUrl: session.signedUrl, connectionType: 'websocket' }),
+    overrides: {
+      agent: { prompt: { prompt: $('prompt').value, llm: $('llm').value }, firstMessage: FIRST[lang], language: lang },
+    },
+    clientTools,
+    onConnect: ({ conversationId }) => log('connected, conversation', conversationId),
+    onDisconnect: (d) => { log('DISCONNECT', JSON.stringify(d)); $('start').disabled = false; $('stop').disabled = true; },
+    onError: (m, ctx) => log('ERROR', m, JSON.stringify(ctx ?? '')),
+    onMessage: ({ source, message }) => log(source === 'user' ? 'USER ' : 'AGENT', message),
+    onVadScore: ({ vadScore }) => {
+      const now = performance.now();
+      if (vadScore > 0.6) { if (now - lastVoice > 400) voiceOnset = now; lastVoice = now; }
+    },
+    onModeChange: ({ mode: m }) => {
+      const now = performance.now();
+      if (m === 'speaking' && mode !== 'speaking' && lastVoice && now - lastVoice < 8000) {
+        const ms = Math.round(now - lastVoice); lats.push(ms); $('lat').textContent = stat(lats);
+        log('mode speaking, latency', ms, 'ms');
+      } else if (m === 'listening' && mode === 'speaking' && now - lastVoice < 1500) {
+        const ms = Math.round(now - voiceOnset); barges.push(ms); $('barge').textContent = stat(barges);
+        log('mode listening while you speak: barge-in after', ms, 'ms');
+      } else log('mode', m);
+      mode = m;
+    },
+    onInterruption: () => log('INTERRUPTION event'),
+  });
+  $('start').disabled = true; $('stop').disabled = false;
+};
+$('stop').onclick = () => conv?.endSession();
+</script>
+</body>
+</html>
