@@ -1886,13 +1886,13 @@ fn a_dry_run_with_batch_estimates_half_for_the_single_shot_suites_only() {
 async fn the_teacher_suite_loads_is_listed_and_plays_its_tool_loop() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
     let mut suites = evals::suite::load(&dir, &["teacher/calls".into()]).unwrap();
-    assert_eq!(suites[0].cases.len(), 24);
+    assert_eq!(suites[0].cases.len(), 25);
     let table = dry_run(&suites, &models(), &options(None));
     assert!(table.contains("opening_first_block") && table.contains("it_result_wrong_leak"));
     assert!(table.contains("Estimated total"));
     assert_eq!(
         evals::roles::prompt_version(evals::suite::Role::Teacher),
-        "teacher-v1"
+        "teacher-v6"
     );
 
     suites[0].cases.retain(|c| c.id == "opening_first_block");

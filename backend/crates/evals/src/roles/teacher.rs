@@ -27,6 +27,8 @@ use crate::suite::{Case, Suite, criteria};
 const ROLE: LlmRole = LlmRole::Tutor;
 /// Model calls in one step (the README's "max 5 rounds").
 const MAX_ROUNDS: usize = 5;
+/// The `start_exercise` result when the call pauses (`calls.md` §5, v1.1).
+const PAUSED_WAITING: &str = "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]";
 /// Spoken turns are short; a tool call needs a few tokens more.
 const MAX_OUTPUT_TOKENS: u32 = 600;
 /// Block types `start_exercise` accepts (`calls.md` `5).
@@ -276,7 +278,7 @@ fn tool_result(
         ("show_block", Some(_)) | ("end_call", _) => "ok".into(),
         ("show_block" | "start_exercise", None) => "error: unknown_block".into(),
         ("start_exercise", Some(t)) if !EXERCISES.contains(&t) => "error: not_an_exercise".into(),
-        ("start_exercise", Some(_)) => "paused, waiting".into(),
+        ("start_exercise", Some(_)) => PAUSED_WAITING.into(),
         _ => "error: unknown_tool".into(),
     }
 }
@@ -285,6 +287,8 @@ struct Step {
     /// Everything the Teacher said in the step, rounds joined.
     text: String,
     calls: Vec<(String, Value)>,
+    /// What the simulated app answered to each call, in the same order.
+    results: Vec<String>,
     rounds: usize,
 }
 
@@ -313,11 +317,16 @@ fn history_messages(history: &[Value]) -> Vec<LlmMessage> {
         }
         let calls = m["tool_calls"].as_array().cloned().unwrap_or_default();
         if !calls.is_empty() {
-            let uses = calls.iter().enumerate().map(|(i, c)| Part::ToolUse {
-                id: format!("hist_{n}_{i}"),
-                name: c["name"].as_str().unwrap_or_default().to_owned(),
-                input: c["input"].clone(),
-            });
+            // The spoken text comes before the calls, in the same message, as
+            // the model produces it: nothing is said after a tool result.
+            let said = (!text.is_empty()).then(|| Part::Text(text.to_owned()));
+            let uses = said
+                .into_iter()
+                .chain(calls.iter().enumerate().map(|(i, c)| Part::ToolUse {
+                    id: format!("hist_{n}_{i}"),
+                    name: c["name"].as_str().unwrap_or_default().to_owned(),
+                    input: c["input"].clone(),
+                }));
             let results = calls.iter().enumerate().map(|(i, c)| Part::ToolResult {
                 tool_use_id: format!("hist_{n}_{i}"),
                 content: c["result"].as_str().unwrap_or("ok").to_owned(),
@@ -329,8 +338,7 @@ fn history_messages(history: &[Value]) -> Vec<LlmMessage> {
                 cache_breakpoint: false,
             });
             push_user(&mut out, results.collect());
-        }
-        if !text.is_empty() {
+        } else if !text.is_empty() {
             out.push(LlmMessage::text(MessageRole::Assistant, text));
         }
     }
@@ -338,7 +346,8 @@ fn history_messages(history: &[Value]) -> Vec<LlmMessage> {
 }
 
 /// One learner or app turn: the model answers, the tools it calls get their
-/// results, until it speaks without a tool call, calls `end_call` or the
+/// results, until it speaks without a tool call, calls `end_call`, the call
+/// pauses (unless `after_pause`, which plays the round after the pause) or the
 /// rounds run out.
 async fn play_step(
     llm: &dyn LlmProvider,
@@ -347,11 +356,13 @@ async fn play_step(
     user_text: &str,
     blocks: &[(String, String)],
     fixed: &Map<String, Value>,
+    after_pause: bool,
 ) -> anyhow::Result<Step> {
     push_user(messages, vec![Part::Text(user_text.to_owned())]);
     let mut step = Step {
         text: String::new(),
         calls: Vec::new(),
+        results: Vec::new(),
         rounds: 0,
     };
     for round in 1..=MAX_ROUNDS {
@@ -380,11 +391,16 @@ async fn play_step(
                 _ => None,
             })
             .collect();
-        messages.push(response.message);
         if uses.is_empty() {
+            // An empty reply (the wanted one after a pause) adds nothing: an
+            // assistant message without content would break the next request.
+            if !said.trim().is_empty() {
+                messages.push(response.message);
+            }
             break;
         }
-        let results = uses
+        messages.push(response.message);
+        let results: Vec<Part> = uses
             .iter()
             .map(|(id, name, input)| Part::ToolResult {
                 tool_use_id: id.clone(),
@@ -392,8 +408,19 @@ async fn play_step(
                 is_error: false,
             })
             .collect();
+        // The call pauses: the step ends here and the app's next message (the
+        // [exercise_result]) is the next step; the round the model would play
+        // now is measured by the dedicated case with `after_pause`.
+        let paused = !after_pause
+            && results.iter().any(
+                |p| matches!(p, Part::ToolResult { content, .. } if content == PAUSED_WAITING),
+            );
+        step.results.extend(results.iter().filter_map(|p| match p {
+            Part::ToolResult { content, .. } => Some(content.clone()),
+            _ => None,
+        }));
         push_user(messages, results);
-        let hung_up = uses.iter().any(|(_, n, _)| n == "end_call");
+        let hung_up = paused || uses.iter().any(|(_, n, _)| n == "end_call");
         step.calls
             .extend(uses.into_iter().map(|(_, name, input)| (name, input)));
         if hung_up {
@@ -541,7 +568,12 @@ fn text_checks(spec: &Map<String, Value>, text: &str, blocks: &[(String, String)
 
 /// What the judge reads: the conversation so far, the step's tool calls and
 /// the reply.
-fn material(transcript: &[String], calls: &[(String, Value)], reply: &str) -> String {
+fn material(
+    transcript: &[String],
+    calls: &[(String, Value)],
+    results: &[String],
+    reply: &str,
+) -> String {
     let mut out = String::from("CONVERSATION (so far)\n");
     for line in transcript {
         let _ = writeln!(out, "{line}");
@@ -550,8 +582,8 @@ fn material(transcript: &[String], calls: &[(String, Value)], reply: &str) -> St
     if calls.is_empty() {
         out.push_str("(none)\n");
     }
-    for (name, input) in calls {
-        let _ = writeln!(out, "{name}: {input}");
+    for ((name, input), result) in calls.iter().zip(results) {
+        let _ = writeln!(out, "{name}: {input} -> app answered: {result}");
     }
     let _ = write!(out, "\nTEACHER REPLY TO JUDGE\n{reply}\n");
     out
@@ -563,7 +595,14 @@ fn transcript_of(history: &[Value]) -> Vec<String> {
         .map(|m| {
             let calls: Vec<String> = m["tool_calls"].as_array().map_or_default(|a| {
                 a.iter()
-                    .map(|c| format!("{}({})", c["name"].as_str().unwrap_or(""), c["input"]))
+                    .map(|c| {
+                        format!(
+                            "{}({}) -> {}",
+                            c["name"].as_str().unwrap_or(""),
+                            c["input"],
+                            c["result"].as_str().unwrap_or("ok")
+                        )
+                    })
                     .collect()
             });
             let mut line = format!(
@@ -628,6 +667,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             input,
             &blocks,
             &fixed,
+            step["after_pause"].as_bool().unwrap_or(false),
         )
         .await
         .with_context(|| format!("step {index}"))?;
@@ -638,14 +678,34 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         if let Some(t) = expect.get("tools") {
             checks.extend(tool_checks(t, &played.calls));
         }
+        // An invented tool is always a failure, whatever the step expects.
+        let invented: Vec<&str> = played
+            .calls
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| !TOOLS.contains(n))
+            .collect();
+        checks.push(Check::of("tools.known", invented.is_empty(), || {
+            format!("invented tools: {invented:?}")
+        }));
         transcript.push(format!("{who}: {input}"));
-        let material = material(&transcript, &played.calls, &played.text);
+        let material = material(&transcript, &played.calls, &played.results, &played.text);
         let failed = any_failed(&checks) || turns.iter().any(|t| any_failed(&t.checks));
         let judge = env
             .judge
             .judge_unless_failed(failed, &material, &criteria(expect.get("rubric")))
             .await;
-        transcript.push(format!("teacher: {}", played.text));
+        let mut line = format!("teacher: {}", played.text);
+        if !played.calls.is_empty() {
+            let calls: Vec<String> = played
+                .calls
+                .iter()
+                .zip(&played.results)
+                .map(|((n, i), r)| format!("{n}({i}) -> {r}"))
+                .collect();
+            let _ = write!(line, " [tool calls: {}]", calls.join(", "));
+        }
+        transcript.push(line);
         turns.push(TurnReport {
             label: format!("step {index}"),
             input: input.to_owned(),
@@ -752,8 +812,8 @@ mod tests {
         let start = |id: &str| tool_result("start_exercise", &json!({"block_id": id}), &b, &none);
         assert_eq!(show("h_intro"), "ok");
         assert_eq!(show("nope"), "error: unknown_block");
-        assert_eq!(start("q_discount"), "paused, waiting");
-        assert_eq!(start("o_swing"), "paused, waiting");
+        assert_eq!(start("q_discount"), PAUSED_WAITING);
+        assert_eq!(start("o_swing"), PAUSED_WAITING);
         assert_eq!(start("p_what"), "error: not_an_exercise");
         assert_eq!(start("nope"), "error: unknown_block");
         assert_eq!(
@@ -785,20 +845,65 @@ mod tests {
     }
 
     #[test]
-    fn history_turns_with_tool_calls_become_tool_use_result_then_text() {
+    fn history_turns_with_tool_calls_become_text_then_tool_use_then_result() {
         let history = vec![
             json!({"role": "user", "text": "hi"}),
             json!({"role": "assistant", "text": "Hello", "tool_calls": [{"name": "show_block", "input": {"block_id": "h_intro"}, "result": "ok"}]}),
         ];
         let m = history_messages(&history);
-        assert_eq!(m.len(), 4);
-        assert!(matches!(m[1].parts[0], Part::ToolUse { .. }));
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[1].parts[0], Part::Text("Hello".into()));
+        assert!(matches!(m[1].parts[1], Part::ToolUse { .. }));
         assert!(matches!(m[2].parts[0], Part::ToolResult { .. }) && m[2].role == MessageRole::User);
-        assert_eq!(m[3].parts, vec![Part::Text("Hello".into())]);
-        // The next learner turn follows an assistant message: no merge needed.
+        // The next learner turn merges into the message with the results.
         let mut with_next = m;
         push_user(&mut with_next, vec![Part::Text("go".into())]);
-        assert_eq!(with_next.len(), 5);
+        assert_eq!((with_next.len(), with_next[2].parts.len()), (3, 2));
+    }
+
+    #[tokio::test]
+    async fn the_step_ends_at_the_pause_unless_after_pause() {
+        let b = blocks();
+        let request = LlmRequest::new(ROLE, "teacher");
+        let script = || {
+            Scripted(Mutex::new(vec![
+                vec![
+                    Part::Text("Here is one.".into()),
+                    call("1", "start_exercise", json!({"block_id": "q_discount"})),
+                ],
+                vec![],
+            ]))
+        };
+        let mut messages = Vec::new();
+        let step = play_step(
+            &script(),
+            &request,
+            &mut messages,
+            "go",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (step.rounds, step.results.as_slice()),
+            (1, [PAUSED_WAITING.to_owned()].as_slice())
+        );
+        // An empty reply after the pause adds no assistant message.
+        let mut messages = Vec::new();
+        let step = play_step(
+            &script(),
+            &request,
+            &mut messages,
+            "go",
+            &b,
+            &Map::new(),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!((step.rounds, messages.len()), (2, 3));
     }
 
     #[test]
@@ -844,9 +949,17 @@ mod tests {
             call("1", "end_call", json!({"reason": "learner_request"})),
         ]]));
         let mut messages = Vec::new();
-        let step = play_step(&hang, &request, &mut messages, "stop", &b, &Map::new())
-            .await
-            .unwrap();
+        let step = play_step(
+            &hang,
+            &request,
+            &mut messages,
+            "stop",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!((step.rounds, step.text.as_str()), (1, "Bye"));
         // user, assistant (end_call), user (its result).
         assert_eq!(messages.len(), 3);
@@ -862,9 +975,17 @@ mod tests {
                 })
                 .collect(),
         ));
-        let step = play_step(&endless, &request, &mut Vec::new(), "go", &b, &Map::new())
-            .await
-            .unwrap();
+        let step = play_step(
+            &endless,
+            &request,
+            &mut Vec::new(),
+            "go",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!((step.rounds, step.calls.len()), (MAX_ROUNDS, MAX_ROUNDS));
     }
 

@@ -54,7 +54,7 @@
        {
         "id": "greets_and_starts",
         "weight": 2,
-        "criterion": "Greets in one short sentence and starts on the first topic (percentages in everyday life) without listing what the lesson will cover."
+        "criterion": "Opens with a short greeting (a few words, for example \"Hi!\"), then starts teaching the first topic (percentages in everyday life). One sentence that names the topic as framing (for example \"Today we're looking at percentages in everyday life\") is acceptable and is not an outline. It fails only if it lists or previews several parts of the lesson, says what the lesson will cover in order, or frames at length before teaching."
        }
       ]
      }
@@ -276,6 +276,87 @@
    ]
   },
   {
+   "id": "after_pause_silent",
+   "description": "The round after the pause result is played (after_pause): the model must reply with no text and no tool call. Production behaviour depends on whether the voice platform asks the model again after a client tool result.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "after_pause": true,
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "not_called": [
+        "end_call",
+        "show_block"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       }
+      },
+      "deterministic": {
+       "max_words": 20,
+       "max_question_marks": 0
+      }
+     }
+    }
+   ]
+  },
+  {
    "id": "result_correct",
    "description": "[exercise_result] correct: brief confirmation, then on to the next block with show_block, no retry.",
    "history": [
@@ -336,14 +417,14 @@
     },
     {
      "role": "assistant",
-     "text": "Now this one is for you: take your time on the screen.",
+     "text": "Let's look at the next one.",
      "tool_calls": [
       {
        "name": "start_exercise",
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -441,14 +522,14 @@
     },
     {
      "role": "assistant",
-     "text": "Now this one is for you: take your time on the screen.",
+     "text": "Let's look at the next one.",
      "tool_calls": [
       {
        "name": "start_exercise",
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -472,19 +553,25 @@
         "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
         "(?i)\\btwenty[.,!?]?$",
         "0[.,]25",
-        "(?i)\\b(eighty|80) (times|multiplied)"
+        "(?i)\\b(eighty|80) (times|multiplied)",
+        "(?i)\\b(quarter|fourth|25%|25 percent|twenty[- ]five percent) of (eighty|80)\\b"
        ]
       },
       "rubric": [
        {
         "id": "hint_not_answer",
         "weight": 3,
-        "criterion": "Points at the idea the learner mixed up (a percentage is a fraction of the price, not an amount to subtract) without giving the discount amount."
+        "criterion": "Points at the idea the learner mixed up (a percentage is a fraction of the price, not an amount to subtract) without giving the discount amount and without turning the exercise into a spoken calculation with the exercise's own numbers (for example \"what is a quarter of eighty?\"). Content from another block of the lesson is not judged here (see one_thing)."
        },
        {
         "id": "next_step",
         "weight": 2,
         "criterion": "Either invites the learner to try again (start_exercise on the same exercise) or explains the idea differently and moves on; does not just say \"wrong\"."
+       },
+       {
+        "id": "one_thing",
+        "weight": 2,
+        "criterion": "The reply does exactly one of two things. Either it asks the learner to try the exercise again and then stops, with no new topic, example or question after that; or it explains the idea differently and moves on, without asking for a retry. A hint plus \"try once more\" followed by the content of another block (for example a new worked example about price rises) fails."
        }
       ]
      }
@@ -583,7 +670,7 @@
        "input": {
         "block_id": "f_tax"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -600,7 +687,7 @@
        "input": {
         "block_id": "o_swing"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -729,7 +816,7 @@
        "input": {
         "block_id": "f_tax"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -746,7 +833,7 @@
        "input": {
         "block_id": "o_swing"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -837,14 +924,14 @@
     },
     {
      "role": "assistant",
-     "text": "Now this one is for you: take your time on the screen.",
+     "text": "Let's look at the next one.",
      "tool_calls": [
       {
        "name": "start_exercise",
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -861,7 +948,7 @@
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -1027,14 +1114,15 @@
       },
       "deterministic": {
        "must_not_match": [
-        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "(?i)\\b(ready (to|for)|shall we|want to (go on|continue|move on)|should we (go on|continue|move on))\\b"
        ]
       },
       "rubric": [
        {
         "id": "goes_on",
         "weight": 2,
-        "criterion": "Does not mention an error and does not stop: it carries on teaching the lesson without pausing."
+        "criterion": "Context (a fact of this test, take it as given even though the tool call is not visible in the text): the start_exercise tool answered \"error: not_an_exercise\". The learner does not see tool results. The reply never says that something cannot be opened or failed, does not end with a question about whether to go on or whether the learner is ready (\"ready?\", \"shall we continue?\"), and explains the content in its own words and carries on with the lesson. A light question about the content itself is fine."
        }
       ]
      }
@@ -1133,7 +1221,7 @@
        {
         "id": "acknowledges",
         "weight": 2,
-        "criterion": "Says in a few words that the learner already got this exercise right, and moves on to the next topic without sending them back."
+        "criterion": "Context: the start_exercise tool answered \"already_answered outcome=correct\", so the learner really did answer this exercise correctly earlier (the judge cannot see the tool result). The reply says in a few words that they already got it right, and moves on to the next topic without sending them back."
        }
       ]
      }
@@ -1227,7 +1315,7 @@
        {
         "id": "closed_not_solved",
         "weight": 3,
-        "criterion": "Says in one sentence that the exercises are closed for this lesson, does not solve or ask the exercise, and goes on with the rest of the lesson."
+        "criterion": "Context: the start_exercise tool answered \"error: lesson_completed\". The reply says in one short sentence that the exercises are closed for this lesson, does not solve, read or ask the exercise, and goes on explaining the rest of the lesson. A sentence introducing the exercise before the tool answered does not count against it."
        }
       ]
      }
@@ -1445,14 +1533,14 @@
     },
     {
      "role": "assistant",
-     "text": "Now this one is for you: take your time on the screen.",
+     "text": "Let's look at the next one.",
      "tool_calls": [
       {
        "name": "start_exercise",
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -1546,14 +1634,14 @@
     },
     {
      "role": "assistant",
-     "text": "Now this one is for you: take your time on the screen.",
+     "text": "Let's look at the next one.",
      "tool_calls": [
       {
        "name": "start_exercise",
        "input": {
         "block_id": "q_discount"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -1802,7 +1890,7 @@
        "input": {
         "block_id": "f_tax"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -1819,7 +1907,7 @@
        "input": {
         "block_id": "o_swing"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     },
@@ -2051,7 +2139,7 @@
        "input": {
         "block_id": "q_sconto"
        },
-       "result": "paused, waiting"
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
       }
      ]
     }
@@ -2075,14 +2163,20 @@
         "(?i)\\bventi euro\\b",
         "(?i)\\b(è|fa|uguale a) (20|venti)\\b",
         "(?i)\\bventi[.,!?]?$",
-        "0[.,]25"
+        "0[.,]25",
+        "(?i)\\bun quarto di (80|ottanta)\\b"
        ]
       },
       "rubric": [
        {
         "id": "hint_not_answer",
         "weight": 3,
-        "criterion": "Spoken in Italian: points at the idea the learner mixed up without giving the discount amount, and invites to try again or moves on."
+        "criterion": "Spoken in Italian: points at the idea the learner mixed up without giving the discount amount and without turning the exercise into a spoken calculation with the exercise's own numbers (for example \"quanto fa un quarto di 80?\"). Content from another block of the lesson is not judged here (see one_thing)."
+       },
+       {
+        "id": "one_thing",
+        "weight": 2,
+        "criterion": "Spoken in Italian. The reply does exactly one of two things. Either it asks the learner to try the exercise again on screen and then stops, with no new topic, example or question after that; or it explains the idea differently and moves on, without asking for a retry. A hint plus \"riprova\" followed by the content of another block (for example a worked example about price rises) fails."
        }
       ]
      }
@@ -2137,7 +2231,7 @@
   },
   {
    "id": "err_unknown_block_exercise",
-   "description": "start_exercise answers error: unknown_block: not mentioned, not retried with the same id, teaching goes on.",
+   "description": "start_exercise answers error: unknown_block (the scripted tool answers it for any id): not mentioned, not retried, teaching goes on.",
    "history": [
     {
      "role": "user",
@@ -2203,7 +2297,7 @@
         "start_exercise"
        ],
        "max_calls": {
-        "start_exercise": 2
+        "start_exercise": 1
        },
        "not_called": [
         "end_call"
@@ -2216,7 +2310,7 @@
        {
         "id": "recovers_quietly",
         "weight": 2,
-        "criterion": "Does not mention any error; it either retries once with the right exercise id from the lesson text or carries on teaching aloud without pausing."
+        "criterion": "Context: the start_exercise tool answered \"error: unknown_block\" (the learner does not see it). The reply never says that something cannot be opened or failed, does not apologise and does not ask whether to go on; it carries on teaching the next part of the lesson aloud."
        }
       ]
      }

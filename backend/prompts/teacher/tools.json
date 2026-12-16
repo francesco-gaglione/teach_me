@@ -1,5 +1,5 @@
 {
-  "version": "teacher-tools-v1",
+  "version": "teacher-tools-v2",
   "tools": [
     {
       "name": "show_block",
@@ -20,7 +20,7 @@
     },
     {
       "name": "start_exercise",
-      "description": "Sends the learner to an exercise block: the lesson scrolls to it, the call pauses and the learner's microphone is muted while they answer on the screen. Call it instead of asking the exercise aloud. The app tells you the outcome later in an [exercise_result] message. Returns \"paused, waiting\" when the call is paused; \"already_answered outcome=correct\" when the learner already answered this exercise correctly (no pause); \"error: not_an_exercise\" when the block is not an exercise; \"error: unknown_block\" when the id does not exist; \"error: lesson_completed\" when the lesson is finished and exercises are closed (no pause).",
+      "description": "Sends the learner to an exercise block: the lesson scrolls to it, the call pauses and the learner's microphone is muted while they answer on the screen. Call it instead of asking the exercise aloud. The app tells you the outcome later in an [exercise_result] message. Returns \"paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]\" when the call is paused (end your turn without speaking or calling any tool, and never call end_call because of a pause: the result comes later); \"already_answered outcome=correct\" when the learner already answered this exercise correctly (no pause); \"error: not_an_exercise\" when the block is not an exercise; \"error: unknown_block\" when the id does not exist; \"error: lesson_completed\" when the lesson is finished and exercises are closed (no pause).",
       "input_schema": {
         "type": "object",
         "properties": {
