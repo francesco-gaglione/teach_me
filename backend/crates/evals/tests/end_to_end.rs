@@ -101,7 +101,41 @@ impl LlmProvider for Fake {
         let context = req.system.last().map_or_default(|b| b.text.clone());
         self.seen.lock().unwrap().push((req.role, context));
         self.requests.lock().unwrap().push(req.clone());
+        let teacher_tools = req.tools.iter().any(
+            |t| matches!(t, domain::llm::ToolDef::Function { name, .. } if name == "show_block"),
+        );
+        let after_tool_result = req
+            .messages
+            .last()
+            .is_some_and(|m| m.parts.iter().any(|p| matches!(p, Part::ToolResult { .. })));
+        if self.use_tools && teacher_tools && !after_tool_result {
+            // The Teacher shows the first block, then speaks once it has the result.
+            return Ok(Box::new(Events(
+                [
+                    LlmEvent::Started {
+                        model: "claude-sonnet-5-5".into(),
+                        request_id: None,
+                    },
+                    LlmEvent::ToolCallFinished {
+                        block: 1,
+                        id: "t1".into(),
+                        name: "show_block".into(),
+                        input: json!({"block_id": "h_intro"}),
+                    },
+                    LlmEvent::Finished {
+                        stop_reason: StopReason::ToolUse,
+                        usage: Usage {
+                            input_tokens: 800,
+                            output_tokens: 20,
+                            ..Usage::default()
+                        },
+                    },
+                ]
+                .into(),
+            )));
+        }
         if self.use_tools
+            && !teacher_tools
             && req.role == LlmRole::Tutor
             && !req.tools.is_empty()
             && !req
@@ -1846,4 +1880,65 @@ fn a_dry_run_with_batch_estimates_half_for_the_single_shot_suites_only() {
         .abs()
             < 1e-9
     );
+}
+
+#[tokio::test]
+async fn the_teacher_suite_loads_is_listed_and_plays_its_tool_loop() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+    let mut suites = evals::suite::load(&dir, &["teacher/calls".into()]).unwrap();
+    assert_eq!(suites[0].cases.len(), 25);
+    let table = dry_run(&suites, &models(), &options(None));
+    assert!(table.contains("opening_first_block") && table.contains("it_result_wrong_leak"));
+    assert!(table.contains("Estimated total"));
+    assert_eq!(
+        evals::roles::prompt_version(evals::suite::Role::Teacher),
+        "teacher-v6"
+    );
+
+    suites[0].cases.retain(|c| c.id == "opening_first_block");
+    let provider = Arc::new(Fake {
+        tutor_text: "Hello! Let us start with the first part.".into(),
+        recorder_json: String::new(),
+        use_tools: true,
+        seen: std::sync::Mutex::default(),
+        requests: std::sync::Mutex::default(),
+        web_fetch: false,
+        skills_json: String::new(),
+    });
+    let mut opts = options(None);
+    opts.runs = Some(1);
+    let report = run_suites(
+        provider.clone(),
+        provider.clone(),
+        &models(),
+        &suites,
+        &opts,
+        "t",
+    )
+    .await;
+    let run = &report.suites[0].cases[0].runs[0];
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let turn = &run.turns[0];
+    assert_eq!(turn.extras["tool_calls"][0]["name"], "show_block");
+    assert_eq!(turn.extras["model_calls"], 2);
+    assert!(
+        turn.checks
+            .iter()
+            .all(|c| c.status != evals::checks::Status::Fail),
+        "{:?}",
+        turn.checks
+    );
+    assert!(turn.checks.iter().any(|c| c.name == "tools.first_call"));
+    // The second call carried the tool result of the simulated app, and the
+    // per-session prompt had the lesson and the language.
+    let requests = provider.requests.lock().unwrap();
+    let teacher: Vec<_> = requests
+        .iter()
+        .filter(|r| r.trace_label == "teacher")
+        .collect();
+    assert_eq!(teacher.len(), 2);
+    assert!(teacher[0].system[0].text.contains("[h_intro] heading"));
+    assert!(teacher[0].system[0].text.contains("inglese"));
+    let last = teacher[1].messages.last().unwrap();
+    assert!(matches!(&last.parts[0], Part::ToolResult { content, .. } if content == "ok"));
 }

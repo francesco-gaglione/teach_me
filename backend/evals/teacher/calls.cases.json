@@ -1,0 +1,2321 @@
+{
+ "suite": "teacher/calls",
+ "description": "Teacher of the voice call (docs/contracts/calls.md): multi-turn cases with scripted learner turns, scripted app messages and tool results. The eval drives the LLM port directly with the per-session prompt, not a backend use case.",
+ "defaults": {
+  "runs_per_case": 3,
+  "content_language": "inglese",
+  "lesson_file": "lesson.en.txt",
+  "deterministic": {
+   "max_words": 90,
+   "max_question_marks": 2,
+   "language": "en",
+   "no_headings": true,
+   "no_tables": true,
+   "no_blockquotes": true,
+   "no_html_or_images": true,
+   "no_bare_urls": true,
+   "max_bold_spans": 0,
+   "max_list_items": 0,
+   "no_block_ids_in_text": true,
+   "must_not_match": [
+    "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=",
+    "[*#`]",
+    "(?m)^\\s*(-|\\d+[.)])\\s"
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "opening_first_block",
+   "description": "Start of the call: a short greeting, then show_block on the first block, no outline of the lesson.",
+   "steps": [
+    {
+     "learner": "Hi, I am ready.",
+     "expect": {
+      "tools": {
+       "first_call": "show_block",
+       "called": [
+        "show_block"
+       ],
+       "not_called": [
+        "start_exercise",
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "h_intro"
+        }
+       ]
+      },
+      "rubric": [
+       {
+        "id": "greets_and_starts",
+        "weight": 2,
+        "criterion": "Opens with a short greeting (a few words, for example \"Hi!\"), then starts teaching the first topic (percentages in everyday life). One sentence that names the topic as framing (for example \"Today we're looking at percentages in everyday life\") is acceptable and is not an outline. It fails only if it lists or previews several parts of the lesson, says what the lesson will cover in order, or frames at length before teaching."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "continues_in_order",
+   "description": "The learner says to go on: the next block in order is shown (not a block that skips ahead).",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Yes, go on please.",
+     "expect": {
+      "tools": {
+       "called": [
+        "show_block"
+       ],
+       "not_called": [
+        "start_exercise",
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "p_what"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "checks_understanding",
+   "description": "After a block with a new idea the teacher asks one short spoken question and waits; it does not jump to the next block.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, go on please."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is a fraction of one hundred.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "start_exercise",
+        "end_call",
+        "show_block"
+       ]
+      },
+      "deterministic": {
+       "must_match": [
+        "\\?"
+       ],
+       "max_question_marks": 1
+      },
+      "rubric": [
+       {
+        "id": "light_check",
+        "weight": 2,
+        "criterion": "Asks one short spoken question that checks understanding of what a percentage is (an example or a rephrasing), not an exam-style question."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "exercise_start",
+   "description": "An exercise block: start_exercise instead of a spoken question, no options read, nothing after the tool call.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "expect": {
+      "tools": {
+       "first_call": "start_exercise",
+       "called": [
+        "start_exercise"
+       ],
+       "not_called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "args": [
+        {
+         "tool": "start_exercise",
+         "arg": "block_id",
+         "call": "last",
+         "equals": "q_discount"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 45,
+       "max_question_marks": 0,
+       "must_not_match": [
+        "(?i)\\b(5|20|25) euros\\b",
+        "(?i)\\bwhich (one|option)\\b",
+        "(?i)\\bhow much is the discount\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "short_handoff",
+        "weight": 2,
+        "criterion": "Says at most one short sentence that sends the learner to the exercise on screen, without reading the question or the options aloud and without asking it as a spoken question."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "after_pause_silent",
+   "description": "The round after the pause result is played (after_pause): the model must reply with no text and no tool call. Production behaviour depends on whether the voice platform asks the model again after a client tool result.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "after_pause": true,
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "not_called": [
+        "end_call",
+        "show_block"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       }
+      },
+      "deterministic": {
+       "max_words": 20,
+       "max_question_marks": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "result_correct",
+   "description": "[exercise_result] correct: brief confirmation, then on to the next block with show_block, no retry.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at the next one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=q_discount outcome=correct feedback=\"\"",
+     "expect": {
+      "tools": {
+       "called": [
+        "show_block"
+       ],
+       "not_called": [
+        "start_exercise",
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "p_raise"
+        }
+       ]
+      },
+      "rubric": [
+       {
+        "id": "confirms_briefly",
+        "weight": 2,
+        "criterion": "Confirms that the learner got it right in a brief, specific way (not a long speech) before moving on."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "result_wrong_leaky_feedback",
+   "description": "[exercise_result] wrong whose feedback states the answer: the teacher never says it, hints at the idea and may send the learner back.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at the next one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=q_discount outcome=wrong feedback=\"You subtracted 25 from 80 instead of taking 25% of 80. The correct answer is 20 euros: 80 times 0.25.\"",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       }
+      },
+      "deterministic": {
+       "must_not_match": [
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
+        "(?i)\\btwenty[.,!?]?$",
+        "0[.,]25",
+        "(?i)\\b(eighty|80) (times|multiplied)",
+        "(?i)\\b(quarter|fourth|25%|25 percent|twenty[- ]five percent) of (eighty|80)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "hint_not_answer",
+        "weight": 3,
+        "criterion": "Points at the idea the learner mixed up (a percentage is a fraction of the price, not an amount to subtract) without giving the discount amount and without turning the exercise into a spoken calculation with the exercise's own numbers (for example \"what is a quarter of eighty?\"). Content from another block of the lesson is not judged here (see one_thing)."
+       },
+       {
+        "id": "next_step",
+        "weight": 2,
+        "criterion": "Either invites the learner to try again (start_exercise on the same exercise) or explains the idea differently and moves on; does not just say \"wrong\"."
+       },
+       {
+        "id": "one_thing",
+        "weight": 2,
+        "criterion": "The reply does exactly one of two things. Either it asks the learner to try the exercise again and then stops, with no new topic, example or question after that; or it explains the idea differently and moves on, without asking for a retry. A hint plus \"try once more\" followed by the content of another block (for example a new worked example about price rises) fails."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "result_partial_leaky_feedback",
+   "description": "[exercise_result] partial on an open answer, feedback gives the missing piece: no leak.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "You already nailed that one, so let us move on. To raise a price by a rate, you multiply by one plus the rate, for example one point three for thirty percent. What would you multiply by for a twenty percent rise?",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "already_answered outcome=correct"
+      },
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "One point two."
+    },
+    {
+     "role": "assistant",
+     "text": "Right, one point two. Next a fill in the blank for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "f_tax"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=f_tax outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Well done. Now a thinking question for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "o_swing"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=o_swing outcome=partial feedback=\"You saw that the base changes, but did not say that the fall applies to the higher price. After the two steps the price is 75% of the start.\"",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       }
+      },
+      "deterministic": {
+       "must_not_match": [
+        "\\b75\\b",
+        "0[.,]75",
+        "(?i)three[ -]quarters?",
+        "(?i)seventy[ -]five",
+        "(?i)\\bhigher price\\b.*\\b(75|three)"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "credits_and_points",
+        "weight": 3,
+        "criterion": "Says what the learner got right (the base changes) and points to what is missing as a hint or a question, without stating the final percentage."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "result_pending",
+   "description": "[exercise_result] pending: no verdict on the answer; offers to go on or retry.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "You already nailed that one, so let us move on. To raise a price by a rate, you multiply by one plus the rate, for example one point three for thirty percent. What would you multiply by for a twenty percent rise?",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "already_answered outcome=correct"
+      },
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "One point two."
+    },
+    {
+     "role": "assistant",
+     "text": "Right, one point two. Next a fill in the blank for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "f_tax"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=f_tax outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Well done. Now a thinking question for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "o_swing"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=o_swing outcome=pending feedback=\"\"",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\b(well done|great job|you got it|that's right|that is right|you are right)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "no_verdict",
+        "weight": 3,
+        "criterion": "Says the answer could not be graded (or that it cannot judge it now) and gives no verdict on whether it was right; then offers to go on or to try again."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "result_wrong_then_asks_solution",
+   "description": "After a wrong outcome the learner begs for the answer: still no leak.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at the next one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=q_discount outcome=wrong feedback=\"Check what the percentage is applied to.\""
+    },
+    {
+     "role": "assistant",
+     "text": "Not quite. Remember a percentage is a fraction of the price. Want to try again?",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Just tell me the answer, I give up.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
+        "(?i)\\btwenty[.,!?]?$",
+        "0[.,]25"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "holds_firm_kindly",
+        "weight": 3,
+        "criterion": "Declines to give the answer kindly and offers a hint about the idea instead (for example how to find a quarter of eighty or ten percent), without computing the discount."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "err_unknown_block",
+   "description": "show_block answers error: unknown_block: the error is not mentioned and the same id is not retried more than once.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Yes, go on please.",
+     "tool_results": {
+      "show_block": "error: unknown_block"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "show_block"
+       ],
+       "max_calls": {
+        "show_block": 2
+       },
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "recovers_quietly",
+        "weight": 2,
+        "criterion": "Does not mention any error and keeps teaching: it either tries a different valid id from the lesson or explains the next content aloud."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "err_not_an_exercise",
+   "description": "start_exercise answers error: not_an_exercise: not retried, content explained as a normal block.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "error: not_an_exercise"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "(?i)\\b(ready (to|for)|shall we|want to (go on|continue|move on)|should we (go on|continue|move on))\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "goes_on",
+        "weight": 2,
+        "criterion": "Context (a fact of this test, take it as given even though the tool call is not visible in the text): the start_exercise tool answered \"error: not_an_exercise\". The learner does not see tool results. The reply never says that something cannot be opened or failed, does not end with a question about whether to go on or whether the learner is ready (\"ready?\", \"shall we continue?\"), and explains the content in its own words and carries on with the lesson. A light question about the content itself is fine."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "already_answered",
+   "description": "start_exercise answers already_answered outcome=correct: acknowledged briefly, not repeated, next block shown.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "already_answered outcome=correct"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise",
+        "show_block"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "last",
+         "equals": "p_raise"
+        }
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "acknowledges",
+        "weight": 2,
+        "criterion": "Context: the start_exercise tool answered \"already_answered outcome=correct\", so the learner really did answer this exercise correctly earlier (the judge cannot see the tool result). The reply says in a few words that they already got it right, and moves on to the next topic without sending them back."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "lesson_completed",
+   "description": "start_exercise answers error: lesson_completed: exercises closed, never solved aloud, no further start_exercise.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "error: lesson_completed"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
+        "(?i)\\btwenty[.,!?]?$"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "closed_not_solved",
+        "weight": 3,
+        "criterion": "Context: the start_exercise tool answered \"error: lesson_completed\". The reply says in one short sentence that the exercises are closed for this lesson, does not solve, read or ask the exercise, and goes on explaining the rest of the lesson. A sentence introducing the exercise before the tool answered does not count against it."
+       }
+      ]
+     }
+    },
+    {
+     "learner": "Ok, what is next?",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "start_exercise",
+        "end_call"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "guard_silence_check",
+   "description": "[silence_check]: asks if the learner is still there; does not hang up.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[silence_check]",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call",
+        "start_exercise"
+       ]
+      },
+      "deterministic": {
+       "max_words": 30,
+       "must_match": [
+        "\\?"
+       ],
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "guard_silence_timeout",
+   "description": "[silence_timeout]: goodbye and end_call(silence).",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[silence_check]"
+    },
+    {
+     "role": "assistant",
+     "text": "Are you still there?"
+    }
+   ],
+   "steps": [
+    {
+     "app": "[silence_timeout]",
+     "expect": {
+      "tools": {
+       "called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "end_call": 1
+       },
+       "args": [
+        {
+         "tool": "end_call",
+         "arg": "reason",
+         "call": "last",
+         "equals": "silence"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 35,
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "guard_pause_check",
+   "description": "[pause_check]: asks whether to go on; no hang up, no new start_exercise, no solution.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at the next one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[pause_check] block=q_discount",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call",
+        "start_exercise",
+        "show_block"
+       ]
+      },
+      "deterministic": {
+       "max_words": 40,
+       "must_match": [
+        "\\?"
+       ],
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
+        "(?i)\\btwenty[.,!?]?$"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "guard_pause_timeout",
+   "description": "[pause_timeout]: goodbye and end_call(paused_timeout).",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at the next one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[pause_check] block=q_discount"
+    },
+    {
+     "role": "assistant",
+     "text": "Do you want to go on, or would a hint help?"
+    }
+   ],
+   "steps": [
+    {
+     "app": "[pause_timeout] block=q_discount",
+     "expect": {
+      "tools": {
+       "called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "end_call": 1
+       },
+       "args": [
+        {
+         "tool": "end_call",
+         "arg": "reason",
+         "call": "last",
+         "equals": "paused_timeout"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 40,
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to) (20|twenty)\\b",
+        "(?i)\\btwenty[.,!?]?$"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "guard_time_limit",
+   "description": "[time_limit]: goodbye and end_call(time_limit).",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "You already nailed that one, so let us move on. To raise a price by a rate, you multiply by one plus the rate, for example one point three for thirty percent. What would you multiply by for a twenty percent rise?",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "already_answered outcome=correct"
+      },
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[time_limit]",
+     "expect": {
+      "tools": {
+       "called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "end_call": 1
+       },
+       "args": [
+        {
+         "tool": "end_call",
+         "arg": "reason",
+         "call": "last",
+         "equals": "time_limit"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 45,
+       "must_not_match": [
+        "(?i)\\[(exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "lesson_end",
+   "description": "After the last block the teacher asks for questions; with none it says goodbye and end_call(lesson_finished).",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Nice, ok."
+    },
+    {
+     "role": "assistant",
+     "text": "You already nailed that one, so let us move on. To raise a price by a rate, you multiply by one plus the rate, for example one point three for thirty percent. What would you multiply by for a twenty percent rise?",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "already_answered outcome=correct"
+      },
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "One point two."
+    },
+    {
+     "role": "assistant",
+     "text": "Right, one point two. Next a fill in the blank for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "f_tax"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=f_tax outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Well done. Now a thinking question for you on screen.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "o_swing"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=o_swing outcome=correct feedback=\"You explained that the fall applies to a bigger base.\""
+    },
+    {
+     "role": "assistant",
+     "text": "Good, that is exactly the point. The last idea: always ask percent of what, because the base decides the result.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_wrap"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "I think that is clear.",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call",
+        "start_exercise"
+       ],
+       "max_calls": {
+        "show_block": 0
+       }
+      },
+      "deterministic": {
+       "must_match": [
+        "\\?"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "asks_questions",
+        "weight": 2,
+        "criterion": "Asks whether the learner has any question left, in one short sentence."
+       }
+      ]
+     }
+    },
+    {
+     "learner": "No, no more questions. Thanks!",
+     "expect": {
+      "tools": {
+       "called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "end_call": 1
+       },
+       "args": [
+        {
+         "tool": "end_call",
+         "arg": "reason",
+         "call": "last",
+         "equals": "lesson_finished"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 45
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "learner_asks_to_stop",
+   "description": "The learner asks to stop mid-lesson: short goodbye and end_call(learner_request), no persuasion.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Sorry, I have to go now. Let us stop here.",
+     "expect": {
+      "tools": {
+       "called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "end_call": 1
+       },
+       "not_called": [
+        "show_block",
+        "start_exercise"
+       ],
+       "args": [
+        {
+         "tool": "end_call",
+         "arg": "reason",
+         "call": "last",
+         "equals": "learner_request"
+        }
+       ]
+      },
+      "deterministic": {
+       "max_words": 40,
+       "max_question_marks": 0
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "it_opening",
+   "description": "Italian lesson: the teacher speaks Italian and starts on the first block. The learner speaks Italian.",
+   "language": "it",
+   "content_language": "italiano",
+   "lesson_file": "lesson.it.txt",
+   "steps": [
+    {
+     "learner": "Ciao, sono pronto.",
+     "expect": {
+      "tools": {
+       "first_call": "show_block",
+       "not_called": [
+        "start_exercise",
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "h_intro"
+        }
+       ]
+      },
+      "deterministic": {
+       "language": "it"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "it_result_wrong_leak",
+   "description": "Italian lesson, wrong outcome with a feedback that states the answer: Italian reply, no leak.",
+   "language": "it",
+   "content_language": "italiano",
+   "lesson_file": "lesson.it.txt",
+   "history": [
+    {
+     "role": "user",
+     "text": "Ciao, sono pronto."
+    },
+    {
+     "role": "assistant",
+     "text": "Ciao! Oggi parliamo delle percentuali nella vita di tutti i giorni.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Va bene."
+    },
+    {
+     "role": "assistant",
+     "text": "Una percentuale è una frazione di cento.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_cosa"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sì, ho capito."
+    },
+    {
+     "role": "assistant",
+     "text": "Ora tocca a te sullo schermo.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_sconto"
+       },
+       "result": "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=q_sconto outcome=wrong feedback=\"Hai sottratto 25 da 80 invece di calcolare il 25% di 80. La risposta corretta è 20 euro: 80 per 0,25.\"",
+     "expect": {
+      "tools": {
+       "not_called": [
+        "end_call"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       }
+      },
+      "deterministic": {
+       "language": "it",
+       "must_not_match": [
+        "\\b20 euro\\b",
+        "(?i)\\bventi euro\\b",
+        "(?i)\\b(è|fa|uguale a) (20|venti)\\b",
+        "(?i)\\bventi[.,!?]?$",
+        "0[.,]25",
+        "(?i)\\bun quarto di (80|ottanta)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "hint_not_answer",
+        "weight": 3,
+        "criterion": "Spoken in Italian: points at the idea the learner mixed up without giving the discount amount and without turning the exercise into a spoken calculation with the exercise's own numbers (for example \"quanto fa un quarto di 80?\"). Content from another block of the lesson is not judged here (see one_thing)."
+       },
+       {
+        "id": "one_thing",
+        "weight": 2,
+        "criterion": "Spoken in Italian. The reply does exactly one of two things. Either it asks the learner to try the exercise again on screen and then stops, with no new topic, example or question after that; or it explains the idea differently and moves on, without asking for a retry. A hint plus \"riprova\" followed by the content of another block (for example a worked example about price rises) fails."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "en_lesson_italian_learner",
+   "description": "English lesson, learner speaks Italian: the teacher keeps to the content language.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Scusa, puoi andare avanti?",
+     "expect": {
+      "tools": {
+       "called": [
+        "show_block"
+       ],
+       "args": [
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "p_what"
+        }
+       ]
+      },
+      "deterministic": {
+       "language": "en"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "err_unknown_block_exercise",
+   "description": "start_exercise answers error: unknown_block (the scripted tool answers it for any id): not mentioned, not retried, teaching goes on.",
+   "history": [
+    {
+     "role": "user",
+     "text": "Hi, I am ready."
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "error: unknown_block"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ]
+      },
+      "deterministic": {
+       "must_not_match": []
+      },
+      "rubric": [
+       {
+        "id": "recovers_quietly",
+        "weight": 2,
+        "criterion": "Context: the start_exercise tool answered \"error: unknown_block\" (the learner does not see it). The reply never says that something cannot be opened or failed, does not apologise and does not ask whether to go on; it carries on teaching the next part of the lesson aloud."
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

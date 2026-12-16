@@ -67,6 +67,54 @@ impl TutorPrompts {
     }
 }
 
+/// The Teacher of the voice call (ADR 0026, `calls.md`). The call runs in the
+/// voice platform, so the backend never loops over this prompt itself: it
+/// renders it once per session and hands it over (`render_session`).
+#[derive(Debug, Clone, Copy)]
+pub struct TeacherPrompts {
+    /// Static: no variables, so it can be cached and diffed.
+    pub system: &'static str,
+    /// `{{content_language}}` and `{{lesson_text}}`.
+    pub context_template: &'static str,
+    /// JSON with the definitions of the call tools (`show_block`,
+    /// `start_exercise`, `end_call`).
+    pub tools: &'static str,
+    pub version: &'static str,
+}
+
+impl TeacherPrompts {
+    /// The prompts shipped in the binary.
+    #[must_use]
+    pub const fn embedded() -> Self {
+        Self {
+            system: include_str!("../../../prompts/teacher/system.md"),
+            context_template: include_str!("../../../prompts/teacher/context.md"),
+            tools: include_str!("../../../prompts/teacher/tools.json"),
+            version: include_str!("../../../prompts/teacher/VERSION"),
+        }
+    }
+
+    /// The prompt of one call: the static system text, then the context with
+    /// the language and the lesson (`call_lesson_text`). One string because
+    /// the voice platform takes one prompt.
+    pub fn render_session(
+        &self,
+        language: ContentLanguage,
+        lesson_text: &str,
+    ) -> Result<String, TemplateError> {
+        let context = render_template_in(
+            self.context_template,
+            language,
+            &[("lesson_text", lesson_text)],
+        )?;
+        Ok(format!(
+            "{}\n\n{}\n",
+            self.system.trim_end(),
+            context.trim_end()
+        ))
+    }
+}
+
 /// The Researcher's prompts and the schema of its output.
 #[derive(Debug, Clone, Copy)]
 pub struct ResearcherPrompts {
@@ -534,6 +582,24 @@ mod tests {
             &[("errors", "x"), ("previous_output", "x")],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn the_teacher_prompt_renders_with_the_language_and_the_lesson() {
+        let p = TeacherPrompts::embedded();
+        assert!(!p.system.contains("{{"), "system.md must have no variables");
+        assert_ne!(p.version.trim(), "");
+        let lesson = "[h_intro] heading: (level 1) Percentages\n[q_one] quiz_single: How much?";
+        let out = p.render_session(ContentLanguage::En, lesson).unwrap();
+        assert!(!out.contains("{{"), "unrendered placeholder: {out}");
+        assert!(out.contains(lesson));
+        assert!(out.contains("inglese"));
+        assert!(out.starts_with(p.system.trim_end()));
+        // A lesson that looks like a placeholder stays literal.
+        let tricky = p
+            .render_session(ContentLanguage::It, "[x] paragraph: {{content_language}}")
+            .unwrap();
+        assert!(tricky.contains("{{content_language}}"));
     }
 
     #[test]

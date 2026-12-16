@@ -1,6 +1,6 @@
 # Contract: voice call with a teacher
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.0.2** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.1** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
 > The conventions of `api-conventions.md` apply (envelope of errors §7, ids §4, dates §5). Paths omit the `/api/v1` prefix.
 
 ## 1. Concepts
@@ -140,7 +140,7 @@ The agent has exactly three client tools; the app runs them and returns at once.
 | Tool | Parameters | What the app does | Returns |
 |---|---|---|---|
 | `show_block` | `block_id`: string | scrolls the lesson to the block (`lesson-call.md` §5.1) | `ok`; `error: unknown_block` when no block of the lesson has that id |
-| `start_exercise` | `block_id`: string | scrolls to the exercise, highlights it, shows the paused state, pauses the call and mutes the microphone (the learner can unmute with a tap) (`lesson-call.md` §5) | `paused, waiting`; `error: unknown_block`; `error: not_an_exercise` when the block is not one of `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer` (`sdui.md` §3–4); `already_answered outcome=correct` when the learner's last attempt on the block is `correct`: no pause; `error: lesson_completed` when the lesson is `completed` (attempts are refused, `lessons.md` §3): no pause. An exercise whose last attempt is `incorrect` or `partial` and can be retried pauses normally |
+| `start_exercise` | `block_id`: string | scrolls to the exercise, highlights it, shows the paused state, pauses the call and mutes the microphone (the learner can unmute with a tap) (`lesson-call.md` §5) | `paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]`; `error: unknown_block`; `error: not_an_exercise` when the block is not one of `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer` (`sdui.md` §3–4); `already_answered outcome=correct` when the learner's last attempt on the block is `correct`: no pause; `error: lesson_completed` when the lesson is `completed` (attempts are refused, `lessons.md` §3): no pause. An exercise whose last attempt is `incorrect` or `partial` and can be retried pauses normally |
 | `end_call` | `reason`: one of `lesson_finished`, `learner_request`, `time_limit`, `silence`, `paused_timeout` | lets the current teacher speech finish, ends the conversation, sends §4.1 and shows the Ended state with the reason line of `lesson-call.md` §4.1 (`learner_request` shows none) | `ok` |
 
 The return values are the exact strings above, given to the agent as the tool result text; the teacher prompt (#113) reads them.

@@ -15,6 +15,8 @@ pub enum Role {
     Recorder,
     /// The skill decomposition: folder `skills`.
     Skills,
+    /// The voice call's Teacher: folder `teacher`.
+    Teacher,
 }
 
 impl Role {
@@ -27,6 +29,7 @@ impl Role {
             "grader" => Some(Self::Grader),
             "recorder" => Some(Self::Recorder),
             "skills" => Some(Self::Skills),
+            "teacher" => Some(Self::Teacher),
             _ => None,
         }
     }
@@ -162,7 +165,9 @@ impl Suite {
                     .get("id")
                     .and_then(Value::as_str)
                     .context("a case has no `id`")?;
-                if let Some(v) = raw.get("content_language")
+                // The Teacher's suites also take the name rendered into the prompt.
+                if role != Role::Teacher
+                    && let Some(v) = raw.get("content_language")
                     && v.as_str()
                         .is_none_or(|s| s.parse::<domain::ContentLanguage>().is_err())
                 {
@@ -189,6 +194,14 @@ impl Suite {
                 .cases
                 .iter()
                 .find_map(|c| crate::roles::tutor_modes::case_problem(&c.raw).map(|p| (&c.id, p)))
+        {
+            bail!("case `{id}`: {problem}");
+        }
+        if suite.role == Role::Teacher
+            && let Some((id, problem)) = suite
+                .cases
+                .iter()
+                .find_map(|c| crate::roles::teacher::case_problem(&suite, c).map(|p| (&c.id, p)))
         {
             bail!("case `{id}`: {problem}");
         }

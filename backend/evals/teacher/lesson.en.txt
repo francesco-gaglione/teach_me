@@ -1,0 +1,12 @@
+[h_intro] heading: (level 1) Percentages in everyday life
+[p_what] paragraph: A percentage is a fraction of 100. 25% means 25 out of every 100, which is one quarter.
+[c_tip] callout: (tip) A quick way in — To find 10% of a number, move its decimal point one place to the left.
+[q_discount] quiz_single: A jacket costs 80 euros and is 25% off. How much is the discount?
+  - 5 euros
+  - 20 euros
+  - 25 euros
+[p_raise] paragraph: To raise a price by a rate, multiply it by 1 plus the rate: a 30% rise means multiplying by 1.3.
+[f_tax] fill_blank: A book costs 50 euros before a 10% tax. With the tax it costs ___ euros.
+[o_swing] open_answer: Explain in your own words why a 50% rise followed by a 50% fall does not bring a price back to where it started.
+  purpose: check that the learner sees that each percentage applies to a different base
+[p_wrap] paragraph: Always ask "percent of what?": the base decides the result.

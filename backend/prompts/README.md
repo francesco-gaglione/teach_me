@@ -65,6 +65,36 @@ Se la bozza aperta è una proposta di cambio (esiste anche la confermata) l'inte
 
 Il testo finale del blocco di sistema è `system.md` seguito dal blocco `context.md` renderizzato, come **due blocchi di sistema separati** (vedi `llm-port.md` §6 e §10).
 
+## Teacher (`teacher/`, `teacher-v6`, tools `teacher-tools-v2`)
+
+The teacher of the voice call (ADR 0026, contract `docs/contracts/calls.md`, issue #113). It does not run on the LLM port: the LLM is the Claude model of the ElevenLabs agent, so this prompt is sent to ElevenLabs as a **per-session override** when the backend issues the conversation token (decision #105, issue #115). The text is portable (no provider feature); only the tool wiring depends on the agent platform.
+
+| File | Role |
+|---|---|
+| `VERSION` | `teacher-v6`; increment at every change of the text; log it with the call |
+| `system.md` | static, no placeholders: teaching style, exercises, the answers of the three tools, the app messages of `calls.md` §6, spoken style |
+| `context.md` | variable part, exactly two placeholders (a different or missing one is a startup/test error) |
+| `tools.json` | `{version, tools:[{name, description, input_schema}]}` for `show_block`, `start_exercise`, `end_call`, mirroring `calls.md` §5 (`end_call.reason` enum: `lesson_finished`, `learner_request`, `time_limit`, `silence`, `paused_timeout`). The backend maps it to the agent's client tools; the tool result strings are the exact ones of §5 |
+
+Placeholders of `context.md`:
+
+| Variable | Value |
+|---|---|
+| `{{content_language}}` | the topic's content language, same value as for the other roles (`italiano` or `inglese`); the teacher speaks only this language |
+| `{{lesson_text}}` | `call_lesson_text` (`application/src/call_lesson.rs`): one line per block, `[id] type: text`, extra lines indented by two spaces, exercises with their text and never their solutions |
+
+The prompt sent to the session is `system.md` followed by the rendered `context.md`. The static part comes first so that a provider with prefix caching can reuse it across calls; the lesson comes last. The per-session text is rendered once when the token is issued and is not changed during the call, so the tool results and the app messages are the only way the state reaches the teacher. Evals: `evals/README.md`, section "Teacher".
+
+`teacher-v2` (from the first run of `teacher-v1`, `evals/results/2026-12-16_21-44-06-697`): the hand-off sentence is neutral and `start_exercise` is called once with nothing after it (v1 promised "take your time" before knowing the call would pause, and called it twice in one turn); a tool error is never voiced and never followed by "ready?"; a hint names the idea and never turns the exercise's numbers into a spoken calculation; a turn either sends the learner back or moves on, not both.
+
+`teacher-v3` (from run 2 of `teacher-v2`, `evals/results/2026-12-16_21-48-04-136`): after `paused, waiting` the next reply is empty (new rule 3 of the exercise section; the model had invented a tool `exercise_result_placeholder` and called `start_exercise` again), the hand-off no longer says "I'll wait", "send back" and "move on" are two bullets with a reason, `lesson_completed` turns every later exercise into a normal block, and a reply never ends with "ready to go on?".
+
+`teacher-v4` (from run `evals/results/2026-12-16_21-51-29-755`): the `start_exercise` success result is now `paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]` (`calls.md` §5 v1.1); rule 3 says the same in one rule and states that a pause is never a reason for `end_call` (v3 made the model hang up after the pause); `lesson_completed` exercises are introduced by topic only. Measured: 21/24 (run `evals/results/2026-12-16_21-54-56-937`); the 3 failures call `end_call(silence)` right after the pause, read from "end your turn ... without speaking".
+
+`teacher-v5`, tools `teacher-tools-v2` (from run `evals/results/2026-12-16_21-54-56-937`): rule 3 and the `start_exercise` description forbid `end_call` after `start_exercise`, even with reason `silence`, and `[silence_timeout]` is the only reason for `silence`. The pause result stays the `calls.md` §5 v1.1 string. A first run of v5 (`evals/results/2026-12-16_21-57-26-758`, 21/24) showed the failures came from the eval runner forcing a model turn after the pause, not from the wording: the runner now ends the step there (`evals/README.md`, Teacher, "The round after the pause").
+
+`teacher-v6` (from run `evals/results/2026-12-16_22-03-51-744`, runner fixed, `teacher-v5`: 25/25 checks, silent retry in `result_wrong_leaky_feedback`): a retry starts with the hint said aloud, and the silence of rule 3 ends when the `[exercise_result]` arrives (the model read the pause instruction as still in force for the result message, which follows the pause result directly). Measured: `evals/results/2026-12-16_22-07-53-814`, 22/25 (see `evals/README.md`).
+
 ## Tutor, prima versione (storico)
 
 | Variabile (`context.md`) | Valore | Note |

@@ -49,6 +49,11 @@ enum class CallError {
     ConnectionLost,
 }
 
+/** The start_exercise result when the call pauses (calls.md §5, v1.1). */
+internal const val PAUSED_WAITING =
+    "paused, waiting: end your turn now without speaking or calling tools; " +
+        "the outcome will arrive as [exercise_result]"
+
 /** What the call bar (#118) and the lesson view render. */
 data class CallSessionState(
     val phase: CallPhase = CallPhase.Idle,
@@ -238,7 +243,7 @@ class CallSession(
         if (!paused) return "error: unknown_block"
         host.bringIntoView(blockId)
         conversation.setMicMuted(true)
-        return "paused, waiting"
+        return PAUSED_WAITING
     }
 
     /** Ends the session once: whoever comes first (tool, timer, learner, dropped connection) wins, the others do nothing. */

@@ -171,7 +171,9 @@ pub use next_step_start::{StartOutcome, StepStarter};
 pub use paging::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, clamp_limit};
 pub use plan_skills::{active_skill_keys, skills_section as planner_skills_section};
 pub use preferences::PreferenceService;
-pub use prompts::{LessonPrompts, ResearcherPrompts, RolePrompts, TutorModePrompts, TutorPrompts};
+pub use prompts::{
+    LessonPrompts, ResearcherPrompts, RolePrompts, TeacherPrompts, TutorModePrompts, TutorPrompts,
+};
 pub use research::{ResearchSettings, ResourceService, ResourcesView, RunResearch};
 pub use retry::{RetryPolicy, RetryingLlm, SystemRetryEnv};
 pub use review_migration::{MigrateReviewModel, MigrationReport};
