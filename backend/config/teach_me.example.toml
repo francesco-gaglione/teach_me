@@ -114,6 +114,14 @@ kind = "anthropic"
 # adds up to 8000 input tokens, and again on every repair.
 # max_fetches = 0
 
+# Voice call with a teacher (ADR 0026): environment only, there is no key in this file. On
+# only when all three are set; if any is missing the call is not offered. The API key is the one
+# of dictation and read-aloud (same ElevenLabs account) and a SECRET: server .env only.
+#   TEACH_ME_ELEVENLABS_AGENT_ID       the ElevenLabs agent that plays the teacher
+#   TEACH_ME_ELEVENLABS_API_KEY        shared with dictation and read-aloud
+#   TEACH_ME_CALL_MONTHLY_MINUTES      per-user monthly minutes; above it the app warns, never blocks
+#                                      (positive integer; a wrong value stops the start)
+
 # Keep this table last: keys after it would belong to it.
 # Traces over OTLP/HTTP (e.g. to Jaeger). Off unless an endpoint is set here or in the
 # standard OTEL_EXPORTER_OTLP_ENDPOINT variable (which wins; empty = off).

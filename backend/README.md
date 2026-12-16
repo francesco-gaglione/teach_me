@@ -99,6 +99,10 @@ ADR 0013 / `docs/contracts/audio.md`.
 - The engine can take minutes per paragraph: the adapter allows 15 minutes per request. The engine itself refuses texts over its own character limit (HTTP 400, reported as a failed synthesis).
 - Orphan clip files: after a database restore (`backup.sh restore`) the volume may hold `<clip id>.ogg` files that no `audio_clips` row mentions. They are harmless (never served, the clips are made again on demand), only disk space. To clear them, stop the service and empty the volume: `docker compose -p teach_me stop teach-me && docker run --rm -v teach_me_audio:/audio alpine sh -c 'rm -f /audio/*.ogg'`, then start it again (clips regenerate as lessons are opened).
 
+### Voice call with a teacher (ADR 0026)
+
+Storage and configuration only for now (the endpoints come later). The call is on only when `TEACH_ME_ELEVENLABS_AGENT_ID`, `TEACH_ME_ELEVENLABS_API_KEY` (the key of dictation and read-aloud, same account) and `TEACH_ME_CALL_MONTHLY_MINUTES` (per user, positive integer; above it the app warns, never blocks) are all set; any missing means the feature is off. A threshold that is set but not a positive integer stops the start. Migration 0043 adds the `calls` table: start, end, conversation id and duration, never audio or text. The month count sums the seconds of the user's closed calls started in the UTC calendar month and rounds the total up to whole minutes. See `deploy/.env.example`.
+
 ### Dictation (speech-to-text)
 
 ADR 0023 / `docs/contracts/stt.md`.
