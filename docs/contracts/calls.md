@@ -1,6 +1,6 @@
 # Contract: voice call with a teacher
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.0.1** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.0.2** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
 > The conventions of `api-conventions.md` apply (envelope of errors §7, ids §4, dates §5). Paths omit the `/api/v1` prefix.
 
 ## 1. Concepts
@@ -185,10 +185,11 @@ If the learner answers after `[pause_check]` the call stays paused until the fin
 4. Send §4.1 exactly once per started call whatever the ending, `conversation_id: null` when the conversation never opened; retry on network errors (the endpoint is idempotent).
 5. Send attempts as in any lesson (`lessons.md` §5); the call changes nothing in them.
 6. Store and log no call audio and no transcript.
+7. Android client library (decided for #117): the official ElevenLabs Agents Android SDK, `io.elevenlabs:elevenlabs-android` 0.14.0 (MIT), with WebRTC transport via LiveKit. This refines rule 3 for Android: the app opens the conversation with `conversation_token` only. `session_config` is not mapped to SDK overrides yet (§8). The three client tools of §5 are registered in the SDK as `show_block`, `start_exercise` and `end_call`, and return the §5 strings as the tool result.
 
 ## 8. Open points
 
-- **Prototype (#109) not run.** Whether `[exercise_result]` after an immediate tool return makes the teacher comment and resume, and how ElevenLabs takes per-session settings (token only or client overrides via `session_config`), are unverified. If the prototype contradicts §3 or §5–6, this contract is revised.
+- **Prototype (#109) not run.** Whether `[exercise_result]` after an immediate tool return makes the teacher comment and resume, and how ElevenLabs takes per-session settings (token only or client overrides via `session_config`), are unverified. If the prototype contradicts §3 or §5–6, this contract is revised. Android (#117): the app opens the conversation with `conversation_token` only; `session_config` is not mapped to SDK overrides yet, because its structure is still undefined, and this stays open until #109 is run.
 - **Start position.** `lesson-call.md` §1 and §15.5 propose that §3.1 takes the block in view so the teacher starts there. Not in v1.0: the teacher starts from the first block.
 - **Who pays for the Claude model** inside ElevenLabs Agents, and so whether §3.1 needs the user's LLM key (`409 llm_key_missing`): not established (ADR 0026, Open points). v1.0 does not check the key.
 - **Calls never ended without a conversation id** (§4.3, v1.0.1): resolved. The conversation id is stored on the call at start (§3.1, #115); a call without it counts 1800 seconds.

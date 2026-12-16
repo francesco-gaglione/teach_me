@@ -746,4 +746,5 @@
     <string name="pathstep_announce_generating">Breaking the topic down into skills.</string>
     <string name="pathstep_announce_proposed">The skills are ready to confirm. The “See the skills” button is available.</string>
     <string name="skillmap_toast_ready">The skills are ready to confirm.</string>
+    <string name="lesson_call_exercise_state">Call exercise: your turn</string>
 </resources>

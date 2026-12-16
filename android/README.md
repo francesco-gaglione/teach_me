@@ -23,7 +23,7 @@ Versions are pinned in `gradle/libs.versions.toml`; the Gradle wrapper pins Grad
 | `app` | Application, MainActivity, navigation, expanded list-detail container (`LibraryScreen`); `reminders/`: hourly WorkManager check of due review cards, notification, scheduler (ADR 0012) |
 | `core:designsystem` | `TeachTheme` + base components + Lucide icons + fonts |
 | `core:model` | Pure Kotlin: session and user scope, LLM key state, health, API error, models and repository interfaces of folders/topics, mission, resources, chat, lessons, skills (`Skills.kt`), next step (`NextStep.kt`), Tutor sessions (`TutorSession.kt`), reviews, read aloud and dictation; the review reminder rules |
-| `core:network` | Ktor client, one `*Api` per backend area (auth, folders/topics, mission, resources, documents, chat, lessons, skills, next step, Tutor sessions, reviews, audio, stt), SSE, error parsing |
+| `core:network` | Ktor client, one `*Api` per backend area (auth, folders/topics, mission, resources, documents, chat, lessons, skills, next step, Tutor sessions, reviews, audio, stt, calls), SSE, error parsing |
 | `core:data` | Session (`SessionRepository`, token wrapped by the Android Keystore), per-user queues, LLM key monitor, `LibraryStateRepository`; the repository implementations of `core:model` (library, mission, resources, chat, lessons, `DefaultSkillsRepository`, `DefaultNextStepRepository`, `DefaultTutorSessionRepository`, reviews, audio, stt); `Media3ClipPlayer`; device `settings` DataStore; flash inbox; last notified review count per user |
 | `core:ui` | Shared UI of the feature modules: dialog wiring, error mapping texts, topic state chip, dictation hosts, microphone and notification permission dialogs, LLM key notice and budget panel |
 | `sdui` | Lesson renderer: block registry and native components (incl. `prediction` and the socratic loop of `open_answer`), exercise state and local grading |
@@ -34,7 +34,7 @@ Versions are pinned in `gradle/libs.versions.toml`; the Gradle wrapper pins Grad
 | `feature:mission` | Topic tab "Mission": mission card, summary, preferences saved by the Tutor, research pointers; `TopicTab` and the tab row |
 | `feature:resources` | Topic tab "Fonti": links, uploaded documents, research progress |
 | `feature:chat` | Topic tab "Chat": messages, composer, Markdown, Tutor session strip and preparing panel |
-| `feature:lesson` | Topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
+| `feature:lesson` | Voice call session (`call/`: `CallSession`, `VoiceConversation` port, `CallLessonHost`, `CallVoiceFactory`; no call bar yet). `LessonCallController` (held by `LessonViewModel`: `startCall()`, `endCall()`, `callState`) is the `CallLessonHost` of the open lesson: `show_block`/`start_exercise` reveal the step of the block if needed and scroll to it (`CallScrollEffect`), and `CallSessionState.focusedBlockId` draws the ring of `lesson-call.md` §5 on the exercise (`Modifier.callFocus`; not the learner's highlights). The voice adapter binds `CallVoiceFactory`; without a binding `CallModule` gives an empty `Optional` and a call does not start, topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
 | `feature:review` | Review of due cards |
 
 Convention plugins live in `build-logic/` (`teachme.android.application|library|compose|hilt|feature`,
@@ -158,6 +158,19 @@ The fields and the Settings group (`DictationCard`, `DictationViewModel` in `fea
   `insertDictation` (pure insertion rules, returns the new `TextFieldValue`), icons `Mic`/`MicOff`.
 - **core:ui**: `rememberMicrophonePermission(introSeen, onIntroAccepted)` (first-use explanation, rationale, settings dialog).
 - `RECORD_AUDIO` is in the manifest (microphone `uses-feature` not required).
+
+## Voice call adapter (ElevenLabs Agents, `docs/contracts/calls.md`)
+
+- `feature:lesson/call/ElevenLabsVoiceConversation` implements `VoiceConversation` over the official SDK
+  `io.elevenlabs:elevenlabs-android` (WebRTC via LiveKit, version in the catalog). One instance per call, made by
+  `VoiceModule` (`CallVoiceFactory`). It sits in `feature:lesson` because the port and `ClientToolHandler` live there.
+- It connects with the `conversation_token` only (never logged or stored). `session_config` is opaque in the contract
+  and is ignored for now (TODO(#109) in the code, until the backend defines it). The three client tools
+  (`show_block`, `start_exercise`, `end_call`) call the `ClientToolHandler`; its string is the tool result.
+- `end(afterSpeech = true)` waits for the SDK mode to leave SPEAKING (cap 15 s), then ends the session.
+- LiveKit pulls `com.github.davidliu:audioswitch` from JitPack: `settings.gradle.kts` allows that one group only.
+- The manifest strips LiveKit's CAMERA, FOREGROUND_SERVICE_MEDIA_PROJECTION and ScreenCaptureService. RECORD_AUDIO
+  stays: the app must ask for it at runtime before `startCall()` (call UI, #118), the adapter does not.
 
 ## Design tokens
 

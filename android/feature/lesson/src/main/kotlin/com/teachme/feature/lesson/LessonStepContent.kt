@@ -63,6 +63,8 @@ internal fun LessonItemRow(
     onLockedTap: () -> Unit,
     /** The modifier of the row root from the lazy list (item animation); empty outside a list. */
     modifier: Modifier = Modifier,
+    /** The exercise the teacher sent the learner to during a call: it gets the ring (lesson-call.md section 5). */
+    callFocusedId: String? = null,
 ) {
     val item = items[index]
     // A control row below the previous block takes 16 dp of the gap (lesson-audio.md section 1).
@@ -81,6 +83,7 @@ internal fun LessonItemRow(
             Box(
                 modifier
                     .padding(top = blockTopPadding(items, index, audio))
+                    .callFocus(callFocusedId != null && callFocusedId == item.block.id)
                     .sectionReveal(ready.justRevealed == item.sectionIndex)
                     .questionPane(ready, item)
                     .then(
