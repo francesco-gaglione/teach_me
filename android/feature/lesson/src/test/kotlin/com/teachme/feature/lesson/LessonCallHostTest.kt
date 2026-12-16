@@ -13,6 +13,7 @@ import com.teachme.core.model.LessonView
 import com.teachme.feature.lesson.call.CallPhase
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.ClientToolHandler
+import com.teachme.feature.lesson.call.PAUSED_WAITING
 import com.teachme.feature.lesson.call.VoiceConversation
 import com.teachme.feature.lesson.call.VoiceStatus
 import com.teachme.sdui.logic.Outcome
@@ -174,7 +175,7 @@ class LessonCallHostTest {
             assertEquals("ok", voice.tool("show_block", "h1"))
             assertEquals("error: unknown_block", voice.tool("show_block", "nope"))
             assertEquals("error: not_an_exercise", voice.tool("start_exercise", "p1"))
-            assertEquals("paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]", voice.tool("start_exercise", "q1"))
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "q1"))
             runCurrent()
             assertEquals("q1", vm.callState.value.focusedBlockId)
         }
@@ -197,7 +198,7 @@ class LessonCallHostTest {
             val before = ready(vm).saved.revealedCount
             val section = sectionIndexOf(ready(vm), "q2")!!
             assertEquals(true, section >= before)
-            assertEquals("paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]", voice.tool("start_exercise", "q2"))
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "q2"))
             assertEquals(section + 1, ready(vm).saved.revealedCount)
             assertEquals(section, ready(vm).justRevealed)
             assertEquals("q2", vm.callScrollRequests.first().blockId)

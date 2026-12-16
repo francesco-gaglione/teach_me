@@ -204,7 +204,7 @@ class CallSessionTest {
     fun startExercisePausesAndMutes() =
         runTest {
             val r = rig().started()
-            assertEquals("paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]", r.conv.tool("start_exercise", "block_id" to "q1"))
+            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q1"))
             assertEquals(CallPhase.Paused, r.session.state.value.phase)
             assertEquals("q1", r.session.state.value.focusedBlockId)
             assertEquals(listOf("q1"), r.host.shown)
@@ -215,7 +215,7 @@ class CallSessionTest {
     fun startExerciseRetriesAnIncorrectOne() =
         runTest {
             val r = rig().started()
-            assertEquals("paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]", r.conv.tool("start_exercise", "block_id" to "q3"))
+            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q3"))
         }
 
     @Test
