@@ -12,8 +12,9 @@ use domain::SttEngineId;
 use domain::llm::LlmRole;
 use infrastructure::anthropic::{OPENROUTER_BASE_URL, openrouter_model_id};
 use infrastructure::{
-    AnthropicConfig, ApiAuth, ElevenLabsSttConfig, ElevenLabsTtsConfig, OpenAiSttConfig,
-    Qwen3TtsConfig, RoleModel, Secret, ServerKey, ServerKeyError, VOICE_PREFIX, parse_voices,
+    AnthropicConfig, ApiAuth, ElevenLabsConversations, ElevenLabsConversationsConfig,
+    ElevenLabsSttConfig, ElevenLabsTtsConfig, OpenAiSttConfig, Qwen3TtsConfig, RoleModel, Secret,
+    ServerKey, ServerKeyError, VOICE_PREFIX, parse_voices,
 };
 use serde::Deserialize;
 
@@ -138,6 +139,8 @@ pub struct VoiceCallConfig {
     pub api_key: Secret,
     /// `TEACH_ME_CALL_MONTHLY_MINUTES`: per user, a warning and never a block.
     pub monthly_minutes_threshold: u32,
+    /// `TEACH_ME_ELEVENLABS_URL`, shared with dictation and read-aloud.
+    pub base_url: String,
 }
 
 /// Models and provider settings (ADR 0004).
@@ -537,14 +540,23 @@ fn merge_voice_call(
                 })
         })
         .transpose()?;
-    Ok(match (agent_id, api_key, threshold) {
-        (Some(agent_id), Some(api_key), Some(monthly_minutes_threshold)) => Some(VoiceCallConfig {
-            agent_id,
-            api_key,
-            monthly_minutes_threshold,
-        }),
-        _ => None,
-    })
+    let (Some(agent_id), Some(api_key), Some(monthly_minutes_threshold)) =
+        (agent_id, api_key, threshold)
+    else {
+        return Ok(None);
+    };
+    let mut check = ElevenLabsConversationsConfig::new(api_key.clone());
+    if let Some(url) = var("TEACH_ME_ELEVENLABS_URL") {
+        check.base_url = url;
+    }
+    ElevenLabsConversations::new(&check)
+        .map_err(|e| invalid("TEACH_ME_ELEVENLABS_URL", e.to_string()))?;
+    Ok(Some(VoiceCallConfig {
+        agent_id,
+        api_key,
+        monthly_minutes_threshold,
+        base_url: check.base_url,
+    }))
 }
 
 /// `TEACH_ME_TTS_PROVIDER`: `local` (default) or `elevenlabs`.

@@ -119,15 +119,16 @@ pub use placement::{
 };
 pub use ports::llm;
 pub use ports::{
-    AttemptEvidence, AttemptRepository, AudioQueue, CallRepository, ChatRepository, ClipRepository,
-    ClipStore, Clock, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
-    HighlightRepository, IdGenerator, JobRepository, LearningRepository, LessonRepository,
-    LlmUsageRepository, MissionRepository, OptimizerError, ParameterOptimizer, PasswordHasher,
-    PreferenceRepository, RecordSkill, RepositoryError, ResourceRepository,
-    ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
-    SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
-    SpeechSynthesizer, SpeechTranscriber, StoredFile, StrokeRepository, TokenIssuer,
-    TopicEventPublisher, TopicRepository, TtsUsage, TutorSessionRepository, UserRepository,
+    AttemptEvidence, AttemptRepository, AudioQueue, CallConversationError, CallConversations,
+    CallRepository, ChatRepository, ClipRepository, ClipStore, Clock, ConversationDuration,
+    CryptoError, DocumentRepository, EvidenceRepository, FolderRepository, HighlightRepository,
+    IdGenerator, JobRepository, LearningRepository, LessonRepository, LlmUsageRepository,
+    MissionRepository, OptimizerError, ParameterOptimizer, PasswordHasher, PreferenceRepository,
+    RecordSkill, RepositoryError, ResourceRepository, ReviewMigrationRepository,
+    ReviewOptimizationRepository, ReviewRepository, ReviewScheduler, SchedulerError, SecretCipher,
+    SessionRepository, SkillBasis, SkillRepository, SpeechSynthesizer, SpeechTranscriber,
+    StoredFile, StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, TtsUsage,
+    TutorSessionRepository, UserRepository,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{

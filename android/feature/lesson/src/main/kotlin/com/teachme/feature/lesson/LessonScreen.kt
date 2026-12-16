@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -315,6 +316,12 @@ internal fun LessonContent(
         scrollToKey = ::scrollToKey,
     )
 
+    CallScrollEffect(vm, listState, latestItems, scrollGap)
+    val callFocusedId =
+        vm.callState
+            .collectAsState()
+            .value.focusedBlockId
+
     val audio = LocalLessonAudio.current.state
     val listenAction =
         rememberLessonListening(audio, audioVm, listState, latestItems, latest, toast, scope, ::scrollToKey)
@@ -518,6 +525,7 @@ internal fun LessonContent(
                                     items = items,
                                     ready = ready,
                                     audio = audio,
+                                    callFocusedId = callFocusedId,
                                     qualityNote = qualityNote,
                                     qualityFocus = qualityFocus,
                                     qualityFocusKey = qualityFocusKey,

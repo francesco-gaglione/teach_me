@@ -746,4 +746,5 @@
     <string name="pathstep_announce_generating">Sto scomponendo l\'argomento in abilità.</string>
     <string name="pathstep_announce_proposed">Le abilità sono pronte da confermare. Il pulsante «Guarda le abilità» è disponibile.</string>
     <string name="skillmap_toast_ready">Le abilità sono pronte da confermare.</string>
+    <string name="lesson_call_exercise_state">Esercizio della chiamata: tocca a te</string>
 </resources>

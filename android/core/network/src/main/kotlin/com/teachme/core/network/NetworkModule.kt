@@ -1,5 +1,6 @@
 package com.teachme.core.network
 
+import com.teachme.core.model.CallsApi
 import com.teachme.core.model.SettingsRepository
 import dagger.Binds
 import dagger.Module
@@ -54,6 +55,9 @@ abstract class NetworkBindingsModule {
 
     @Binds
     abstract fun bindSttApi(impl: KtorSttApi): SttApi
+
+    @Binds
+    abstract fun bindCallsApi(impl: KtorCallsApi): CallsApi
 
     @Binds
     abstract fun bindReviewsApi(impl: KtorReviewsApi): ReviewsApi

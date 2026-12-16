@@ -3404,3 +3404,134 @@ pub fn owner_keys() -> Arc<crate::LlmKeys> {
     users.give_key(UserId::OWNER, &cipher, "sk-owner");
     Arc::new(crate::LlmKeys::new(users, cipher))
 }
+
+/// In-memory voice-call bookkeeping.
+#[derive(Default)]
+pub struct MemCalls {
+    pub calls: Mutex<Vec<domain::Call>>,
+    /// Seconds a concurrent end stores just before the next `close`, which
+    /// then loses.
+    pub race: Mutex<Option<u32>>,
+}
+
+#[async_trait]
+impl domain::CallRepository for MemCalls {
+    async fn create(&self, call: &domain::Call) -> Result<(), RepositoryError> {
+        self.calls.lock().unwrap().push(call.clone());
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        user: UserId,
+        id: domain::CallId,
+    ) -> Result<Option<domain::Call>, RepositoryError> {
+        Ok(self
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.id == id && c.user_id == user)
+            .cloned())
+    }
+
+    async fn close(
+        &self,
+        user: UserId,
+        id: domain::CallId,
+        ended_at: OffsetDateTime,
+        conversation_id: Option<&str>,
+        duration_seconds: u32,
+    ) -> Result<bool, RepositoryError> {
+        let mut calls = self.calls.lock().unwrap();
+        let call = calls
+            .iter_mut()
+            .find(|c| c.id == id && c.user_id == user)
+            .ok_or(RepositoryError::NotFound)?;
+        if let Some(winner) = self.race.lock().unwrap().take() {
+            call.ended_at = Some(ended_at);
+            call.duration_seconds = Some(winner);
+            return Ok(false);
+        }
+        if call.ended_at.is_some() {
+            return Ok(false);
+        }
+        call.ended_at = Some(ended_at);
+        if let Some(id) = conversation_id {
+            call.conversation_id = Some(id.to_owned());
+        }
+        call.duration_seconds = Some(duration_seconds);
+        Ok(true)
+    }
+
+    async fn open_started_before(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> Result<Vec<domain::Call>, RepositoryError> {
+        Ok(self
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.is_open() && c.started_at <= cutoff)
+            .cloned()
+            .collect())
+    }
+
+    async fn month_seconds(
+        &self,
+        user: UserId,
+        now: OffsetDateTime,
+    ) -> Result<u64, RepositoryError> {
+        Ok(self
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| {
+                c.user_id == user
+                    && c.started_at.year() == now.year()
+                    && c.started_at.month() == now.month()
+            })
+            .filter_map(|c| c.duration_seconds)
+            .map(u64::from)
+            .sum())
+    }
+}
+
+/// A conversation service that counts its requests.
+pub struct FakeConversations {
+    pub answer: Mutex<Result<domain::ConversationDuration, String>>,
+    pub requests: Mutex<Vec<String>>,
+}
+
+impl FakeConversations {
+    pub fn answering(answer: Result<domain::ConversationDuration, String>) -> Arc<Self> {
+        Arc::new(Self {
+            answer: Mutex::new(answer),
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub fn request_count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+}
+
+#[async_trait]
+impl domain::CallConversations for FakeConversations {
+    async fn duration(
+        &self,
+        conversation_id: &str,
+    ) -> Result<domain::ConversationDuration, domain::CallConversationError> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push(conversation_id.to_owned());
+        self.answer
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(domain::CallConversationError::Failed)
+    }
+}

@@ -180,6 +180,8 @@ pub struct AppState {
     audio_worker: Option<Arc<AudioWorker>>,
     /// Dictation (`stt.md`); answers "off" without an engine.
     pub dictation: Arc<application::DictationService>,
+    /// Voice calls (`calls.md`); `None` when the feature is not configured.
+    pub calls: Option<Arc<application::CallService>>,
     /// What `GET /ready` asks; also owns the job runner's heartbeat.
     pub ready: Arc<crate::ready::Readiness>,
     import: Arc<ImportDocument>,
@@ -269,6 +271,14 @@ impl AppState {
     pub fn with_stt_engines(mut self, engines: SttEngines, preferred: SttEngineId) -> Self {
         self.ready = Arc::new(self.ready.with_stt(&engines));
         self.dictation = Arc::new(application::DictationService::new(engines, preferred));
+        self
+    }
+
+    /// Turns the voice call on (`calls.md` §1); without it every call route
+    /// answers `503 call_unavailable`.
+    #[must_use]
+    pub fn with_voice_calls(mut self, calls: Arc<application::CallService>) -> Self {
+        self.calls = Some(calls);
         self
     }
 
@@ -741,6 +751,7 @@ impl AppState {
                 SttEngines::default(),
                 SttEngineId::Local,
             )),
+            calls: None,
             audio,
             audio_worker,
             ready,
