@@ -11,6 +11,7 @@ android {
 
 dependencies {
     implementation(project(":sdui"))
+    implementation(libs.elevenlabs.android)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.compose.ui.test.junit4)

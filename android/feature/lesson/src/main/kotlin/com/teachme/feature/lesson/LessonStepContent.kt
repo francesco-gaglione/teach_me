@@ -61,6 +61,8 @@ internal fun LessonItemRow(
     missingCount: Int,
     onContinue: () -> Unit,
     onLockedTap: () -> Unit,
+    /** The exercise the teacher sent the learner to during a call: it gets the ring (lesson-call.md section 5). */
+    callFocusedId: String? = null,
     /** The modifier of the row root from the lazy list (item animation); empty outside a list. */
     modifier: Modifier = Modifier,
 ) {
@@ -81,6 +83,7 @@ internal fun LessonItemRow(
             Box(
                 modifier
                     .padding(top = blockTopPadding(items, index, audio))
+                    .callFocus(callFocusedId != null && callFocusedId == item.block.id)
                     .sectionReveal(ready.justRevealed == item.sectionIndex)
                     .questionPane(ready, item)
                     .then(

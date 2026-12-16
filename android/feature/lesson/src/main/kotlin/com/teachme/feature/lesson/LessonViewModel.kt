@@ -8,6 +8,7 @@ import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AppClock
 import com.teachme.core.model.AttemptQueue
+import com.teachme.core.model.CallsApi
 import com.teachme.core.model.KeyNoticeSource
 import com.teachme.core.model.LessonDocumentSource
 import com.teachme.core.model.LessonRepository
@@ -22,6 +23,8 @@ import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicTabInbox
 import com.teachme.core.model.TopicTabNames
 import com.teachme.core.model.TutoringMode
+import com.teachme.feature.lesson.call.CallSessionState
+import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.sdui.highlight.Highlight
 import com.teachme.sdui.highlight.HighlightColor
 import com.teachme.sdui.ink.InkColor
@@ -81,6 +84,10 @@ class LessonViewModel
         /** Told when the Grader evaluated an answer: the service works, so a remembered credit or key problem is stale. */
         llmKey: LlmKeyMonitor = NoLlmKeyMonitor,
         clock: AppClock = AppClock { System.currentTimeMillis() },
+        /** The voice call of the lesson (calls.md): the backend part. */
+        callsApi: CallsApi = NoCallsApi,
+        /** Makes the voice conversation of a call; empty until an adapter binds a [CallVoiceFactory]. */
+        voiceFactory: java.util.Optional<CallVoiceFactory> = java.util.Optional.empty(),
     ) : ViewModel() {
         /** Key of the lesson, from the navigation argument of the same name: the lesson id, or a sample's key. */
         val key: String = handle.get<String>("key").orEmpty()
@@ -108,6 +115,20 @@ class LessonViewModel
                 highlightSync,
                 strokeSync,
             )
+
+        private val call = LessonCallController(host, callsApi, voiceFactory.orElse(null))
+
+        /** The state of the voice call: [CallSessionState.focusedBlockId] is the exercise the teacher sent the learner to. */
+        val callState: StateFlow<CallSessionState> get() = call.state
+
+        /** Scroll commands of the call (`show_block`, `start_exercise`), for the lesson screen. */
+        internal val callScrollRequests get() = call.scrollRequests
+
+        /** Starts the voice call of this lesson (no-op when one runs, or without a voice adapter). */
+        fun startCall() = call.startCall()
+
+        /** The learner's "Termina chiamata". */
+        fun endCall() = call.endCall()
 
         init {
             startPersisting()
@@ -587,6 +608,7 @@ class LessonViewModel
         }
 
         override fun onCleared() {
+            call.release()
             persistNow()
         }
     }
