@@ -27,6 +27,7 @@ pub mod sdui;
 pub mod shape;
 pub mod skills;
 pub mod socratic_seed;
+pub mod teacher;
 pub mod tutor;
 pub mod tutor_modes;
 pub mod tutor_session;
@@ -54,13 +55,14 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         Role::Grader => grader::run(env, suite, case).await,
         Role::Recorder => recorder::run(env, suite, case).await,
         Role::Skills => skills::run(env, suite, case).await,
+        Role::Teacher => teacher::run(env, suite, case).await,
     }
 }
 
 /// The version string of the role's prompts, as the backend logs it.
 #[must_use]
 pub fn prompt_version(role: Role) -> String {
-    use application::{LessonPrompts, ResearcherPrompts, TutorPrompts};
+    use application::{LessonPrompts, ResearcherPrompts, TeacherPrompts, TutorPrompts};
     let lessons = LessonPrompts::embedded();
     match role {
         Role::Tutor => TutorPrompts::embedded().version,
@@ -70,6 +72,7 @@ pub fn prompt_version(role: Role) -> String {
         Role::Grader => lessons.grader.version,
         Role::Recorder => lessons.recorder.version,
         Role::Skills => application::prompts::skill_prompts().version,
+        Role::Teacher => TeacherPrompts::embedded().version,
     }
     .trim()
     .to_owned()

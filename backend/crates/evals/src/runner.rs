@@ -113,6 +113,17 @@ pub fn estimate_run(role: Role, case: &Case, models: &Models, max_searches: u32)
             ) * 1.3
                 + judge(1, 5_000 + records * 150, 700)
         }
+        Role::Teacher => {
+            // Per step: a call that shows a block (or hands off an exercise)
+            // and the one after the tool result. The prompt with the lesson is
+            // about 2,800 tokens, and the history (the case's and the steps') is added by `step_input_tokens`.
+            let model = models.of(LlmRole::Tutor);
+            let calls: f64 = roles::teacher::step_input_tokens(case)
+                .into_iter()
+                .map(|input| 1.8 * typical_cost(model, input, 150, 0))
+                .sum();
+            calls * 1.3 + judge(judged_steps(case), 3_500, 500)
+        }
         Role::Generator => {
             typical_cost(models.of(LlmRole::Generator), 10_000, 14_000, 0) * 1.4
                 + judge(1, 9_000, 1_000)

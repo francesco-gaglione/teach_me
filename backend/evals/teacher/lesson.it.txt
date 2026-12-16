@@ -1,0 +1,8 @@
+[h_intro] heading: (level 1) Le percentuali nella vita di tutti i giorni
+[p_cosa] paragraph: Una percentuale è una frazione di 100. Il 25% significa 25 ogni 100, cioè un quarto.
+[q_sconto] quiz_single: Una giacca costa 80 euro ed è scontata del 25%. Quanto vale lo sconto?
+  - 5 euro
+  - 20 euro
+  - 25 euro
+[p_aumento] paragraph: Per aumentare un prezzo di una certa percentuale lo si moltiplica per 1 più la percentuale: un aumento del 30% significa moltiplicare per 1,3.
+[p_fine] paragraph: Chiediti sempre «percentuale di cosa?»: la base decide il risultato.

@@ -65,6 +65,26 @@ Se la bozza aperta è una proposta di cambio (esiste anche la confermata) l'inte
 
 Il testo finale del blocco di sistema è `system.md` seguito dal blocco `context.md` renderizzato, come **due blocchi di sistema separati** (vedi `llm-port.md` §6 e §10).
 
+## Teacher (`teacher/`, `teacher-v1`, tools `teacher-tools-v1`)
+
+The teacher of the voice call (ADR 0026, contract `docs/contracts/calls.md`, issue #113). It does not run on the LLM port: the LLM is the Claude model of the ElevenLabs agent, so this prompt is sent to ElevenLabs as a **per-session override** when the backend issues the conversation token (decision #105, issue #115). The text is portable (no provider feature); only the tool wiring depends on the agent platform.
+
+| File | Role |
+|---|---|
+| `VERSION` | `teacher-v1`; increment at every change of the text; log it with the call |
+| `system.md` | static, no placeholders: teaching style, exercises, the answers of the three tools, the app messages of `calls.md` §6, spoken style |
+| `context.md` | variable part, exactly two placeholders (a different or missing one is a startup/test error) |
+| `tools.json` | `{version, tools:[{name, description, input_schema}]}` for `show_block`, `start_exercise`, `end_call`, mirroring `calls.md` §5 (`end_call.reason` enum: `lesson_finished`, `learner_request`, `time_limit`, `silence`, `paused_timeout`). The backend maps it to the agent's client tools; the tool result strings are the exact ones of §5 |
+
+Placeholders of `context.md`:
+
+| Variable | Value |
+|---|---|
+| `{{content_language}}` | the topic's content language, same value as for the other roles (`italiano` or `inglese`); the teacher speaks only this language |
+| `{{lesson_text}}` | `call_lesson_text` (`application/src/call_lesson.rs`): one line per block, `[id] type: text`, extra lines indented by two spaces, exercises with their text and never their solutions |
+
+The prompt sent to the session is `system.md` followed by the rendered `context.md`. The static part comes first so that a provider with prefix caching can reuse it across calls; the lesson comes last. The per-session text is rendered once when the token is issued and is not changed during the call, so the tool results and the app messages are the only way the state reaches the teacher. Evals: `evals/README.md`, section "Teacher".
+
 ## Tutor, prima versione (storico)
 
 | Variabile (`context.md`) | Valore | Note |

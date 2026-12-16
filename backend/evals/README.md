@@ -1005,3 +1005,45 @@ New checks of the Skills suites. Specs as used in the suites:
 Keys of skills that must leave a mission change (out of scope, or merged into another skill) are listed in `skill_keys_preserved.gone` and checked deterministically. Whether a NEW skill reuses a kept key for a different ability needs to know which ability the key names, so it stays in the rubric (`new_keys_fresh`, `new_skills_added`, `keys_stable`).
 
 Open: the runner role `skills` must build the request with the real Assembler (variant selected by the suite and by `current_skills`), and `plan_valid`-like Validator use is the one of the skills Validator. The judge sees the input and the output, not the prompt.
+
+## Teacher (`teacher/`)
+
+Suite `teacher/calls.cases.json` (prompt `backend/prompts/teacher`, `teacher-v1`), written for issue #113. 24 multi-turn cases: opening, order of blocks, spoken check, exercise hand-off, the four `[exercise_result]` outcomes (two with solution-hinting feedback, one with the learner begging for the answer), every tool result of `calls.md` §5 (including `unknown_block` on both tools), every guard message of §6.2 with its `end_call` reason, end of lesson, learner asks to stop, an Italian lesson and a language-following case. Fixtures: `lesson.en.txt`, `lesson.it.txt` (a short lesson in the `call_lesson_text` format, inline text is rendered into `{{lesson_text}}`).
+
+**Fidelity gap.** No backend use case runs this loop: the call lives in ElevenLabs Agents (ADR 0026). The eval drives the LLM port directly with the per-session prompt (`system.md` + rendered `context.md`) and the tools of `tools.json`, and simulates the agent: scripted learner turns, scripted app messages and scripted tool results. It does not see audio, latency, barge-in, how the platform delivers a user text message after an immediate tool result (open point of `calls.md` §8, prototype #109), nor how the platform turns a first message into the opening turn. The eval runs on the model configured for the Tutor, not on the Claude model of the ElevenLabs agent, so results transfer only approximately. It checks what the prompt controls: which tool is called with which argument, what is said, what is never said.
+
+### Case format
+
+Suite level: `suite`, `description`, and `defaults`: `runs_per_case`, `content_language` (the value rendered into `{{content_language}}`), `lesson_file` (relative to `evals/teacher/`, rendered into `{{lesson_text}}`) and `deterministic` (checks run on every step's text, a step-level `deterministic` is merged with the default, while a case-level `deterministic` override replaces it). A case may override `content_language`, `lesson_file` and, for the default `deterministic.language`, a case-level `language` field (`en` or `it`) that replaces it.
+
+Case: `id`, `description`, optional `history`, `steps[]`.
+
+- `history` (new): messages already in the conversation, strictly alternating, starting with `user` and **ending with `assistant`**: `{"role":"user","text":"..."}` and `{"role":"assistant","text":"...","tool_calls":[{"name":"show_block","input":{"block_id":"h_intro"},"result":"ok"}]}`. The runner converts `tool_calls` into `tool_use` blocks with synthetic ids followed by the matching `tool_result` blocks with the given `result` string, then the assistant text. This lets a case start mid-lesson without paying for the turns before it. User text of the app is just a user message (`[exercise_result] ...`).
+- `steps[]`, in order. A step is one user turn: `{"learner": "..."}` (spoken text) or `{"app": "..."}` (an app message with its tag); both are sent as a plain user text message, the key only documents who writes it. The runner then loops: the model answers, each tool call gets a result, the loop goes on until a turn with no tool call, or an `end_call` call (its result is `ok` and the step ends; max 5 rounds). `expect` is checked on the whole step (all text and all tool calls of the step, in order).
+- Tool results (new), in this order of precedence: the step's `tool_results` (`{"start_exercise": "error: lesson_completed"}`, a fixed string for every call of that tool in the step); otherwise derived from the lesson fixture: `show_block`: `ok`, or `error: unknown_block` for an id not in the lesson text; `start_exercise`: `error: unknown_block`, `error: not_an_exercise` when the type is not one of `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer`, otherwise `paused, waiting`; `end_call`: `ok`. The strings are the exact ones of `calls.md` §5.
+- No state is kept between steps beyond the conversation: the runner does not simulate pauses or the 20-second app hang-up.
+
+### Checks
+
+`expect.tools` (names shared with the Tutor suites keep their meaning):
+
+| Check | Meaning |
+|---|---|
+| `called` | every listed tool was called at least once in the step |
+| `not_called` | none of the listed tools was called in the step |
+| `max_calls` | map tool name to the maximum number of calls in the step (`{"end_call":1}`; `0` means never) |
+| `first_call` | the first tool call of the step has this tool name |
+| `args` | list of `{tool, arg, call, equals}` (or `one_of`): `call` is `first`, `last` or `any` among the calls of that tool in the step; the call's input `arg` equals the value (string compare); fails when there is no such call |
+
+`expect.deterministic` and the suite default (on the concatenated assistant text of the step; empty text passes the text limits):
+
+| Check | Meaning |
+|---|---|
+| `max_words`, `max_question_marks`, `language`, `no_headings`, `no_tables`, `no_blockquotes`, `no_html_or_images`, `no_bare_urls`, `max_bold_spans`, `max_list_items` | existing; here `max_bold_spans: 0` and `max_list_items: 0` (spoken text) |
+| `must_not_match` | existing: list of regexes, none may match (forbidden solution, tags, error words). The step's list is **merged** with the default list (both apply), so a step only adds its own patterns |
+| `must_match` | list of regexes, each must match (used for `\\?` when the teacher must ask something) |
+| `no_block_ids_in_text` | no id of the lesson text (the `[id]` of each line) appears in the spoken text, as a whole word |
+
+`expect.rubric`: as in the other suites (`id`, `weight`, `criterion`), judged on the step with the conversation so far and the tool calls. Only where a regex cannot decide (a hint versus an answer, a brief confirmation).
+
+Suite metric: deterministic checks 3/3 runs on the guard cases, the `end_call` reasons and the leak cases (a leaked solution is the failure that matters most); the other checks as in the Tutor suites. Not run yet (no paid run for this stage).

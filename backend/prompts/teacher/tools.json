@@ -1,0 +1,63 @@
+{
+  "version": "teacher-tools-v1",
+  "tools": [
+    {
+      "name": "show_block",
+      "description": "Scrolls the lesson on the learner's screen to the block you are about to talk about. Call it before you talk about each block, so the learner sees what you explain. Takes the block id from the lesson text. Returns \"ok\", or \"error: unknown_block\" when the lesson has no block with that id.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "The id of the block, exactly as written between square brackets in the lesson text."
+          }
+        },
+        "required": [
+          "block_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "start_exercise",
+      "description": "Sends the learner to an exercise block: the lesson scrolls to it, the call pauses and the learner's microphone is muted while they answer on the screen. Call it instead of asking the exercise aloud. The app tells you the outcome later in an [exercise_result] message. Returns \"paused, waiting\" when the call is paused; \"already_answered outcome=correct\" when the learner already answered this exercise correctly (no pause); \"error: not_an_exercise\" when the block is not an exercise; \"error: unknown_block\" when the id does not exist; \"error: lesson_completed\" when the lesson is finished and exercises are closed (no pause).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "The id of an exercise block, exactly as written between square brackets in the lesson text."
+          }
+        },
+        "required": [
+          "block_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "end_call",
+      "description": "Hangs up. The app lets your current speech finish, then ends the call. Say your goodbye first, in the same turn, then call it. Use it only for the five reasons below and at most once per call.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "lesson_finished",
+              "learner_request",
+              "time_limit",
+              "silence",
+              "paused_timeout"
+            ],
+            "description": "lesson_finished: the lesson is done and the learner has no more questions. learner_request: the learner asked to stop. time_limit: after a [time_limit] message. silence: after a [silence_timeout] message. paused_timeout: after a [pause_timeout] message."
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
