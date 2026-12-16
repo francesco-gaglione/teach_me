@@ -124,6 +124,20 @@ pub struct Config {
     pub elevenlabs_tts_monthly_chars: u64,
     /// `TEACH_ME_TTS_PROVIDER`: whose default voice is the server default.
     pub tts_provider: TtsProvider,
+    /// Voice calls with a teacher (ADR 0026 §9); `None` when any of the
+    /// three settings is missing, and the feature is off.
+    pub voice_call: Option<VoiceCallConfig>,
+}
+
+/// Settings of the voice call with a teacher (ADR 0026 §9, §11).
+#[derive(Debug, Clone)]
+pub struct VoiceCallConfig {
+    /// `TEACH_ME_ELEVENLABS_AGENT_ID`: the `ElevenLabs` agent that plays the teacher.
+    pub agent_id: String,
+    /// `TEACH_ME_ELEVENLABS_API_KEY`, the one of dictation and read-aloud.
+    pub api_key: Secret,
+    /// `TEACH_ME_CALL_MONTHLY_MINUTES`: per user, a warning and never a block.
+    pub monthly_minutes_threshold: u32,
 }
 
 /// Models and provider settings (ADR 0004).
@@ -327,6 +341,7 @@ impl Config {
                 .is_some_and(|v| !v.trim().is_empty()),
             elevenlabs_tts_monthly_chars: merge_monthly_chars(&var)?,
             tts_provider: merge_tts_provider(&var)?,
+            voice_call: merge_voice_call(&var)?,
         })
     }
 }
@@ -493,6 +508,43 @@ fn merge_monthly_chars(var: &impl Fn(&str) -> Option<String>) -> Result<u64, Con
                 )
             }),
     }
+}
+
+/// On only with the agent id, the key and the threshold all set: a call needs
+/// all of them, so a partial setup means "not configured" (ADR 0026 §9). A
+/// threshold that is set but wrong stops the start, like the monthly chars.
+fn merge_voice_call(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<VoiceCallConfig>, ConfigError> {
+    let agent_id = var("TEACH_ME_ELEVENLABS_AGENT_ID")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let api_key = var("TEACH_ME_ELEVENLABS_API_KEY")
+        .as_deref()
+        .and_then(Secret::new);
+    let threshold = var("TEACH_ME_CALL_MONTHLY_MINUTES").filter(|v| !v.trim().is_empty());
+    let threshold = threshold
+        .map(|v| {
+            v.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| {
+                    invalid(
+                        "TEACH_ME_CALL_MONTHLY_MINUTES",
+                        "must be a positive integer",
+                    )
+                })
+        })
+        .transpose()?;
+    Ok(match (agent_id, api_key, threshold) {
+        (Some(agent_id), Some(api_key), Some(monthly_minutes_threshold)) => Some(VoiceCallConfig {
+            agent_id,
+            api_key,
+            monthly_minutes_threshold,
+        }),
+        _ => None,
+    })
 }
 
 /// `TEACH_ME_TTS_PROVIDER`: `local` (default) or `elevenlabs`.
@@ -1065,6 +1117,54 @@ mod tests {
             let mut set = EL_TTS.to_vec();
             set.push((name, value));
             assert!(Config::load(None, env(&set)).is_err(), "{name}={value}");
+        }
+    }
+
+    #[test]
+    fn the_voice_call_needs_the_agent_the_key_and_the_threshold() {
+        let all = [
+            ("TEACH_ME_SECRET_KEY", KEY),
+            ("TEACH_ME_ELEVENLABS_AGENT_ID", " agent_1 "),
+            ("TEACH_ME_ELEVENLABS_API_KEY", "xi-key"),
+            ("TEACH_ME_CALL_MONTHLY_MINUTES", "120"),
+        ];
+        let call = Config::load(None, env(&all)).unwrap().voice_call.unwrap();
+        assert_eq!(call.agent_id, "agent_1");
+        assert_eq!(call.api_key.expose(), "xi-key");
+        assert_eq!(call.monthly_minutes_threshold, 120);
+        assert!(!format!("{call:?}").contains("xi-key"));
+
+        for missing in 1..all.len() {
+            let set: Vec<_> = all
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != missing)
+                .map(|(_, p)| *p)
+                .collect();
+            let c = Config::load(None, env(&set)).unwrap();
+            assert!(c.voice_call.is_none(), "without {}", all[missing].0);
+        }
+        // A blank value counts as missing.
+        let mut blank = all.to_vec();
+        blank[1] = ("TEACH_ME_ELEVENLABS_AGENT_ID", "  ");
+        assert!(
+            Config::load(None, env(&blank))
+                .unwrap()
+                .voice_call
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_wrong_call_threshold_stops_the_start() {
+        for value in ["0", "-3", "many", "1.5", "99999999999"] {
+            let set = [
+                ("TEACH_ME_SECRET_KEY", KEY),
+                ("TEACH_ME_ELEVENLABS_AGENT_ID", "agent_1"),
+                ("TEACH_ME_ELEVENLABS_API_KEY", "xi-key"),
+                ("TEACH_ME_CALL_MONTHLY_MINUTES", value),
+            ];
+            assert!(Config::load(None, env(&set)).is_err(), "{value}");
         }
     }
 

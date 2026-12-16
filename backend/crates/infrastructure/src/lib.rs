@@ -3,6 +3,7 @@
 pub mod anthropic;
 pub mod audio;
 pub mod audio_queue;
+pub mod calls;
 pub mod chat;
 pub mod clock;
 pub mod crypto;
@@ -34,6 +35,7 @@ pub use self::fsrs::FsrsScheduler;
 pub use anthropic::{AnthropicConfig, AnthropicProvider, ApiAuth, RoleModel};
 pub use audio::{FsClipStore, SqliteClipRepository};
 pub use audio_queue::SqliteAudioQueue;
+pub use calls::SqliteCallRepository;
 pub use chat::SqliteChatRepository;
 pub use clock::SystemClock;
 pub use crypto::{Argon2idHasher, OsTokenIssuer, ServerKey, ServerKeyError, XChaChaSecretCipher};

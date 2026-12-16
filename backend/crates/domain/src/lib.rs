@@ -3,6 +3,7 @@
 pub mod assessing;
 pub mod audio;
 pub mod backfill;
+pub mod call;
 pub mod chat;
 pub mod completion;
 pub mod demotion;
@@ -42,6 +43,7 @@ pub use audio::{
     SpeechError, SynthesizedClip, Voice, clip_key, text_hash, usage_month,
 };
 pub use backfill::{AGAIN_WINDOW, RecordHistory, RecordReviewHistory, backfill_estimate};
+pub use call::{Call, minutes_from_seconds};
 pub use chat::{
     ChatCursor, ChatErrorCode, ChatMessage, ChatRuleError, MessageError, MessagePart, MessageRole,
     MessageStatus, MessageText, has_active_turn,
@@ -65,9 +67,9 @@ pub use evidence::{
 };
 pub use folder::{Folder, FolderCursor, FolderName, FolderSummary, NewFolder};
 pub use ids::{
-    AttemptId, ClipId, ComponentRequestId, DocumentId, EvidenceId, FolderId, GlossaryTermId, JobId,
-    LearningRecordId, LessonId, MessageId, PreferenceId, ResourceId, ReviewCardId, ReviewLogId,
-    SessionId, SlotId, TopicId, TutorSessionId, UserId, parse_uuid,
+    AttemptId, CallId, ClipId, ComponentRequestId, DocumentId, EvidenceId, FolderId,
+    GlossaryTermId, JobId, LearningRecordId, LessonId, MessageId, PreferenceId, ResourceId,
+    ReviewCardId, ReviewLogId, SessionId, SlotId, TopicId, TutorSessionId, UserId, parse_uuid,
 };
 pub use job::{
     Job, JobCursor, JobError, JobErrorCode, JobKind, JobProgress, JobResult, JobRuleError,
@@ -117,8 +119,8 @@ pub use placement::{
 };
 pub use ports::llm;
 pub use ports::{
-    AttemptEvidence, AttemptRepository, AudioQueue, ChatRepository, ClipRepository, ClipStore,
-    Clock, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
+    AttemptEvidence, AttemptRepository, AudioQueue, CallRepository, ChatRepository, ClipRepository,
+    ClipStore, Clock, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
     HighlightRepository, IdGenerator, JobRepository, LearningRepository, LessonRepository,
     LlmUsageRepository, MissionRepository, OptimizerError, ParameterOptimizer, PasswordHasher,
     PreferenceRepository, RecordSkill, RepositoryError, ResourceRepository,
