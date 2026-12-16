@@ -84,6 +84,14 @@ impl Glossary<'_> {
     }
 }
 
+/// Plain, single-line text of an inline-markdown field, with glossary
+/// references resolved against the document's glossary and citations dropped.
+/// Same cleaner as the voice, so every reader of a lesson agrees on it.
+#[must_use]
+pub fn clean_markdown(document: &Value, md: &str) -> String {
+    clean_inline(md, &Glossary(document.get("glossary")))
+}
+
 /// Collapses runs of whitespace to one space and trims the ends.
 fn squash(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")

@@ -42,7 +42,7 @@ pub use socratic::{
     SocraticBranch, SocraticContext, SocraticLessonKind, diagnostic_single_question_from,
     force_required_questions,
 };
-pub use spoken::{ReadableBlock, readable_blocks};
+pub use spoken::{ReadableBlock, clean_markdown, readable_blocks};
 pub use stroke::{
     MAX_POINTS_PER_STROKE, MAX_POINTS_TOTAL, MAX_STROKES, Stroke, StrokeColor, StrokeDraft,
     StrokeIssue, StrokeTargets, StrokeWidth,

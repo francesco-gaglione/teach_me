@@ -7,6 +7,7 @@ pub mod audio_cleanup;
 pub mod audio_queue;
 pub mod audio_service;
 pub mod budget;
+pub mod call_lesson;
 pub mod chat;
 pub mod completion;
 pub mod component_requests;
@@ -66,6 +67,8 @@ mod time_util;
 mod assessment_chat_tests;
 #[cfg(test)]
 mod assessment_preparation_tests;
+#[cfg(test)]
+mod call_lesson_tests;
 #[cfg(test)]
 mod chat_tests;
 #[cfg(test)]
