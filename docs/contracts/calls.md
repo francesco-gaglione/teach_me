@@ -1,6 +1,6 @@
 # Contract: voice call with a teacher
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.0** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.0.1** (2026-12-16). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
 > The conventions of `api-conventions.md` apply (envelope of errors §7, ids §4, dates §5). Paths omit the `/api/v1` prefix.
 
 ## 1. Concepts
@@ -97,6 +97,8 @@ Sent by the app when the conversation ends for any reason (`end_call`, «End cal
 
 The backend reads the real duration of the conversation from ElevenLabs (stored as read, no cap) and closes the call (`ended_at`, `conversation_id`, `duration_seconds`). When `conversation_id` is `null`, or ElevenLabs cannot give the duration (error, timeout, conversation unknown), the call is still closed, with the wall-clock time since `started_at`, capped at 1800 seconds, as duration: the answer is `200` either way, never `502`.
 
+The backend reads the duration from ElevenLabs `GET /v1/convai/conversations/{conversation_id}` and uses `metadata.call_duration_secs` only when the conversation `status` is `done` or `processing` (the call is over; post-call analysis may still run). `initiated`, `in-progress` or `failed`, a 404, an error or a timeout count as "ElevenLabs cannot give the duration" (wall-clock fallback, capped 1800).
+
 ```json
 {
   "call_id": "01933b4e-8f2a-7c3d-9e1f-2a3b4c5d6e7f",
@@ -122,7 +124,14 @@ The backend reads the real duration of the conversation from ElevenLabs (stored 
 
 ### 4.3 Calls never ended
 
-The app may never send §4.1 (crash, killed process, no network). The backend periodically, at least every 5 minutes, closes every call still open **35 minutes** after `started_at` (30-minute limit plus a 5-minute margin). It reads the duration from ElevenLabs when it can identify the conversation (stored as read). When ElevenLabs confirms there is no conversation for the call (it never opened), the duration is 0. When the duration cannot be read (ElevenLabs unreachable, conversation not identifiable), the call is closed with 1800 seconds (the most it could have lasted): a deliberate overestimate, since the count only warns. There is no post-call webhook (ADR 0026, Alternatives rejected).
+The app may never send §4.1 (crash, killed process, no network). The backend periodically, at least every 5 minutes, closes every call still open **35 minutes** after `started_at` (30-minute limit plus a 5-minute margin). It identifies the conversation by the conversation id stored on the call:
+
+- **The call has a stored conversation id:** the backend reads it as in §4.1. A usable duration is stored as read. A 404 counts as "ElevenLabs confirms there is no conversation" and the duration is 0 (the conversation never opened). Any other outcome closes the call with 1800 seconds (the most it could have lasted): a deliberate overestimate, since the count only warns.
+- **The call has no stored conversation id:** the call is closed with 1800 seconds.
+
+The ElevenLabs WebRTC token endpoint returns the `conversation_id` together with the token; the start of a call (§3.1, issue #115) stores it on the call. Until that is in place, stale calls without an id count 1800.
+
+There is no post-call webhook (ADR 0026, Alternatives rejected).
 
 ## 5. Client tools (run by the app)
 
@@ -182,5 +191,6 @@ If the learner answers after `[pause_check]` the call stays paused until the fin
 - **Prototype (#109) not run.** Whether `[exercise_result]` after an immediate tool return makes the teacher comment and resume, and how ElevenLabs takes per-session settings (token only or client overrides via `session_config`), are unverified. If the prototype contradicts §3 or §5–6, this contract is revised.
 - **Start position.** `lesson-call.md` §1 and §15.5 propose that §3.1 takes the block in view so the teacher starts there. Not in v1.0: the teacher starts from the first block.
 - **Who pays for the Claude model** inside ElevenLabs Agents, and so whether §3.1 needs the user's LLM key (`409 llm_key_missing`): not established (ADR 0026, Open points). v1.0 does not check the key.
-- **Calls never ended without a conversation id** (§4.3): how the backend identifies the conversation on ElevenLabs is left to the implementation (#116); when it cannot, the call counts 30 minutes.
+- **Calls never ended without a conversation id** (§4.3, v1.0.1): resolved. The conversation id is stored on the call at start (§3.1, #115); a call without it counts 1800 seconds.
+- **Conversation id of an unused token** (§4.3): what ElevenLabs answers for a conversation id from a token that was never used to connect (404, or `initiated`) is not verified. With `initiated` the stale call counts 1800 seconds.
 - **Reconnecting** (`lesson-call.md` §4): whether the ElevenLabs SDK resumes a dropped conversation with the same short-lived token, or the app must start a new call (§3.1), depends on the prototype (#109).

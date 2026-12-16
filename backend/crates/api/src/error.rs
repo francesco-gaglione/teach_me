@@ -92,6 +92,9 @@ pub enum ApiError {
     /// 503 `stt_unavailable`: dictation is off or its engine failed.
     #[error("speech-to-text unavailable")]
     SttUnavailable,
+    /// 503 `call_unavailable`: the voice call is not configured (`calls.md` §1).
+    #[error("voice call unavailable")]
+    CallUnavailable,
 }
 
 /// A fixed user-facing sentence in both supported languages; the one sent is
@@ -346,7 +349,9 @@ impl ApiError {
             Self::UpstreamFailed | Self::LlmKeyRejected | Self::LlmCreditExhausted => {
                 StatusCode::BAD_GATEWAY
             }
-            Self::Unavailable | Self::SttUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable | Self::SttUnavailable | Self::CallUnavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::NotImplemented => StatusCode::NOT_IMPLEMENTED,
             Self::RangeNotSatisfiable(_) => StatusCode::RANGE_NOT_SATISFIABLE,
         }
@@ -379,11 +384,13 @@ impl ApiError {
             Self::InvalidLanguage => "invalid_language",
             Self::InvalidEngine => "invalid_engine",
             Self::SttUnavailable => "stt_unavailable",
+            Self::CallUnavailable => "call_unavailable",
             Self::RangeNotSatisfiable(_) => "range_not_satisfiable",
         }
     }
 
     /// User-facing text in the requester's language. Never carries internal detail.
+    #[allow(clippy::too_many_lines)] // one sentence per error, in two languages
     pub(crate) fn message(&self, lang: ContentLanguage) -> String {
         let (it, en) = match self {
             Self::BadRequest(m) | Self::Conflict(_, m) => return m.pick(lang),
@@ -477,6 +484,10 @@ impl ApiError {
             Self::SttUnavailable => (
                 "La dettatura non è disponibile in questo momento.",
                 "Dictation is not available right now.",
+            ),
+            Self::CallUnavailable => (
+                "La chiamata con il professore non è disponibile.",
+                "The call with the teacher is not available.",
             ),
         };
         match lang {

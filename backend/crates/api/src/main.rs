@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use api::app::{Limits, build_router};
+use api::call_closer::CallCloser;
 use api::config::{Config, TtsProvider};
 use api::state::{AppOptions, AppState, AudioSetup, AuthSetup, DocumentSetup, NoPdfEngine};
 use api::telemetry;
@@ -16,9 +17,10 @@ use application::{
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, ElevenLabsSynthesizer, ElevenLabsTranscriber, ElevenLabsVoiceListConfig,
-    ElevenLabsVoiceLister, FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles,
-    OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteReviewRepository,
+    AnthropicProvider, ElevenLabsConversations, ElevenLabsConversationsConfig,
+    ElevenLabsSynthesizer, ElevenLabsTranscriber, ElevenLabsVoiceListConfig, ElevenLabsVoiceLister,
+    FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles, OpenAiSttTranscriber,
+    PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteCallRepository, SqliteReviewRepository,
     SqliteTtsUsage, SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
@@ -148,6 +150,10 @@ async fn main() -> anyhow::Result<()> {
         audio,
     )
     .with_stt_engines(stt, config.stt_provider);
+    let state = match voice_calls(&config, &pool)? {
+        Some(calls) => state.with_voice_calls(calls),
+        None => state,
+    };
     // The decoy hash of the login is computed now, not at the first unknown name.
     state.auth.warm_up().await.context("preparing the login")?;
     // No generation survives a restart: settle what the last run left open.
@@ -206,6 +212,11 @@ async fn main() -> anyhow::Result<()> {
     // not wait for it, and the engine is offered once the first fetch lands.
     let voices_task = voice_refresher(&config, state.audio.clone())?
         .map(|refresher| tokio::spawn(refresher.run()));
+    // Calls the app never ended are closed every few minutes (`calls.md` §4.3).
+    let calls_task = state
+        .calls
+        .clone()
+        .map(|calls| tokio::spawn(CallCloser::new(calls).run()));
     // One worker makes the clips of the read-aloud feature, one at a time.
     let audio_task = state
         .audio_worker()
@@ -252,6 +263,9 @@ async fn main() -> anyhow::Result<()> {
         task.abort();
     }
     if let Some(task) = voices_task {
+        task.abort();
+    }
+    if let Some(task) = calls_task {
         task.abort();
     }
     // A training in flight runs on a blocking thread, which `abort` cannot
@@ -369,6 +383,26 @@ fn voice_refresher(
     list.base_url.clone_from(&el.base_url);
     let lister = ElevenLabsVoiceLister::new(&list).context("ElevenLabs voice list")?;
     Ok(Some(VoiceRefresher::new(Arc::new(lister), audio)))
+}
+
+/// The voice-call bookkeeping, when the feature is configured (`calls.md` §1).
+fn voice_calls(
+    config: &Config,
+    pool: &sqlite::Pool,
+) -> anyhow::Result<Option<Arc<application::CallService>>> {
+    let Some(call) = &config.voice_call else {
+        tracing::info!("voice calls are off (the agent id, the key or the threshold is not set)");
+        return Ok(None);
+    };
+    let mut el = ElevenLabsConversationsConfig::new(call.api_key.clone());
+    el.base_url.clone_from(&call.base_url);
+    let conversations = ElevenLabsConversations::new(&el).context("voice call conversations")?;
+    Ok(Some(Arc::new(application::CallService::new(
+        Arc::new(SqliteCallRepository::new(pool.clone())),
+        Arc::new(conversations),
+        Arc::new(SystemClock),
+        call.monthly_minutes_threshold,
+    ))))
 }
 
 /// The dictation engines that are configured: local (`TEACH_ME_STT_URL`) and
