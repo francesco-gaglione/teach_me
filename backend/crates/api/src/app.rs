@@ -56,6 +56,7 @@ pub fn build_router(state: AppState, limits: Limits) -> Router {
         crate::auth::routes()
             .merge(crate::audio::routes())
             .merge(crate::stt::routes())
+            .merge(crate::calls::routes())
             .merge(crate::folders::routes())
             .merge(crate::topics::routes())
             .merge(crate::chat::routes())

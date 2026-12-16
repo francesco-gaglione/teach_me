@@ -101,7 +101,7 @@ impl CallRepository for SqliteCallRepository {
         // The `ended_at IS NULL` guard makes the close atomic: of two
         // concurrent ends, only one changes the row.
         let changed = sqlx::query(
-            "UPDATE calls SET ended_at = ?, conversation_id = ?, duration_seconds = ? \
+            "UPDATE calls SET ended_at = ?, conversation_id = COALESCE(?, conversation_id), duration_seconds = ? \
              WHERE id = ? AND user_id = ? AND ended_at IS NULL",
         )
         .bind(format_ts(ended_at))
@@ -121,6 +121,23 @@ impl CallRepository for SqliteCallRepository {
             .await?
             .map(|_| false)
             .ok_or(RepositoryError::NotFound)
+    }
+
+    async fn open_started_before(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> Result<Vec<Call>, RepositoryError> {
+        // Timestamps are fixed-width UTC text, so the text order is the time order.
+        sqlx::query(
+            "SELECT * FROM calls WHERE ended_at IS NULL AND started_at <= ? ORDER BY started_at",
+        )
+        .bind(format_ts(cutoff))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(row_to_call)
+        .collect()
     }
 
     async fn month_seconds(
@@ -237,6 +254,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_without_an_id_keeps_the_stored_one() {
+        let repo = repo().await;
+        let mut call = Call::start(cid(1), ALICE, lesson(), T0);
+        call.conversation_id = Some("conv_start".to_owned());
+        repo.create(&call).await.unwrap();
+        assert!(repo.close(ALICE, cid(1), T0, None, 0).await.unwrap());
+        let stored = repo.get(ALICE, cid(1)).await.unwrap().unwrap();
+        assert_eq!(stored.conversation_id.as_deref(), Some("conv_start"));
+    }
+
+    #[tokio::test]
     async fn closing_twice_changes_nothing_and_says_so() {
         let repo = repo().await;
         add(&repo, 1, ALICE, T0, Some(120)).await;
@@ -343,6 +371,25 @@ mod tests {
                 .unwrap(),
             500
         );
+    }
+
+    #[tokio::test]
+    async fn open_calls_started_before_the_cutoff_are_listed_for_every_user() {
+        let repo = repo().await;
+        let cutoff = T0 + time::Duration::minutes(35);
+        add(&repo, 1, ALICE, T0, None).await;
+        add(&repo, 2, bob(), T0 + time::Duration::minutes(1), None).await;
+        add(&repo, 3, ALICE, cutoff, None).await; // on the cutoff: listed
+        add(&repo, 4, ALICE, cutoff + time::Duration::seconds(1), None).await; // recent
+        add(&repo, 5, ALICE, T0, Some(60)).await; // old but closed
+        let ids: Vec<CallId> = repo
+            .open_started_before(cutoff)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, vec![cid(1), cid(2), cid(3)]);
     }
 
     #[tokio::test]
