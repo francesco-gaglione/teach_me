@@ -76,6 +76,10 @@ private class FakeConversation : VoiceConversation {
     val messages = mutableListOf<String>()
     val ended = mutableListOf<Boolean>()
 
+    /** Mic switches and messages in the order they happened: "mute=true", "message=...". */
+    val ordered = mutableListOf<String>()
+    var sendError: Exception? = null
+
     override suspend fun connect(
         token: String,
         sessionConfig: JsonObject,
@@ -92,9 +96,12 @@ private class FakeConversation : VoiceConversation {
 
     override fun setMicMuted(muted: Boolean) {
         this.muted += muted
+        ordered += "mute=$muted"
     }
 
     override suspend fun sendUserMessage(text: String) {
+        ordered += "message=$text"
+        sendError?.let { throw it }
         messages += text
     }
 
@@ -539,6 +546,25 @@ class CallSessionTest {
             assertEquals(true, s.teacherCommenting)
             assertEquals(listOf("[exercise_result] one"), r.conv.messages)
             assertEquals(listOf(true, false), r.conv.muted)
+            // The message goes out before the learner's voice can: the unmute comes last.
+            assertEquals(
+                listOf("mute=true", "message=[exercise_result] one", "mute=false"),
+                r.conv.ordered,
+            )
+        }
+
+    @Test
+    fun aFailedSendStillGivesTheMicBack() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.conv.sendError = IllegalStateException("socket closed")
+            r.session.resumeFromPause("[exercise_result] one")
+            val s = r.session.state.value
+            assertEquals(CallPhase.Active, s.phase)
+            assertEquals(false, s.micMuted)
+            assertEquals(false, s.teacherCommenting)
+            assertEquals(listOf("mute=true", "message=[exercise_result] one", "mute=false"), r.conv.ordered)
         }
 
     @Test

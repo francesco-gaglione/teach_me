@@ -138,6 +138,27 @@ class ExerciseResultTest {
     }
 
     @Test
+    fun theFourOutcomesBecomeTheExactMessages() {
+        fun message(state: ExerciseState) = formatExerciseResult("q1", pausedResult("open_answer", none, state)!!)
+        assertEquals(
+            "[exercise_result] block=q1 outcome=correct feedback=\"Note.\"",
+            message(graded(Outcome.Correct)),
+        )
+        assertEquals(
+            "[exercise_result] block=q1 outcome=partial feedback=\"Note.\"",
+            message(graded(Outcome.Partial)),
+        )
+        assertEquals(
+            "[exercise_result] block=q1 outcome=wrong feedback=\"Note.\"",
+            message(graded(Outcome.Incorrect)),
+        )
+        assertEquals(
+            "[exercise_result] block=q1 outcome=pending feedback=\"\"",
+            message(sent.copy(evaluating = false, serverPending = true)),
+        )
+    }
+
+    @Test
     fun feedbackIsEscapedAndOnOneLine() {
         val text = "Say \"x\" not a\\b.\nNext\r\nline\rend"
         assertEquals(
