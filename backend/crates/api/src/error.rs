@@ -658,6 +658,7 @@ impl From<AppError> for ApiError {
                 )
             }
             AppError::NotImplemented => Self::NotImplemented,
+            AppError::UpstreamFailed => Self::UpstreamFailed,
             AppError::Storage(source) => {
                 // Details stay in the log; the client only sees `internal`.
                 tracing::error!(error = %source, "storage failure");

@@ -429,6 +429,14 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
             StatusCode::SERVICE_UNAVAILABLE,
             |b| assert_eq!(b["error"]["code"], "call_unavailable"),
         ),
+        // The harness has no voice call setup: the feature is off, checked first.
+        own(
+            "POST /api/v1/lessons/{id}/call",
+            "/api/v1/lessons/01933b4e-0000-7000-8000-00000000a001/call",
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            |b| assert_eq!(b["error"]["code"], "call_unavailable"),
+        ),
         own(
             "POST /api/v1/auth/logout",
             "/api/v1/auth/logout",

@@ -1,20 +1,64 @@
 //! Voice call bookkeeping endpoints (contract: `calls.md` §4).
 
-use application::CallEnded;
+use application::{CallEnded, CallStarted};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::routing::post;
-use domain::CallId;
+use domain::{CallId, LessonId};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiJson, ErrorDetail};
 use crate::folders::path_id;
+use crate::health::format_instant;
 use crate::state::AppState;
 
 pub fn routes() -> axum::Router<AppState> {
-    axum::Router::new().route("/calls/{id}/end", post(end))
+    axum::Router::new()
+        .route("/calls/{id}/end", post(end))
+        .route("/lessons/{id}/call", post(start))
+}
+
+#[derive(Serialize)]
+struct StartedDto {
+    call_id: String,
+    conversation_token: String,
+    session_config: Value,
+    started_at: String,
+    max_duration_seconds: u32,
+    minutes_used_this_month: u64,
+    monthly_threshold_minutes: u32,
+    over_threshold: bool,
+}
+
+impl From<CallStarted> for StartedDto {
+    fn from(s: CallStarted) -> Self {
+        Self {
+            call_id: s.call_id.to_string(),
+            conversation_token: s.conversation_token,
+            session_config: s.session_config,
+            started_at: format_instant(s.started_at),
+            max_duration_seconds: s.max_duration_seconds,
+            minutes_used_this_month: s.minutes_used_this_month,
+            monthly_threshold_minutes: s.monthly_threshold_minutes,
+            over_threshold: s.over_threshold,
+        }
+    }
+}
+
+/// The request has no body to read (`calls.md` §3.1): an empty one and `{}`
+/// are both fine because the body is never looked at. Order of §3.2: the
+/// feature, the id, the lesson, the token.
+async fn start(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(lesson_id): Path<String>,
+) -> Result<Json<StartedDto>, ApiError> {
+    let calls = state.calls.as_ref().ok_or(ApiError::CallUnavailable)?;
+    let lesson = LessonId::new(path_id(&lesson_id)?);
+    let started = calls.start(user, lesson).await?;
+    Ok(Json(StartedDto::from(started)))
 }
 
 #[derive(Serialize)]

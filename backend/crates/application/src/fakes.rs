@@ -3499,6 +3499,48 @@ impl domain::CallRepository for MemCalls {
     }
 }
 
+/// A token issuer that answers what it is told and counts its requests.
+pub struct FakeCallTokens {
+    pub answer: Mutex<Result<domain::IssuedToken, String>>,
+    pub calls: Mutex<usize>,
+}
+
+impl FakeCallTokens {
+    pub fn answering(answer: Result<domain::IssuedToken, String>) -> Arc<Self> {
+        Arc::new(Self {
+            answer: Mutex::new(answer),
+            calls: Mutex::new(0),
+        })
+    }
+
+    pub fn issuing(token: &str, conversation_id: Option<&str>) -> Arc<Self> {
+        Self::answering(Ok(domain::IssuedToken {
+            token: token.to_owned(),
+            conversation_id: conversation_id.map(str::to_owned),
+        }))
+    }
+
+    pub fn failing() -> Arc<Self> {
+        Self::answering(Err("upstream".to_owned()))
+    }
+
+    pub fn call_count(&self) -> usize {
+        *self.calls.lock().unwrap()
+    }
+}
+
+#[async_trait]
+impl domain::CallTokens for FakeCallTokens {
+    async fn issue(&self) -> Result<domain::IssuedToken, domain::CallTokenError> {
+        *self.calls.lock().unwrap() += 1;
+        self.answer
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(domain::CallTokenError::Failed)
+    }
+}
+
 /// A conversation service that counts its requests.
 pub struct FakeConversations {
     pub answer: Mutex<Result<domain::ConversationDuration, String>>,

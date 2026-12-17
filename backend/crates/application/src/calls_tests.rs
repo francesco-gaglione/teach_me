@@ -2,13 +2,27 @@
 
 use std::sync::Arc;
 
-use domain::{Call, CallId, CallRepository, ConversationDuration, LessonId, UserId};
+use domain::{
+    Call, CallId, CallRepository, ConversationDuration, FolderId, JobId, Lesson, LessonId,
+    LessonKind, LessonStatus, Topic, TopicId, TopicMode, TopicTitle, UserId,
+};
 use time::macros::datetime;
 use uuid::Uuid;
 
 use crate::calls::CallService;
 use crate::error::AppError;
-use crate::fakes::{FakeConversations, MemCalls, TestClock};
+use crate::fakes::{FakeCallTokens, FakeConversations, LessonRow, MemCalls, MemRepo, TestClock};
+
+/// Ids far from the ones the tests seed by hand.
+struct HighIds(std::sync::atomic::AtomicU64);
+
+impl domain::IdGenerator for HighIds {
+    fn new_id(&self) -> Uuid {
+        Uuid::from_u128(
+            1_000 + u128::from(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)),
+        )
+    }
+}
 use domain::Clock;
 
 const USER: UserId = UserId::OWNER;
@@ -19,6 +33,56 @@ struct Fixture {
     calls: Arc<MemCalls>,
     conversations: Arc<FakeConversations>,
     clock: Arc<TestClock>,
+    tokens: Arc<FakeCallTokens>,
+}
+
+const LESSON: u128 = 9;
+
+/// The user's topic (in English) with one lesson whose document has a block
+/// the prompt must show and an exercise with a solution it must not.
+fn repo_with_lesson() -> Arc<MemRepo> {
+    let repo = Arc::new(MemRepo::default());
+    let t0 = datetime!(2026-12-01 10:00:00 UTC);
+    let mut topic = Topic::new(
+        TopicId::new(Uuid::from_u128(5)),
+        USER,
+        FolderId::new(Uuid::from_u128(6)),
+        TopicTitle::parse("Rust").unwrap(),
+        t0,
+    );
+    topic.language = domain::ContentLanguage::En;
+    let mut s = repo.0.lock().unwrap();
+    s.topics.push(topic);
+    s.lessons.push(LessonRow {
+        lesson: Lesson {
+            quality_warnings: Vec::new(),
+            id: LessonId::new(Uuid::from_u128(LESSON)),
+            topic_id: TopicId::new(Uuid::from_u128(5)),
+            number: 1,
+            title: "Ownership".into(),
+            objective: "o".into(),
+            estimated_minutes: 5,
+            status: LessonStatus::NotStarted,
+            catalog_version: 1,
+            mission_version: 1,
+            tutoring_mode: TopicMode::Standard,
+            kind: LessonKind::Lesson,
+            branch_key: None,
+            skill_keys: vec![],
+            assessment_result: None,
+            created_at: t0,
+            completed_at: None,
+        },
+        document: serde_json::json!({"blocks": [
+            {"id": "h1", "type": "heading", "level": 1, "text": "Borrowing basics"}
+        ]}),
+        plan: serde_json::json!({}),
+        job_id: JobId::new(Uuid::from_u128(7)),
+        requests: Vec::new(),
+        assessment_ended_at: None,
+    });
+    drop(s);
+    repo
 }
 
 fn id(n: u128) -> CallId {
@@ -27,6 +91,19 @@ fn id(n: u128) -> CallId {
 
 /// A call that started at 10:00; the clock reads `minutes` later.
 async fn fixture(answer: Result<ConversationDuration, String>, minutes: i64) -> Fixture {
+    fixture_with(
+        answer,
+        minutes,
+        FakeCallTokens::issuing("tok_secret", Some("conv_new")),
+    )
+    .await
+}
+
+async fn fixture_with(
+    answer: Result<ConversationDuration, String>,
+    minutes: i64,
+    tokens: Arc<FakeCallTokens>,
+) -> Fixture {
     let start = datetime!(2026-12-10 10:00:00 UTC);
     let calls = Arc::new(MemCalls::default());
     calls
@@ -40,16 +117,22 @@ async fn fixture(answer: Result<ConversationDuration, String>, minutes: i64) -> 
         .unwrap();
     let conversations = FakeConversations::answering(answer);
     let clock = Arc::new(TestClock::new(start + time::Duration::minutes(minutes)));
+    let repo = repo_with_lesson();
     Fixture {
         service: CallService::new(
             calls.clone(),
             conversations.clone(),
+            repo.clone(),
+            repo,
+            tokens.clone(),
+            Arc::new(HighIds(0.into())),
             clock.clone(),
             THRESHOLD,
         ),
         calls,
         conversations,
         clock,
+        tokens,
     }
 }
 
@@ -232,4 +315,101 @@ async fn an_end_after_the_pass_answers_with_the_stored_values() {
     assert_eq!(ended.duration_seconds, 2000);
     assert_eq!(ended.minutes_used_this_month, 34);
     assert_eq!(f.conversations.request_count(), 1);
+}
+
+fn lesson_id() -> LessonId {
+    LessonId::new(Uuid::from_u128(LESSON))
+}
+
+#[tokio::test]
+async fn starting_stores_an_open_call_with_the_conversation_id() {
+    let f = fixture(Ok(ConversationDuration::Ended(0)), 40).await;
+    let started = f.service.start(USER, lesson_id()).await.unwrap();
+    assert_eq!(started.conversation_token, "tok_secret");
+    assert_eq!(started.max_duration_seconds, 1800);
+    assert_eq!(started.started_at, f.clock.now());
+    let stored = f.calls.get(USER, started.call_id).await.unwrap().unwrap();
+    assert_eq!(stored.lesson_id, Some(lesson_id()));
+    assert_eq!(stored.started_at, f.clock.now());
+    assert_eq!(stored.ended_at, None);
+    assert_eq!(stored.conversation_id.as_deref(), Some("conv_new"));
+    assert_eq!(f.tokens.call_count(), 1);
+}
+
+#[tokio::test]
+async fn a_token_without_conversation_id_still_starts_the_call() {
+    let f = fixture_with(
+        Ok(ConversationDuration::Ended(0)),
+        40,
+        FakeCallTokens::issuing("t", None),
+    )
+    .await;
+    let started = f.service.start(USER, lesson_id()).await.unwrap();
+    let stored = f.calls.get(USER, started.call_id).await.unwrap().unwrap();
+    assert_eq!(stored.conversation_id, None);
+}
+
+#[tokio::test]
+async fn a_failing_token_stores_no_call() {
+    let f = fixture_with(
+        Ok(ConversationDuration::Ended(0)),
+        40,
+        FakeCallTokens::failing(),
+    )
+    .await;
+    let before = f.calls.open_started_before(f.clock.now()).await.unwrap();
+    let err = f.service.start(USER, lesson_id()).await.unwrap_err();
+    assert!(matches!(err, AppError::UpstreamFailed));
+    let after = f.calls.open_started_before(f.clock.now()).await.unwrap();
+    assert_eq!(before.len(), after.len());
+}
+
+#[tokio::test]
+async fn another_users_lesson_is_not_found_and_asks_no_token() {
+    let f = fixture(Ok(ConversationDuration::Ended(0)), 40).await;
+    let other = UserId::new(Uuid::from_u128(77));
+    let err = f.service.start(other, lesson_id()).await.unwrap_err();
+    assert!(matches!(err, AppError::NotFound));
+    let missing = f
+        .service
+        .start(USER, LessonId::new(Uuid::from_u128(404)))
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, AppError::NotFound));
+    assert_eq!(f.tokens.call_count(), 0);
+}
+
+#[tokio::test]
+async fn the_minutes_are_those_before_this_call_and_reach_the_threshold() {
+    let f = fixture(Ok(ConversationDuration::Ended(0)), 40).await;
+    // 119 minutes closed this month: below the threshold of 120.
+    let mut done = Call::start(id(2), USER, lesson_id(), datetime!(2026-12-02 10:00:00 UTC));
+    done.ended_at = Some(datetime!(2026-12-02 12:00:00 UTC));
+    done.duration_seconds = Some(119 * 60);
+    f.calls.create(&done).await.unwrap();
+    let below = f.service.start(USER, lesson_id()).await.unwrap();
+    assert_eq!(below.minutes_used_this_month, 119);
+    assert!(!below.over_threshold);
+    // One more minute reaches it.
+    let mut more = Call::start(id(3), USER, lesson_id(), datetime!(2026-12-03 10:00:00 UTC));
+    more.ended_at = Some(datetime!(2026-12-03 10:01:00 UTC));
+    more.duration_seconds = Some(60);
+    f.calls.create(&more).await.unwrap();
+    let reached = f.service.start(USER, lesson_id()).await.unwrap();
+    assert_eq!(reached.minutes_used_this_month, 120);
+    assert!(reached.over_threshold);
+    assert_eq!(reached.monthly_threshold_minutes, THRESHOLD);
+}
+
+#[tokio::test]
+async fn the_session_config_carries_the_teacher_prompt_the_lesson_and_the_language() {
+    let f = fixture(Ok(ConversationDuration::Ended(0)), 40).await;
+    let started = f.service.start(USER, lesson_id()).await.unwrap();
+    let agent = &started.session_config["conversation_config_override"]["agent"];
+    assert_eq!(agent["language"], "en");
+    let prompt = agent["prompt"]["prompt"].as_str().unwrap();
+    assert!(prompt.contains(crate::prompts::TeacherPrompts::embedded().system.trim_end()));
+    assert!(prompt.contains("[h1] heading"));
+    assert!(prompt.contains("Borrowing basics"));
+    assert!(!started.session_config.to_string().contains("tok_secret"));
 }
