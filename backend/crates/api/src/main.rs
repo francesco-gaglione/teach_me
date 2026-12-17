@@ -17,10 +17,11 @@ use application::{
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, ElevenLabsConversations, ElevenLabsConversationsConfig,
-    ElevenLabsSynthesizer, ElevenLabsTranscriber, ElevenLabsVoiceListConfig, ElevenLabsVoiceLister,
-    FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles, OpenAiSttTranscriber,
-    PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteCallRepository, SqliteReviewRepository,
+    AnthropicProvider, ElevenLabsCallTokens, ElevenLabsCallTokensConfig, ElevenLabsConversations,
+    ElevenLabsConversationsConfig, ElevenLabsSynthesizer, ElevenLabsTranscriber,
+    ElevenLabsVoiceListConfig, ElevenLabsVoiceLister, FsClipStore, FsrsOptimizer, FsrsScheduler,
+    LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer,
+    SqliteCallRepository, SqliteLessonRepository, SqliteReviewRepository, SqliteTopicRepository,
     SqliteTtsUsage, SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
@@ -397,9 +398,16 @@ fn voice_calls(
     let mut el = ElevenLabsConversationsConfig::new(call.api_key.clone());
     el.base_url.clone_from(&call.base_url);
     let conversations = ElevenLabsConversations::new(&el).context("voice call conversations")?;
+    let mut tokens = ElevenLabsCallTokensConfig::new(call.agent_id.clone(), call.api_key.clone());
+    tokens.base_url.clone_from(&call.base_url);
+    let tokens = ElevenLabsCallTokens::new(&tokens).context("voice call tokens")?;
     Ok(Some(Arc::new(application::CallService::new(
         Arc::new(SqliteCallRepository::new(pool.clone())),
         Arc::new(conversations),
+        Arc::new(SqliteLessonRepository::new(pool.clone())),
+        Arc::new(SqliteTopicRepository::new(pool.clone())),
+        Arc::new(tokens),
+        Arc::new(UuidV7Generator),
         Arc::new(SystemClock),
         call.monthly_minutes_threshold,
     ))))

@@ -15,7 +15,8 @@ pub struct Call {
     pub started_at: OffsetDateTime,
     /// `None` while the call is open.
     pub ended_at: Option<OffsetDateTime>,
-    /// The `ElevenLabs` conversation id; known only once the app reports the end.
+    /// The `ElevenLabs` conversation id: stored at the start when the token
+    /// answer carries it, otherwise set when the app reports the end.
     pub conversation_id: Option<String>,
     /// Set together with `ended_at`.
     pub duration_seconds: Option<u32>,

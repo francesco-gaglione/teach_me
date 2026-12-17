@@ -11,10 +11,12 @@ use axum::http::StatusCode;
 use common::TOKEN;
 use common::harness::{Harness, T0};
 use domain::{
-    Call, CallConversationError, CallConversations, CallId, CallRepository, ConversationDuration,
-    LessonId, UserId,
+    Call, CallConversationError, CallConversations, CallId, CallRepository, CallTokenError,
+    CallTokens, ConversationDuration, IssuedToken, LessonId, UserId,
 };
-use infrastructure::SqliteCallRepository;
+use infrastructure::{
+    SqliteCallRepository, SqliteLessonRepository, SqliteTopicRepository, UuidV7Generator,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -35,24 +37,60 @@ impl CallConversations for Conversations {
     }
 }
 
+struct Tokens {
+    answer: Result<IssuedToken, String>,
+    asked: Mutex<usize>,
+}
+
+#[async_trait]
+impl CallTokens for Tokens {
+    async fn issue(&self) -> Result<IssuedToken, CallTokenError> {
+        *self.asked.lock().unwrap() += 1;
+        self.answer.clone().map_err(CallTokenError::Failed)
+    }
+}
+
+fn issued() -> IssuedToken {
+    IssuedToken {
+        token: "tok_secret".to_owned(),
+        conversation_id: Some("conv_new".to_owned()),
+    }
+}
+
 /// A harness with the call feature on, a call of the owner open since 20
 /// minutes before the harness clock, and the fake service.
 async fn setup(answer: Result<ConversationDuration, String>) -> (Harness, Arc<Conversations>) {
+    let (h, fake, _) = setup_with(answer, Ok(issued())).await;
+    (h, fake)
+}
+
+async fn setup_with(
+    answer: Result<ConversationDuration, String>,
+    token: Result<IssuedToken, String>,
+) -> (Harness, Arc<Conversations>, Arc<Tokens>) {
     let mut h = Harness::new(vec![]).await;
     let fake = Arc::new(Conversations {
         answer,
         asked: Mutex::new(Vec::new()),
     });
+    let tokens = Arc::new(Tokens {
+        answer: token,
+        asked: Mutex::new(0),
+    });
     let service = CallService::new(
         Arc::new(SqliteCallRepository::new(h.pool.clone())),
         fake.clone(),
+        Arc::new(SqliteLessonRepository::new(h.pool.clone())),
+        Arc::new(SqliteTopicRepository::new(h.pool.clone())),
+        tokens.clone(),
+        Arc::new(UuidV7Generator),
         h.state.clock.clone(),
         120,
     );
     h.state = h.state.clone().with_voice_calls(Arc::new(service));
     h.router = build_router(h.state.clone(), Limits::default());
     seed_call(&h).await;
-    (h, fake)
+    (h, fake, tokens)
 }
 
 async fn seed_call(h: &Harness) {
@@ -234,4 +272,100 @@ async fn one_pass_of_the_closer_closes_a_stale_call_once() {
     // No conversation id was stored at the start: the limit, and no request.
     assert_eq!(call.duration_seconds, Some(1800));
     assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+fn start_path(id: &str) -> String {
+    format!("/api/v1/lessons/{id}/call")
+}
+
+async fn open_calls(h: &Harness) -> usize {
+    SqliteCallRepository::new(h.pool.clone())
+        .open_started_before(T0 + time::Duration::days(1))
+        .await
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn starting_a_call_answers_the_contract_with_no_body_and_with_an_empty_object() {
+    let (h, _, tokens) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+    for body in [None, Some(json!({}))] {
+        let res = h
+            .request(
+                Some(TOKEN),
+                axum::http::Method::POST,
+                &start_path(LESSON),
+                body,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let b = &res.body;
+        assert!(Uuid::parse_str(b["call_id"].as_str().unwrap()).is_ok());
+        assert_eq!(b["conversation_token"], "tok_secret");
+        assert_eq!(b["started_at"], "2026-11-08T14:36:01.129Z");
+        assert_eq!(b["max_duration_seconds"], 1800);
+        // The seeded call is still open: it counts 0.
+        assert_eq!(b["minutes_used_this_month"], 0);
+        assert_eq!(b["monthly_threshold_minutes"], 120);
+        assert_eq!(b["over_threshold"], false);
+        let agent = &b["session_config"]["conversation_config_override"]["agent"];
+        assert_eq!(agent["language"], "it");
+        assert!(
+            agent["prompt"]["prompt"]
+                .as_str()
+                .is_some_and(|p| !p.is_empty())
+        );
+    }
+    assert_eq!(*tokens.asked.lock().unwrap(), 2);
+    // The seeded call and the two new ones, all open.
+    assert_eq!(open_calls(&h).await, 3);
+}
+
+#[tokio::test]
+async fn a_call_that_failed_to_get_a_token_is_502_and_stores_nothing() {
+    let (h, _, _) = setup_with(Ok(ConversationDuration::Ended(0)), Err("down".to_owned())).await;
+    let res = h.post(&start_path(LESSON), json!({})).await;
+    assert_eq!(res.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(res.body["error"]["code"], "upstream_failed");
+    assert_eq!(open_calls(&h).await, 1);
+}
+
+#[tokio::test]
+async fn starting_is_503_when_the_feature_is_off() {
+    let h = Harness::new(vec![]).await;
+    let res = h.post(&start_path(LESSON), json!({})).await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.body["error"]["code"], "call_unavailable");
+}
+
+#[tokio::test]
+async fn the_lesson_of_another_user_or_a_missing_one_is_404_and_asks_no_token() {
+    let (h, _, tokens) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+    let bea = h.user("bea", false).await;
+    let theirs = h
+        .request(
+            Some(&bea),
+            axum::http::Method::POST,
+            &start_path(LESSON),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+    assert_eq!(theirs.body["error"]["code"], "not_found");
+    let missing = h
+        .post(
+            &start_path("01933b4e-0000-7000-8000-00000000a999"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(*tokens.asked.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn starting_with_a_bad_id_is_400() {
+    let (h, _, _) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+    let res = h.post(&start_path("nope"), json!({})).await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert_eq!(res.body["error"]["code"], "invalid_id");
 }

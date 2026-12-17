@@ -136,7 +136,7 @@ pub use audio_service::{
     VoiceList,
 };
 pub use budget::LlmBudget;
-pub use calls::{CallEnded, CallService, MAX_CALL_SECONDS};
+pub use calls::{CallEnded, CallService, CallStarted, MAX_CALL_SECONDS};
 pub use chat::{ChatService, ChatSettings, MessagePage, SentTurn};
 pub use completion::RunLessonCompletion;
 pub use component_requests::ComponentRequestService;

@@ -3,6 +3,7 @@
 mod audio;
 mod call_conversations;
 mod call_repository;
+mod call_tokens;
 mod clock;
 mod crypto;
 mod events;
@@ -18,6 +19,7 @@ mod tutor_session_repository;
 pub use audio::{AudioQueue, ClipRepository, ClipStore, SpeechSynthesizer, StoredFile, TtsUsage};
 pub use call_conversations::{CallConversationError, CallConversations, ConversationDuration};
 pub use call_repository::CallRepository;
+pub use call_tokens::{CallTokenError, CallTokens, IssuedToken};
 pub use clock::Clock;
 pub use crypto::{CryptoError, PasswordHasher, SecretCipher, TokenIssuer};
 pub use events::TopicEventPublisher;
