@@ -81,6 +81,41 @@ class KtorCallsApiTest {
         }
 
     @Test
+    fun availabilityParses() =
+        runBlocking {
+            val seen = mutableListOf<String>()
+            val body =
+                """{"available":true,"minutes_used_this_month":42,"monthly_threshold_minutes":120,""" +
+                    """"over_threshold":true,"max_duration_seconds":1800}"""
+            val r = api(body, seen = seen).availability() as ApiResult.Success
+            assertEquals("GET /api/v1/calls/availability ", seen.single())
+            assertTrue(r.value.available)
+            assertEquals(42, r.value.minutesUsedThisMonth)
+            assertEquals(120, r.value.monthlyThresholdMinutes)
+            assertTrue(r.value.overThreshold)
+            assertEquals(1800, r.value.maxDurationSeconds)
+        }
+
+    @Test
+    fun availabilityOffHasNullCounters() =
+        runBlocking {
+            val body =
+                """{"available":false,"minutes_used_this_month":null,"monthly_threshold_minutes":null,""" +
+                    """"over_threshold":false,"max_duration_seconds":1800}"""
+            val r = api(body).availability() as ApiResult.Success
+            assertFalse(r.value.available)
+            assertEquals(null, r.value.minutesUsedThisMonth)
+            assertEquals(null, r.value.monthlyThresholdMinutes)
+            assertFalse(r.value.overThreshold)
+        }
+
+    @Test
+    fun availabilityNetworkError() =
+        runBlocking {
+            assertTrue(api("", fail = true).availability() is ApiResult.Failure)
+        }
+
+    @Test
     fun startCallNetworkError() =
         runBlocking {
             val r = api("", fail = true).startCall("L1") as ApiResult.Failure

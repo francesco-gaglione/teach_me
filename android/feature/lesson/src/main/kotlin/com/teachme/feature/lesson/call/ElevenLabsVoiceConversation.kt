@@ -45,6 +45,13 @@ internal fun ConversationStatus.toVoiceStatus(): VoiceStatus =
         -> VoiceStatus.Disconnected
     }
 
+/** The SDK mode as the call session sees it. */
+internal fun ConversationMode.toVoiceMode(): VoiceMode =
+    when (this) {
+        ConversationMode.SPEAKING -> VoiceMode.Speaking
+        ConversationMode.LISTENING -> VoiceMode.Listening
+    }
+
 /** Tool parameters arrive as parsed JSON (numbers as Int/Long/Double); the handler takes plain strings. */
 internal fun Map<String, Any?>.toToolParameters(): Map<String, String> =
     mapNotNull { (key, value) -> value?.let { key to it.toToolText() } }.toMap()
@@ -83,7 +90,19 @@ class ElevenLabsVoiceConversation(
     private val _status = MutableStateFlow(VoiceStatus.Idle)
     override val status: StateFlow<VoiceStatus> = _status.asStateFlow()
 
+    private val _mode = MutableStateFlow(VoiceMode.Listening)
+    override val mode: StateFlow<VoiceMode> = _mode.asStateFlow()
+
+    private val _teacherLevel = MutableStateFlow(0f)
+    override val teacherLevel: StateFlow<Float> = _teacherLevel.asStateFlow()
+
+    private val _learnerLevel = MutableStateFlow(0f)
+    override val learnerLevel: StateFlow<Float> = _learnerLevel.asStateFlow()
+
     @Volatile private var session: ConversationSession? = null
+
+    /** The learner's mic choice; kept here because it may be set while connecting, before there is a session. */
+    @Volatile private var micMuted = false
 
     @Volatile private var connectedId: String? = null
 
@@ -123,6 +142,9 @@ class ElevenLabsVoiceConversation(
                 clientTools = CALL_CLIENT_TOOLS.associateWith { name -> tool(name, tools) },
                 onConnect = { id -> connectedId = id },
                 onStatusChange = { _status.value = it.toVoiceStatus() },
+                onModeChange = { _mode.value = it.toVoiceMode() },
+                // The server's voice activity score for the learner's audio (0..1): the SDK has no mic level.
+                onVadScore = { _learnerLevel.value = it.coerceIn(0f, 1f) },
                 onDisconnect = { _status.value = VoiceStatus.Disconnected },
             )
         val started =
@@ -135,6 +157,8 @@ class ElevenLabsVoiceConversation(
                 throw e
             }
         session = started
+        // Output level of the teacher's audio (the SDK reads it from the remote participant), 0..1.
+        scope.launch { started.audioLevel.collect { _teacherLevel.value = it.coerceIn(0f, 1f) } }
         if (ended) {
             // end() ran while the session was being created: close it, the caller sees an ended call.
             release()
@@ -157,6 +181,8 @@ class ElevenLabsVoiceConversation(
             release()
             return
         }
+        // A mute chosen while connecting (lesson-call.md section 8) applies now that the audio is up.
+        if (micMuted) started.setMicMuted(true)
         _status.value = VoiceStatus.Connected
     }
 
@@ -169,6 +195,7 @@ class ElevenLabsVoiceConversation(
     }
 
     override fun setMicMuted(muted: Boolean) {
+        micMuted = muted
         val current = session ?: return
         scope.launch { current.setMicMuted(muted) }
     }

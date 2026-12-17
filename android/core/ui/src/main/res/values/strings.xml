@@ -159,6 +159,10 @@
     <string name="mic_rationale_allow">Consenti</string>
     <string name="mic_blocked_title">Microfono disattivato</string>
     <string name="mic_blocked_body">Hai disattivato il permesso per il microfono. Per usare la dettatura, riattivalo nelle impostazioni di sistema.</string>
+    <string name="mic_call_intro_title">Chiamare il professore</string>
+    <string name="mic_call_intro_body">Per parlare con il professore, l\'app usa il microfono mentre la chiamata è attiva. La tua voce e il testo della lezione vengono inviati a ElevenLabs, un servizio esterno. Il microfono è acceso solo durante la chiamata e vedi sempre la barra in basso.</string>
+    <string name="mic_call_rationale_body">Senza il permesso per il microfono non posso chiamare il professore. Puoi leggere la lezione e fare gli esercizi come sempre.</string>
+    <string name="mic_call_blocked_body">Hai disattivato il permesso per il microfono. Per chiamare il professore, riattivalo nelle impostazioni di sistema.</string>
     <string name="mic_blocked_cancel">Annulla</string>
     <string name="mic_blocked_open_settings">Apri impostazioni</string>
     <!-- Dictation notices (docs/design/components/dictation.md sections 5 and 7). -->

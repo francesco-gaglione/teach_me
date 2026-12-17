@@ -23,6 +23,9 @@ import com.teachme.core.designsystem.components.TeachConfirmDialog
 import com.teachme.core.model.ElevenLabsEngineId
 import com.teachme.core.model.SttEngine
 
+/** What the microphone is asked for: the dialogs say so (dictation.md section 8, lesson-call.md section 10). */
+enum class MicPurpose { Dictation, Call }
+
 /** Where the microphone permission flow stands (dictation.md section 8). */
 internal enum class MicDialog { None, Intro, Rationale, Blocked }
 
@@ -132,7 +135,7 @@ class MicrophonePermission internal constructor(
  * Remembers a [MicrophonePermission] and draws its dialogs where it is called, so call it once per screen (or per
  * field host). [introSeen] says whether the first-use explanation was already accepted; [onIntroAccepted] stores it.
  * [permissionRequested] says whether the system dialog was ever launched ([onRequested] stores it): before that, a
- * missing permission is never "blocked for good".
+ * missing permission is never "blocked for good". [purpose] picks the wording of the dialogs.
  */
 @Composable
 fun rememberMicrophonePermission(
@@ -141,6 +144,7 @@ fun rememberMicrophonePermission(
     onRequested: () -> Unit,
     onIntroAccepted: () -> Unit,
     effectiveEngine: SttEngine? = null,
+    purpose: MicPurpose = MicPurpose.Dictation,
 ): MicrophonePermission {
     val context = LocalContext.current
     val currentIntroSeen by rememberUpdatedState(introSeen)
@@ -164,11 +168,32 @@ fun rememberMicrophonePermission(
     holder = permission
     when (permission.dialog) {
         MicDialog.None -> Unit
-        MicDialog.Intro -> MicIntroDialog(effectiveEngine, permission::continueIntro, permission::dismiss)
+        MicDialog.Intro ->
+            if (purpose == MicPurpose.Call) {
+                TeachConfirmDialog(
+                    title = stringResource(R.string.mic_call_intro_title),
+                    body = stringResource(R.string.mic_call_intro_body),
+                    confirmLabel = stringResource(R.string.mic_intro_continue),
+                    dismissLabel = stringResource(R.string.mic_intro_not_now),
+                    onConfirm = permission::continueIntro,
+                    onDismiss = permission::dismiss,
+                )
+            } else {
+                MicIntroDialog(effectiveEngine, permission::continueIntro, permission::dismiss)
+            }
         MicDialog.Rationale ->
             TeachConfirmDialog(
                 title = stringResource(R.string.mic_rationale_title),
-                body = stringResource(R.string.mic_rationale_body),
+                body =
+                    stringResource(
+                        if (purpose ==
+                            MicPurpose.Call
+                        ) {
+                            R.string.mic_call_rationale_body
+                        } else {
+                            R.string.mic_rationale_body
+                        },
+                    ),
                 confirmLabel = stringResource(R.string.mic_rationale_allow),
                 dismissLabel = stringResource(R.string.mic_intro_not_now),
                 onConfirm = permission::allowAgain,
@@ -177,7 +202,10 @@ fun rememberMicrophonePermission(
         MicDialog.Blocked ->
             TeachConfirmDialog(
                 title = stringResource(R.string.mic_blocked_title),
-                body = stringResource(R.string.mic_blocked_body),
+                body =
+                    stringResource(
+                        if (purpose == MicPurpose.Call) R.string.mic_call_blocked_body else R.string.mic_blocked_body,
+                    ),
                 confirmLabel = stringResource(R.string.mic_blocked_open_settings),
                 dismissLabel = stringResource(R.string.mic_blocked_cancel),
                 onConfirm = permission::openSettings,

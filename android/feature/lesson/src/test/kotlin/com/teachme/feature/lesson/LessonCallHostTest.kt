@@ -2,14 +2,17 @@ package com.teachme.feature.lesson
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AttemptOutcome
+import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
 import com.teachme.core.model.CallStart
 import com.teachme.core.model.CallsApi
 import com.teachme.core.model.InMemoryTopicTabInbox
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
+import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallPhase
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.ClientToolHandler
@@ -49,6 +52,14 @@ private const val CALL_LESSON =
         {"id":"q2","type":"quiz_single","question":"?","options":[{"id":"a","text":"A","feedback":"f"},{"id":"b","text":"B","feedback":"f"}],"correct":"a"}]}"""
 
 private class StubCalls : CallsApi {
+    var availabilityResult: ApiResult<CallAvailability> = ApiResult.Success(CallAvailability.Unavailable)
+    var availabilityLoads = 0
+
+    override suspend fun availability(): ApiResult<CallAvailability> {
+        availabilityLoads++
+        return availabilityResult
+    }
+
     override suspend fun startCall(lessonId: String) =
         ApiResult.Success(
             CallStart("call-1", "tok", JsonObject(emptyMap()), Instant.EPOCH, 1800, 0, 120, false),
@@ -74,9 +85,16 @@ private class StubVoice : VoiceConversation {
         status.value = VoiceStatus.Connected
     }
 
-    override fun setMicMuted(muted: Boolean) = Unit
+    val muted = mutableListOf<Boolean>()
+    val messages = mutableListOf<String>()
 
-    override suspend fun sendUserMessage(text: String) = Unit
+    override fun setMicMuted(muted: Boolean) {
+        this.muted += muted
+    }
+
+    override suspend fun sendUserMessage(text: String) {
+        messages += text
+    }
 
     override suspend fun end(afterSpeech: Boolean) {
         status.value = VoiceStatus.Disconnected
@@ -95,6 +113,7 @@ class LessonCallHostTest {
     private val queue = MemoryQueue()
     private val created = mutableListOf<LessonViewModel>()
     private val voice = StubVoice()
+    private val calls = StubCalls()
 
     @Before
     fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
@@ -142,7 +161,7 @@ class LessonCallHostTest {
             NoSkillsRepository,
             NoNextStepRepository,
             CreditTrackingMonitor(),
-            callsApi = StubCalls(),
+            callsApi = calls,
             voiceFactory = Optional.of(CallVoiceFactory { voice }),
         ).also { created += it }
 
@@ -157,6 +176,68 @@ class LessonCallHostTest {
         runCurrent()
         return vm
     }
+
+    @Test
+    fun `availability is loaded once when the lesson opens`() =
+        vmTest {
+            val available = CallAvailability(true, 42, 120, true, 1800)
+            calls.availabilityResult = ApiResult.Success(available)
+            backend.view = ApiResult.Success(LessonView(lesson(), CALL_LESSON, emptyList(), null))
+            val vm = vm()
+            assertEquals(false, vm.callAvailability.value.available)
+            runCurrent()
+            assertEquals(available, vm.callAvailability.value)
+            assertEquals(1, calls.availabilityLoads)
+        }
+
+    @Test
+    fun `a failed availability request means not available`() =
+        vmTest {
+            calls.availabilityResult = ApiResult.Failure(ApiFailure.Network(UnreachableReason.ConnectionRefused))
+            backend.view = ApiResult.Success(LessonView(lesson(), CALL_LESSON, emptyList(), null))
+            val vm = vm()
+            runCurrent()
+            assertEquals(false, vm.callAvailability.value.available)
+            assertEquals(1, calls.availabilityLoads)
+        }
+
+    @Test
+    fun `dismissing a finished call removes the bar and a new call can start`() =
+        vmTest {
+            val vm = inCall()
+            vm.dismissCall()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+            vm.endCall()
+            runCurrent()
+            assertEquals(CallPhase.Ended, vm.callState.value.phase)
+            vm.dismissCall()
+            runCurrent()
+            assertEquals(CallPhase.Idle, vm.callState.value.phase)
+            vm.startCall()
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `a finished call can be restarted without dismissing it`() =
+        vmTest {
+            val vm = inCall()
+            vm.endCall()
+            runCurrent()
+            vm.startCall()
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `the mic switch reaches the call`() =
+        vmTest {
+            val vm = inCall()
+            vm.setCallMicMuted(true)
+            runCurrent()
+            assertEquals(true, vm.callState.value.micMuted)
+            assertEquals(false, vm.callState.value.micMutedByApp)
+        }
 
     @Test
     fun `a call starts on the open lesson and ends on request`() =
@@ -217,6 +298,91 @@ class LessonCallHostTest {
             assertEquals(AttemptOutcome.Correct, info?.lastOutcome)
             assertEquals("already_answered outcome=correct", voice.tool("start_exercise", "q1"))
             assertNull(callBlockInfo(ready(vm), "nope"))
+        }
+
+    private fun wrongCheck(vm: LessonViewModel) =
+        vm.updateExercise("q1") {
+            it.copy(attempts = 1, checked = true, outcome = Outcome.Incorrect)
+        }
+
+    @Test
+    fun `the first final attempt during the pause resumes the call with the result, once`() =
+        vmTest {
+            val vm = inCall()
+            voice.tool("start_exercise", "q1")
+            runCurrent()
+            assertEquals(CallPhase.Paused, vm.callState.value.phase)
+            assertEquals(emptyList<String>(), voice.messages)
+            wrongCheck(vm)
+            runCurrent()
+            vm.updateExercise("q1") { it.copy(attempts = 2, checked = true, outcome = Outcome.Correct) }
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=q1 outcome=wrong feedback=\"\""), voice.messages)
+            val call = vm.callState.value
+            assertEquals(CallPhase.Active, call.phase)
+            assertNull(call.focusedBlockId)
+            assertEquals(true, call.teacherCommenting)
+            assertEquals(listOf(true, false), voice.muted)
+        }
+
+    @Test
+    fun `an attempt landing right after the pause starts is reported once`() =
+        vmTest {
+            val vm = inCall()
+            voice.tool("start_exercise", "q1")
+            // No emission has run yet: the attempt lands before the controller saw the pause.
+            wrongCheck(vm)
+            runCurrent()
+            vm.updateExercise("q1") { it.copy(attempts = 2, checked = true, outcome = Outcome.Correct) }
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=q1 outcome=wrong feedback=\"\""), voice.messages)
+        }
+
+    @Test
+    fun `an attempt made before the pause is not reported`() =
+        vmTest {
+            val vm = inCall()
+            wrongCheck(vm)
+            runCurrent()
+            voice.tool("start_exercise", "q1")
+            runCurrent()
+            assertEquals(CallPhase.Paused, vm.callState.value.phase)
+            assertEquals(emptyList<String>(), voice.messages)
+        }
+
+    @Test
+    fun `a new start_exercise after the result pauses again`() =
+        vmTest {
+            val vm = inCall()
+            voice.tool("start_exercise", "q1")
+            runCurrent()
+            wrongCheck(vm)
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "q1"))
+            runCurrent()
+            assertEquals(CallPhase.Paused, vm.callState.value.phase)
+            assertEquals("q1", vm.callState.value.focusedBlockId)
+            vm.updateExercise("q1") { it.copy(attempts = 2, checked = true, outcome = Outcome.Correct) }
+            runCurrent()
+            assertEquals(2, voice.messages.size)
+            assertEquals("[exercise_result] block=q1 outcome=correct feedback=\"\"", voice.messages[1])
+        }
+
+    @Test
+    fun `ending the call while paused clears the ring and leaves the exercise answerable`() =
+        vmTest {
+            val vm = inCall()
+            voice.tool("start_exercise", "q1")
+            runCurrent()
+            vm.endCall()
+            runCurrent()
+            assertEquals(CallPhase.Ended, vm.callState.value.phase)
+            assertNull(vm.callState.value.focusedBlockId)
+            wrongCheck(vm)
+            runCurrent()
+            assertEquals(Outcome.Incorrect, ready(vm).exercise("q1").outcome)
+            assertEquals(emptyList<String>(), voice.messages)
         }
 
     @Test

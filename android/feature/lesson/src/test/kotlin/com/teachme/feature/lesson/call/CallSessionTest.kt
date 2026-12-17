@@ -4,6 +4,7 @@ import com.teachme.core.model.ApiError
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AttemptOutcome
+import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
 import com.teachme.core.model.CallStart
 import com.teachme.core.model.CallsApi
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -31,6 +33,8 @@ private class FakeCallsApi : CallsApi {
     val starts = mutableListOf<String>()
     val ends = mutableListOf<Pair<String, String?>>()
     var startGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun availability(): ApiResult<CallAvailability> = ApiResult.Success(CallAvailability.Unavailable)
 
     override suspend fun startCall(lessonId: String): ApiResult<CallStart> {
         starts += lessonId
@@ -61,6 +65,8 @@ private fun sampleStart(max: Int = 1800) =
 
 private class FakeConversation : VoiceConversation {
     override val status = MutableStateFlow(VoiceStatus.Idle)
+    override val mode = MutableStateFlow(VoiceMode.Listening)
+    override val learnerLevel = MutableStateFlow(0f)
     override var conversationId: String? = null
     var connectError: Exception? = null
     var connectGate: CompletableDeferred<Unit>? = null
@@ -423,5 +429,182 @@ class CallSessionTest {
             r.session.sendUserMessage("[x]")
             assertEquals(true, r.session.state.value.micMuted)
             assertEquals(listOf("[x]"), r.conv.messages)
+        }
+
+    @Test
+    fun speakerFollowsModeAndLearnerVoice() =
+        runTest {
+            val r = rig().started()
+            runCurrent()
+            assertEquals(CallSpeaker.None, r.session.state.value.speaker)
+            r.conv.mode.value = VoiceMode.Speaking
+            runCurrent()
+            assertEquals(CallSpeaker.Teacher, r.session.state.value.speaker)
+            // Barge-in: the teacher stops, the learner's voice is heard.
+            r.conv.learnerLevel.value = 0.9f
+            r.conv.mode.value = VoiceMode.Listening
+            runCurrent()
+            assertEquals(CallSpeaker.Learner, r.session.state.value.speaker)
+            r.session.setMicMuted(true)
+            assertEquals(CallSpeaker.None, r.session.state.value.speaker)
+            r.session.end()
+            assertEquals(CallSpeaker.None, r.session.state.value.speaker)
+        }
+
+    @Test
+    fun learnerMuteIsNotByApp() =
+        runTest {
+            val r = rig().started()
+            r.session.setMicMuted(true)
+            assertEquals(true, r.session.state.value.micMuted)
+            assertEquals(false, r.session.state.value.micMutedByApp)
+        }
+
+    @Test
+    fun muteChosenWhileConnectingIsPassedToTheConversation() =
+        runTest {
+            val r = rig()
+            r.conv.connectGate = CompletableDeferred()
+            val job = launch { r.session.start("lesson-1") }
+            runCurrent()
+            assertEquals(CallPhase.Connecting, r.session.state.value.phase)
+            r.session.setMicMuted(true)
+            assertEquals(listOf(true), r.conv.muted)
+            assertEquals(true, r.session.state.value.micMuted)
+            r.conv.connectGate!!.complete(Unit)
+            job.join()
+            assertEquals(true, r.session.state.value.micMuted)
+        }
+
+    @Test
+    fun pauseMutesByAppAndResumeRestoresTheLearnersChoice() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            assertEquals(true, r.session.state.value.micMuted)
+            assertEquals(true, r.session.state.value.micMutedByApp)
+            r.session.restoreMicAfterPause()
+            assertEquals(false, r.session.state.value.micMuted)
+            assertEquals(false, r.session.state.value.micMutedByApp)
+            assertEquals(listOf(true, false), r.conv.muted)
+        }
+
+    @Test
+    fun resumeKeepsTheMicMutedWhenTheLearnerHadMutedIt() =
+        runTest {
+            val r = rig().started()
+            r.session.setMicMuted(true)
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.restoreMicAfterPause()
+            assertEquals(true, r.session.state.value.micMuted)
+            assertEquals(false, r.session.state.value.micMutedByApp)
+        }
+
+    @Test
+    fun unmutingDuringThePauseSticksAfterResume() =
+        runTest {
+            val r = rig().started()
+            r.session.setMicMuted(true)
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.setMicMuted(false)
+            assertEquals(false, r.session.state.value.micMutedByApp)
+            r.session.setMicMuted(true)
+            r.session.setMicMuted(false)
+            r.session.restoreMicAfterPause()
+            assertEquals(false, r.session.state.value.micMuted)
+            assertEquals(listOf(true, true, false, true, false), r.conv.muted)
+        }
+
+    @Test
+    fun aSecondPauseDoesNotForgetTheFirstChoice() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.conv.tool("start_exercise", "block_id" to "q3")
+            r.session.restoreMicAfterPause()
+            assertEquals(false, r.session.state.value.micMuted)
+        }
+
+    @Test
+    fun resumeClearsThePauseRestoresTheMicAndSendsTheMessageOnce() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.resumeFromPause("[exercise_result] one")
+            r.session.resumeFromPause("[exercise_result] two")
+            val s = r.session.state.value
+            assertEquals(CallPhase.Active, s.phase)
+            assertNull(s.focusedBlockId)
+            assertEquals(false, s.micMuted)
+            assertEquals(true, s.teacherCommenting)
+            assertEquals(listOf("[exercise_result] one"), r.conv.messages)
+            assertEquals(listOf(true, false), r.conv.muted)
+        }
+
+    @Test
+    fun teacherCommentingEndsWhenTheTeacherSpeaks() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.resumeFromPause("[exercise_result] x")
+            runCurrent()
+            assertEquals(true, r.session.state.value.teacherCommenting)
+            r.conv.mode.value = VoiceMode.Speaking
+            runCurrent()
+            assertEquals(false, r.session.state.value.teacherCommenting)
+            assertEquals(CallSpeaker.Teacher, r.session.state.value.speaker)
+        }
+
+    @Test
+    fun teacherCommentingEndsWhenTheLearnerSpeaks() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.resumeFromPause("[exercise_result] x")
+            runCurrent()
+            r.conv.learnerLevel.value = 0.9f
+            runCurrent()
+            assertEquals(CallSpeaker.Learner, r.session.state.value.speaker)
+            assertEquals(false, r.session.state.value.teacherCommenting)
+        }
+
+    @Test
+    fun teacherCommentingEndsAfterTheTimeoutWithoutSpeech() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.resumeFromPause("[exercise_result] x")
+            advanceTimeBy(CallSession.TEACHER_COMMENTING_TIMEOUT - 1.seconds)
+            runCurrent()
+            assertEquals(true, r.session.state.value.teacherCommenting)
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(false, r.session.state.value.teacherCommenting)
+        }
+
+    @Test
+    fun resumeDoesNothingWhenNotPausedOrEnded() =
+        runTest {
+            val r = rig().started()
+            r.session.resumeFromPause("[exercise_result] early")
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.end()
+            r.session.resumeFromPause("[exercise_result] late")
+            assertEquals(emptyList<String>(), r.conv.messages)
+            assertEquals(false, r.session.state.value.teacherCommenting)
+        }
+
+    @Test
+    fun aNewStartExerciseAfterTheResultPausesAgain() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            r.session.resumeFromPause("[exercise_result] a")
+            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q3"))
+            val s = r.session.state.value
+            assertEquals(CallPhase.Paused, s.phase)
+            assertEquals("q3", s.focusedBlockId)
+            assertEquals(false, s.teacherCommenting)
+            assertEquals(true, s.micMuted)
         }
 }

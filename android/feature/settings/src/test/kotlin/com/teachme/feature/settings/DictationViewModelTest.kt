@@ -57,6 +57,9 @@ class DictationViewModelTest {
         override val engine = engineState
         override val introSeen = MutableStateFlow(false)
         override val permissionRequested = MutableStateFlow(false)
+        override val callIntroSeen = MutableStateFlow(false)
+
+        override suspend fun setCallIntroSeen() = Unit
 
         override suspend fun setEnabled(enabled: Boolean) {
             enabledState.value = enabled

@@ -176,4 +176,8 @@ object TeachIcons {
     @DrawableRes val Mic = R.drawable.ic_lucide_mic
 
     @DrawableRes val MicOff = R.drawable.ic_lucide_mic_off
+
+    @DrawableRes val Phone = R.drawable.ic_lucide_phone
+
+    @DrawableRes val PhoneOff = R.drawable.ic_lucide_phone_off
 }

@@ -85,6 +85,13 @@ class DataStoreDictationPreferences(
     override val permissionRequested: Flow<Boolean> =
         store.data.map { it[KEY_PERMISSION_REQUESTED] ?: false }.distinctUntilChanged()
 
+    override val callIntroSeen: Flow<Boolean> =
+        store.data.map { it[KEY_CALL_INTRO_SEEN] ?: false }.distinctUntilChanged()
+
+    override suspend fun setCallIntroSeen() {
+        store.edit { it[KEY_CALL_INTRO_SEEN] = true }
+    }
+
     override suspend fun setEnabled(enabled: Boolean) {
         store.edit { it[KEY_ENABLED] = enabled }
     }
@@ -114,6 +121,7 @@ class DataStoreDictationPreferences(
         val KEY_ENGINE = stringPreferencesKey("dictation_engine")
         val KEY_INTRO_SEEN = booleanPreferencesKey("dictation_intro_seen")
         val KEY_PERMISSION_REQUESTED = booleanPreferencesKey("dictation_permission_requested")
+        val KEY_CALL_INTRO_SEEN = booleanPreferencesKey("call_intro_seen")
     }
 }
 

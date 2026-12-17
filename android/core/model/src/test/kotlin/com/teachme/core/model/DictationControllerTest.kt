@@ -87,6 +87,11 @@ private class FakeDictationPrefs : DictationPreferences {
     override val engine: StateFlow<String?> = engineState
     override val introSeen = MutableStateFlow(false)
     override val permissionRequested = MutableStateFlow(false)
+    override val callIntroSeen = MutableStateFlow(false)
+
+    override suspend fun setCallIntroSeen() {
+        callIntroSeen.value = true
+    }
 
     override suspend fun setEnabled(enabled: Boolean) {
         enabledState.value = enabled

@@ -47,6 +47,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -60,8 +61,13 @@ import com.teachme.core.designsystem.components.teachTween
 import com.teachme.core.designsystem.screenMargin
 import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.gradeBlocker
+import com.teachme.core.ui.LocalDictationPreferences
 import com.teachme.core.ui.LocalLlmKeyStatus
 import com.teachme.core.ui.LocalOpenLlmKeySettings
+import com.teachme.feature.lesson.call.CallPhase
+import com.teachme.feature.lesson.call.callButtonVisible
+import com.teachme.feature.lesson.call.deviceIsOnline
+import com.teachme.feature.lesson.call.rememberCallStartFlow
 import com.teachme.sdui.highlight.LocalHighlightHost
 import com.teachme.sdui.highlight.NoHighlights
 import com.teachme.sdui.ink.InkEdit
@@ -72,6 +78,8 @@ import com.teachme.sdui.render.LoopAnchors
 import com.teachme.sdui.render.SduiEnvironment
 import com.teachme.sdui.render.dp
 import com.teachme.sdui.render.rememberHardwareKeyboard
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal val CONTEXT_PANE_TOP = 24.dp
@@ -123,6 +131,22 @@ internal fun LessonContent(
         }
     val eraserOffSpoken = stringResource(R.string.lesson_eraser_off_spoken)
     val announcer = remember { PoliteAnnouncer() }
+    val callAvailability by vm.callAvailability.collectAsState()
+    val callPhase by remember(
+        vm,
+    ) { vm.callState.map { it.phase }.distinctUntilChanged() }.collectAsState(CallPhase.Idle)
+    val appContext = LocalContext.current
+    val callOffline = stringResource(R.string.call_start_offline)
+    val callStart =
+        rememberCallStartFlow(
+            availability = callAvailability,
+            preferences = LocalDictationPreferences.current,
+            isOnline = { deviceIsOnline(appContext) },
+            onOffline = { showToast(callOffline, null, null) },
+            onStart = vm::startCall,
+        )
+    // Not during loading or in the error panels (this is the Ready lesson), nor while a call is on the bar.
+    val showCallButton = ready.lesson != null && callButtonVisible(callAvailability, callPhase)
     announcer.Run()
     // The held verdicts of an assessment are released when its last question is sent: one polite announcement.
     val outcomesAvailable = stringResource(R.string.assessment_outcomes_available)
@@ -290,6 +314,18 @@ internal fun LessonContent(
             runCatching { qualityFocus.requestFocus() }
         }
     }
+
+    // The call bar is measured, never hard-coded: it grows with the font scale and a two-line status (lesson-call.md section 2.3).
+    var callBarHeightPx by remember { mutableStateOf(0) }
+    val callBarHeight = with(density) { callBarHeightPx.toDp() }
+    val columnBottomPadding =
+        if (callBarHeightPx >
+            0
+        ) {
+            maxOf(COLUMN_BOTTOM_PADDING, callBarHeight + layout.blockGap)
+        } else {
+            COLUMN_BOTTOM_PADDING
+        }
 
     val kindNames = blockKindNames()
 
@@ -464,6 +500,7 @@ internal fun LessonContent(
                         onIndex = { sheet = SheetCode.INDEX },
                         queueIndicator = queueIndicator,
                         listen = listenAction.takeIf { ready.hasStudyTools },
+                        onCall = callStart::request.takeIf { showCallButton },
                     )
                     AnimatedVisibility(
                         visible = audio.continuous,
@@ -516,7 +553,7 @@ internal fun LessonContent(
                                     start = startPad,
                                     end = endPad,
                                     top = CONTEXT_PANE_TOP,
-                                    bottom = COLUMN_BOTTOM_PADDING,
+                                    bottom = columnBottomPadding,
                                 ),
                         ) {
                             items(items.size, key = { items[it].key }, contentType = { items[it]::class }) { index ->
@@ -556,7 +593,8 @@ internal fun LessonContent(
                                     .padding(
                                         start = startPad + layout.readingMaxWidth + layout.contextPaneGap,
                                         top = CONTEXT_PANE_TOP,
-                                        bottom = CONTEXT_PANE_TOP,
+                                        // Ends 24 dp above the call bar when there is one.
+                                        bottom = CONTEXT_PANE_TOP + callBarHeight,
                                     ).width(layout.contextPaneWidth)
                                     .fillMaxHeight()
                                     .focusRequester(paneFocus)
@@ -588,9 +626,21 @@ internal fun LessonContent(
                     announcer = announcer,
                     onUndo = undoInk,
                     onRedo = redoInk,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(TeachHighlight.paletteMargin),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = callBarHeight)
+                            .padding(TeachHighlight.paletteMargin),
                 )
             }
+
+            CallBarHost(
+                vm = vm,
+                announcer = announcer,
+                onHeightChanged = { callBarHeightPx = it },
+                onStart = callStart::request,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
 
             LessonSheets(
                 ready = ready,

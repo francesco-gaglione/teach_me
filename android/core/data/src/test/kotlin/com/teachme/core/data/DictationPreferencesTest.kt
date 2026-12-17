@@ -17,6 +17,7 @@ internal class DictationPreferencesTest : DataStoreTest() {
             assertEquals(DictationLanguage.Automatic, prefs.language.first())
             assertFalse(prefs.introSeen.first())
             assertFalse(prefs.permissionRequested.first())
+            assertFalse(prefs.callIntroSeen.first())
         }
 
     @Test
@@ -27,12 +28,14 @@ internal class DictationPreferencesTest : DataStoreTest() {
             prefs.setLanguage(DictationLanguage.German)
             prefs.setIntroSeen()
             prefs.setPermissionRequested()
+            prefs.setCallIntroSeen()
             killProcess()
             val again = DataStoreDictationPreferences(store("settings"))
             assertFalse(again.enabled.first())
             assertEquals(DictationLanguage.German, again.language.first())
             assertTrue(again.introSeen.first())
             assertTrue(again.permissionRequested.first())
+            assertTrue(again.callIntroSeen.first())
         }
 
     @Test

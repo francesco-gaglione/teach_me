@@ -35,8 +35,38 @@ data class CallEnd(
     val overThreshold: Boolean,
 )
 
-/** Endpoints of `docs/contracts/calls.md` sections 3 and 4. */
+/** Answer of `GET /calls/availability` (`calls.md` section 2.1). */
+data class CallAvailability(
+    /** False when the feature is not configured on the server: the call control is not offered. */
+    val available: Boolean,
+    /** Null when [available] is false. */
+    val minutesUsedThisMonth: Int?,
+    /** Null when [available] is false. */
+    val monthlyThresholdMinutes: Int?,
+    val overThreshold: Boolean,
+    val maxDurationSeconds: Int,
+) {
+    companion object {
+        /** What the app assumes when the answer is missing (offline, error): no call control, no warning. */
+        val Unavailable =
+            CallAvailability(
+                available = false,
+                minutesUsedThisMonth = null,
+                monthlyThresholdMinutes = null,
+                overThreshold = false,
+                maxDurationSeconds = DEFAULT_CALL_MAX_DURATION_SECONDS,
+            )
+    }
+}
+
+/** `calls.md` section 2.1: `max_duration_seconds` is always 1800. */
+const val DEFAULT_CALL_MAX_DURATION_SECONDS = 1800
+
+/** Endpoints of `docs/contracts/calls.md` sections 2 to 4. */
 interface CallsApi {
+    /** `calls.md` section 2.1. Never fails because the feature is off: that is `available = false`. */
+    suspend fun availability(): ApiResult<CallAvailability>
+
     /** A 503 [CALL_UNAVAILABLE_CODE] comes back as [ApiFailure.Unexpected] with that `error.code`. */
     suspend fun startCall(lessonId: String): ApiResult<CallStart>
 

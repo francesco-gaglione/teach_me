@@ -1,10 +1,19 @@
 package com.teachme.feature.lesson.call
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonObject
 
 /** Connection of a [VoiceConversation], as far as the call session cares. */
 enum class VoiceStatus { Idle, Connecting, Connected, Reconnecting, Disconnected }
+
+/** Who holds the floor in the conversation, as reported by the voice SDK. */
+enum class VoiceMode { Listening, Speaking }
+
+private val NoLevel: StateFlow<Float> = MutableStateFlow(0f).asStateFlow()
+
+private val ListeningMode: StateFlow<VoiceMode> = MutableStateFlow(VoiceMode.Listening).asStateFlow()
 
 /** Runs a client tool of `calls.md` section 5; the returned text is the tool result given to the agent. */
 fun interface ClientToolHandler {
@@ -20,6 +29,18 @@ fun interface ClientToolHandler {
  */
 interface VoiceConversation {
     val status: StateFlow<VoiceStatus>
+
+    /** [VoiceMode.Speaking] while the teacher's audio plays, [VoiceMode.Listening] otherwise. */
+    val mode: StateFlow<VoiceMode> get() = ListeningMode
+
+    /** Output level of the teacher's audio, 0..1 (`lesson-call.md` section 3.1). Constant 0 when the adapter has none. */
+    val teacherLevel: StateFlow<Float> get() = NoLevel
+
+    /**
+     * Voice activity of the learner, 0..1 (a probability from the server, not a microphone level). Constant 0 when
+     * the adapter has none.
+     */
+    val learnerLevel: StateFlow<Float> get() = NoLevel
 
     /** The id of the conversation given by the SDK once it opened; null before that. Never blank. */
     val conversationId: String?
