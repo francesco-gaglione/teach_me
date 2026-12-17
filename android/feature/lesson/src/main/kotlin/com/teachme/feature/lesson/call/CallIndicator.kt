@@ -86,7 +86,7 @@ internal fun CallIndicator(
             CallBarStatus.Error -> Glyph(TeachIcons.CloudOff, colors.warning)
             CallBarStatus.Paused -> Glyph(TeachIcons.Pause, colors.inkSoft)
             CallBarStatus.Muted -> Disc(colors.surfaceSunken) { Glyph(TeachIcons.MicOff, colors.inkSoft) }
-            CallBarStatus.TeacherSpeaking ->
+            CallBarStatus.TeacherSpeaking, CallBarStatus.PauseCheck ->
                 Disc(colors.accentSoft) {
                     if (reduced) {
                         Glyph(TeachIcons.Volume2, colors.accent)

@@ -172,10 +172,40 @@ The fields and the Settings group (`DictationCard`, `DictationViewModel` in `fea
 - The manifest strips LiveKit's CAMERA, FOREGROUND_SERVICE_MEDIA_PROJECTION and ScreenCaptureService. RECORD_AUDIO
   stays: the app must ask for it at runtime before `startCall()` (call UI, #118), the adapter does not.
 
+### Abandonment guards (`calls.md` section 6.2, `CallSession`)
+
+- One guard job at a time, on the session scope (virtual time in tests); durations are constructor parameters (companion
+  constants). "Learner speech" is `callSpeakerOf` = Learner (the bar's definition); a self-mute does not stop the timer.
+- **Active:** 2 min without learner speech sends `[silence_check]`, 1 min more `[silence_timeout]`. Speech restarts the
+  2-minute window (not after the timeout). **Paused:** no silence guard; after 10 min the app opens the mic (keeping the
+  learner's choice to restore at the end of the pause) and sends `[pause_check] block=<id>` (`pauseCheckAsked`, bar text
+  «Il professore ti chiede se vuoi continuare»); the phase stays Paused. 1 min later `[pause_timeout] block=<id>`; speech
+  after the check restarts the 10 minutes (mic stays open).
+- 20 s after a `*_timeout` the app ends the call itself (`Silence` / `PausedTimeout`); the teacher's `end_call` wins if first.
+  Resuming from the pause starts a fresh silence window; `finish()` cancels the guard.
+
+### Call notification (`lesson-call.md` section 14, `call/ActiveCall.kt`, `call/CallForegroundService.kt`)
+
+- `CallForegroundService` (`feature:lesson`, manifest merged into the app: `foregroundServiceType="microphone"`, permissions
+  `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_MICROPHONE`) runs while the call is Connecting, Active or Paused
+  (`callNeedsForeground`, `foregroundAction`) and stops on Ended/Error and on `LessonCallController.release()`. It is
+  started from the learner's tap (foreground); a refused start (`IllegalStateException` such as
+  `ForegroundServiceStartNotAllowedException`, `SecurityException`) is swallowed: the call goes on without the notification.
+- Ongoing, silent notification on its own low-importance channel `call` (id 7002): title «In chiamata con il professore»,
+  body the lesson title (fallback «Il microfono è attivo»), small icon `ic_notification_call`. Tap opens the app (package
+  launcher intent, single top); the action «Termina chiamata» / "End call" ends the call like the bar's «Termina», no confirmation.
+- `ActiveCall` is the process-wide registry (plain `object`, no Activity): `AndroidCallPresence` (Hilt singleton, bound as
+  `CallPresence` and injected into `LessonViewModel`) registers the controller's `endCall` there; the service's end action calls
+  `ActiveCall.requestEnd()`. It lives in `feature:lesson` so it needs neither `app` nor `MainActivity`.
+- **Ownership.** Each registration has an owner (the lesson's `LessonCallController`, via `CallPresenceCoordinator`): only the owner
+  can update or stop it, a newer call replaces an older one, and a late `release` of an old lesson leaves the newer call and its
+  service alone, so the notification's End action always ends the newest call. The service always calls `startForeground` first
+  and only then removes itself when no call is active (`ForegroundServiceDidNotStartInTimeException`).
+
 ### Call bar and start flow (`lesson-call.md`)
 
 - **Entry point.** `LessonTopBar(onCall = ...)`: the `phone` button «Chiama il professore» (48 dp), left of the queue indicator, only when `LessonViewModel.callAvailability.available`, the lesson is Ready and no call is on the bar (`callButtonVisible`: hidden in Connecting, Active and Paused; back after Ended and Error). Offline (`deviceIsOnline`) the tap shows the toast «Serve la connessione per chiamare il professore.».
-- **Start flow.** `rememberCallStartFlow` (`call/CallStartFlow.kt`): offline toast, then the microphone dialogs (`rememberMicrophonePermission(purpose = MicPurpose.Call)`; own per-device flag `DictationPreferences.callIntroSeen`, the system-dialog flag is shared with dictation), then, only when `overThreshold`, the monthly warning (`TeachConfirmDialog(focusConfirm = true)`, shown once per lesson session after it is accepted), then `LessonViewModel.startCall()`. «Richiama» and «Riprova» on the strips run the same flow. «Termina» → `endCall()`: the lesson stays where it is and the Ended strip shows; «Chiudi» → `dismissCall()`.
+- **Start flow.** `rememberCallStartFlow` (`call/CallStartFlow.kt`): offline toast, then the microphone dialogs (`rememberMicrophonePermission(purpose = MicPurpose.Call)`; own per-device flag `DictationPreferences.callIntroSeen`, the system-dialog flag is shared with dictation), then the notification permission (`POST_NOTIFICATIONS`, Android 13+, via `rememberNotificationPermissionRequest` from `core:ui`; asked once per lesson screen when not granted, because without it the call notification and its «Termina chiamata» action are invisible; a refusal never blocks the call), then, only when `overThreshold`, the monthly warning (`TeachConfirmDialog(focusConfirm = true)`, shown once per lesson session after it is accepted), then `LessonViewModel.startCall()`. «Richiama» and «Riprova» on the strips run the same flow. «Termina» → `endCall()`: the lesson stays where it is and the Ended strip shows; «Chiudi» → `dismissCall()`.
 - **Bar.** `call/CallBar*.kt` drawn by `CallBarHost`; tests in `CallBarUiTest` (compact and expanded, Paused, End) and `CallStartFlowTest`.
 
 ## Design tokens

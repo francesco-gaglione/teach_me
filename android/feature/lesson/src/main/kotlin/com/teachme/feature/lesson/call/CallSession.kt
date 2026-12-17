@@ -14,9 +14,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 enum class CallPhase { Idle, Connecting, Active, Paused, Ended, Error }
@@ -75,6 +77,8 @@ data class CallSessionState(
     val maxDurationSeconds: Int? = null,
     /** The `nowMillis` clock when the conversation connected: the 30 minutes count from here. */
     val connectedAtMillis: Long? = null,
+    /** Paused: the 10-minute guard fired and the teacher asks whether the learner wants to go on (the mic is open). */
+    val pauseCheckAsked: Boolean = false,
 )
 
 /**
@@ -89,6 +93,11 @@ class CallSession(
     private val scope: CoroutineScope,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val endRetryDelays: List<Duration> = DefaultEndRetryDelays,
+    private val silenceCheckAfter: Duration = SILENCE_CHECK_AFTER,
+    private val silenceTimeoutAfter: Duration = SILENCE_TIMEOUT_AFTER,
+    private val pauseCheckAfter: Duration = PAUSE_CHECK_AFTER,
+    private val pauseTimeoutAfter: Duration = PAUSE_TIMEOUT_AFTER,
+    private val guardEndFallback: Duration = GUARD_END_FALLBACK,
 ) {
     private val mutable = MutableStateFlow(CallSessionState())
     val state: StateFlow<CallSessionState> = mutable.asStateFlow()
@@ -109,6 +118,12 @@ class CallSession(
     private var callId: String? = null
     private var afterSpeech = false
     private var limitJob: Job? = null
+
+    /** The silence guard (Active) or the paused guard (Paused): never both, so one job. Guarded by [lock]. */
+    private var guardJob: Job? = null
+
+    /** The `*_timeout` message was sent: the teacher is saying goodbye, speech no longer restarts the guard. */
+    private var guardTimedOut = false
     private var statusJob: Job? = null
     private var speakerJob: Job? = null
 
@@ -212,6 +227,7 @@ class CallSession(
                 delay(call.maxDurationSeconds.seconds)
                 finish(CallEndReason.TimeLimit, error = null)
             }
+        startSilenceGuard()
     }
 
     /** The learner's «End call» (or any caller that ends the call now). Safe to call any number of times. */
@@ -227,11 +243,12 @@ class CallSession(
      * made during a pause is the learner's: it stays after the pause ([restoreMicAfterPause] leaves it alone).
      */
     fun setMicMuted(muted: Boolean) {
+        // The hardware call stays under the lock with the state, so the last choice in state is the last on the mic.
         synchronized(lock) {
             micBeforePause = null
             mutable.update { it.copy(micMuted = muted, micMutedByApp = false) }
+            conversation.setMicMuted(muted)
         }
-        conversation.setMicMuted(muted)
         recomputeSpeaker()
     }
 
@@ -240,28 +257,130 @@ class CallSession(
      * when the learner touched the switch during the pause or when the app did not mute.
      */
     fun restoreMicAfterPause() {
-        val restore =
-            synchronized(lock) {
-                val before = micBeforePause ?: return
-                micBeforePause = null
-                mutable.update { it.copy(micMuted = before, micMutedByApp = false) }
-                before
-            }
-        conversation.setMicMuted(restore)
+        synchronized(lock) {
+            val before = micBeforePause ?: return
+            micBeforePause = null
+            mutable.update { it.copy(micMuted = before, micMutedByApp = false) }
+            conversation.setMicMuted(before)
+        }
         recomputeSpeaker()
     }
 
     private fun recomputeSpeaker() {
-        mutable.update {
-            if (it.phase != CallPhase.Active && it.phase != CallPhase.Paused) {
-                it
-            } else {
-                val speaker = callSpeakerOf(lastMode, lastLearnerLevel, it.micMuted)
-                it.copy(
-                    speaker = speaker,
-                    teacherCommenting = it.teacherCommenting && speaker == CallSpeaker.None,
-                )
+        val previous =
+            mutable.getAndUpdate {
+                if (it.phase != CallPhase.Active && it.phase != CallPhase.Paused) {
+                    it
+                } else {
+                    val speaker = callSpeakerOf(lastMode, lastLearnerLevel, it.micMuted)
+                    it.copy(
+                        speaker = speaker,
+                        teacherCommenting = it.teacherCommenting && speaker == CallSpeaker.None,
+                    )
+                }
             }
+        val before = previous.speaker
+        // The same definition of "learner speech" as the bar, so the timers and the bar agree. The window restarts
+        // when the learner starts speaking and again when they stop (it counts from the end of the speech), not on
+        // every level sample in between.
+        val after = mutable.value.speaker
+        if ((before == CallSpeaker.Learner) != (after == CallSpeaker.Learner)) onLearnerSpeech()
+    }
+
+    /** Learner speech restarts the guard window, unless the teacher already got the `*_timeout` message. */
+    private fun onLearnerSpeech() {
+        val s = mutable.value
+        when (s.phase) {
+            CallPhase.Active -> startSilenceGuard(onlyIfNotTimedOut = true)
+            CallPhase.Paused -> if (s.pauseCheckAsked) startPauseGuard(s.focusedBlockId, onlyIfNotTimedOut = true)
+            else -> Unit
+        }
+    }
+
+    /** Starts (or restarts) the silence window: check after 2 min, timeout 1 min later, then the fallback end. */
+    private fun startSilenceGuard(onlyIfNotTimedOut: Boolean = false) {
+        synchronized(lock) {
+            if (ending || mutable.value.phase != CallPhase.Active) return
+            if (onlyIfNotTimedOut && guardTimedOut) return
+            guardJob?.cancel()
+            guardTimedOut = false
+            guardJob =
+                scope.launch {
+                    delay(silenceCheckAfter)
+                    if (!guardStillOn(CallPhase.Active)) return@launch
+                    sendGuardMessage(SILENCE_CHECK)
+                    delay(silenceTimeoutAfter)
+                    if (!markTimedOut(CallPhase.Active)) return@launch
+                    sendGuardMessage(SILENCE_TIMEOUT)
+                    delay(guardEndFallback)
+                    finish(CallEndReason.Silence, error = null)
+                }
+        }
+    }
+
+    /**
+     * Starts (or restarts) the paused guard for [blockId]: after 10 min the mic opens and the teacher asks whether to
+     * go on (the phase stays Paused); 1 min later it gets the timeout, then the fallback end.
+     */
+    private fun startPauseGuard(
+        blockId: String?,
+        onlyIfNotTimedOut: Boolean = false,
+    ) {
+        blockId ?: return
+        synchronized(lock) {
+            if (ending || mutable.value.phase != CallPhase.Paused) return
+            if (onlyIfNotTimedOut && guardTimedOut) return
+            guardJob?.cancel()
+            guardTimedOut = false
+            mutable.update { it.copy(pauseCheckAsked = false) }
+            guardJob =
+                scope.launch {
+                    delay(pauseCheckAfter)
+                    if (!openMicForPauseCheck()) return@launch
+                    recomputeSpeaker()
+                    sendGuardMessage("$PAUSE_CHECK block=$blockId")
+                    delay(pauseTimeoutAfter)
+                    if (!markTimedOut(CallPhase.Paused)) return@launch
+                    sendGuardMessage("$PAUSE_TIMEOUT block=$blockId")
+                    delay(guardEndFallback)
+                    finish(CallEndReason.PausedTimeout, error = null)
+                }
+        }
+    }
+
+    private fun guardStillOn(phase: CallPhase): Boolean = synchronized(lock) { !ending && mutable.value.phase == phase }
+
+    private fun markTimedOut(phase: CallPhase): Boolean =
+        synchronized(lock) {
+            val on = !ending && mutable.value.phase == phase
+            if (on) guardTimedOut = true
+            on
+        }
+
+    /**
+     * `lesson-call.md` section 15.8: the app opens the mic for the teacher's question. It keeps [micBeforePause], so
+     * the learner's own choice is still restored when the exercise ends; it does not go through [setMicMuted], which
+     * would make the open mic the learner's choice.
+     */
+    private fun openMicForPauseCheck(): Boolean =
+        synchronized(lock) {
+            val on = !ending && mutable.value.phase == CallPhase.Paused
+            if (on) {
+                mutable.update { it.copy(micMuted = false, micMutedByApp = false, pauseCheckAsked = true) }
+                // Under the same lock as the state: a learner's mute tap is ordered either before or after this.
+                conversation.setMicMuted(false)
+            }
+            on
+        }
+
+    /** A guard message is the teacher's cue; if it cannot be sent the timers go on (the next stage still runs). */
+    private suspend fun sendGuardMessage(text: String) {
+        try {
+            conversation.sendUserMessage(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The teacher misses one message; the guard keeps its schedule.
         }
     }
 
@@ -279,12 +398,18 @@ class CallSession(
                     false
                 } else {
                     mutable.update {
-                        it.copy(phase = CallPhase.Active, focusedBlockId = null, teacherCommenting = true)
+                        it.copy(
+                            phase = CallPhase.Active,
+                            focusedBlockId = null,
+                            teacherCommenting = true,
+                            pauseCheckAsked = false,
+                        )
                     }
                     true
                 }
             }
         if (!resumed) return
+        startSilenceGuard()
         // The teacher may stay silent: the "commenting" state does not outlast the timeout.
         commentingJob?.cancel()
         commentingJob =
@@ -338,7 +463,9 @@ class CallSession(
             synchronized(lock) {
                 if (!ending) {
                     // Remember the learner's own choice, unless the app already muted for an earlier pause.
-                    if (!mutable.value.micMutedByApp) micBeforePause = mutable.value.micMuted
+                    if (!mutable.value.micMutedByApp && micBeforePause == null) {
+                        micBeforePause = mutable.value.micMuted
+                    }
                     host.onPauseStarted(blockId)
                     mutable.update {
                         it.copy(
@@ -347,15 +474,17 @@ class CallSession(
                             teacherCommenting = false,
                             micMuted = true,
                             micMutedByApp = true,
+                            pauseCheckAsked = false,
                         )
                     }
+                    conversation.setMicMuted(true)
                 }
                 !ending
             }
+        if (paused) startPauseGuard(blockId)
         // Already ending: calls.md section 5 has no "ended" error, so answer as if the block were gone.
         if (!paused) return "error: unknown_block"
         host.bringIntoView(blockId)
-        conversation.setMicMuted(true)
         return PAUSED_WAITING
     }
 
@@ -377,12 +506,14 @@ class CallSession(
                     focusedBlockId = null,
                     speaker = CallSpeaker.None,
                     teacherCommenting = false,
+                    pauseCheckAsked = false,
                     endReason = if (error != null) null else reason,
                     error = error,
                 )
             }
         }
         limitJob?.cancel()
+        synchronized(lock) { guardJob?.cancel() }
         statusJob?.cancel()
         speakerJob?.cancel()
         if (abortConnect) {
@@ -454,6 +585,26 @@ class CallSession(
         /** The block types that are exercises (`calls.md` section 5). */
         val ExerciseTypes =
             setOf("quiz_single", "quiz_multi", "fill_blank", "order_steps", "flashcard", "open_answer")
+
+        /** Without learner speech: the teacher is asked to check in (`calls.md` section 6.2). */
+        val SILENCE_CHECK_AFTER: Duration = 2.minutes
+
+        /** After the check, still no learner speech: the teacher says goodbye. */
+        val SILENCE_TIMEOUT_AFTER: Duration = 1.minutes
+
+        /** Paused on an exercise this long: the mic opens and the teacher asks whether to go on. */
+        val PAUSE_CHECK_AFTER: Duration = 10.minutes
+
+        /** After the pause check, still no learner speech: the teacher says goodbye. */
+        val PAUSE_TIMEOUT_AFTER: Duration = 1.minutes
+
+        /** The app ends the call itself if it is still open this long after a `*_timeout` message. */
+        val GUARD_END_FALLBACK: Duration = 20.seconds
+
+        const val SILENCE_CHECK = "[silence_check]"
+        const val SILENCE_TIMEOUT = "[silence_timeout]"
+        const val PAUSE_CHECK = "[pause_check]"
+        const val PAUSE_TIMEOUT = "[pause_timeout]"
 
         val DefaultEndRetryDelays: List<Duration> = listOf(2.seconds, 5.seconds, 15.seconds, 30.seconds, 60.seconds)
     }

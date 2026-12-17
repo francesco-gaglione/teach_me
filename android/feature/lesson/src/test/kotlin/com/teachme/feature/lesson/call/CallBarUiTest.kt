@@ -108,12 +108,37 @@ class CallBarUiTest {
     @Test fun `paused says why and the mute is off until the learner turns it on`() {
         show(live(CallPhase.Paused).copy(micMuted = true, micMutedByApp = true))
         rule.onNodeWithTag(CallBarTags.STATUS).assert(hasText("In pausa: completa l'esercizio"))
+        rule.onNodeWithTag(CallBarTags.END).assertIsDisplayed()
         rule
             .onNodeWithTag(CallBarTags.MUTE)
             .assert(hasStateDescription("Microfono spento per la pausa"))
         rule.onNodeWithTag(CallBarTags.MUTE).performClick()
         assertEquals(listOf(false), toggles)
         rule.onNodeWithTag(CallBarTags.MUTE).assert(hasStateDescription("Microfono acceso"))
+    }
+
+    @Test fun `paused and pause check keep the end button on an expanded window`() {
+        show(live(CallPhase.Paused))
+        assertLiveBar("In pausa")
+    }
+
+    @Test fun `pause check keeps the end button on an expanded window`() {
+        show(live(CallPhase.Paused).copy(pauseCheckAsked = true))
+        assertLiveBar("ti chiede se vuoi continuare")
+    }
+
+    @Test
+    @Config(qualifiers = COMPACT)
+    fun `paused keeps the end button on a compact window`() {
+        show(live(CallPhase.Paused))
+        assertLiveBar("In pausa")
+    }
+
+    @Test
+    @Config(qualifiers = COMPACT)
+    fun `pause check keeps the end button on a compact window`() {
+        show(live(CallPhase.Paused).copy(pauseCheckAsked = true))
+        assertLiveBar("ti chiede se vuoi continuare")
     }
 
     @Test fun `end call reports it and the ended strip shows`() {

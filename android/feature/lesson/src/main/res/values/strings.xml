@@ -754,6 +754,7 @@
     <string name="call_status_learner">Stai parlando</string>
     <string name="call_status_muted">Microfono spento</string>
     <string name="call_status_paused">In pausa: completa l\'esercizio</string>
+    <string name="call_status_pause_check">Il professore ti chiede se vuoi continuare</string>
     <string name="call_status_commenting">Il professore commenta il tuo risultato…</string>
     <string name="call_time_with_limit">%1$s / %2$s</string>
     <string name="call_limit_near">Restano 5 min</string>
@@ -768,6 +769,11 @@
     <string name="call_mute_off">Microfono spento</string>
     <string name="call_mute_off_paused">Microfono spento per la pausa</string>
     <string name="call_end">Termina</string>
+    <string name="call_notification_channel_name">Chiamata con il professore</string>
+    <string name="call_notification_channel_description">Mostra che la chiamata è in corso quando l\'app è in secondo piano.</string>
+    <string name="call_notification_title">In chiamata con il professore</string>
+    <string name="call_notification_text">Il microfono è attivo</string>
+    <string name="call_notification_end">Termina chiamata</string>
     <string name="call_end_a11y">Termina la chiamata</string>
     <string name="call_error_start">Non riesco a collegarmi al professore.</string>
     <string name="call_error_lost">La chiamata si è interrotta.</string>

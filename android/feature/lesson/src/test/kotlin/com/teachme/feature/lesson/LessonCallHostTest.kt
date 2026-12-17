@@ -16,6 +16,7 @@ import com.teachme.core.model.LessonView
 import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallPhase
+import com.teachme.feature.lesson.call.CallPresence
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.ClientToolHandler
 import com.teachme.feature.lesson.call.PAUSED_WAITING
@@ -72,6 +73,25 @@ private class StubCalls : CallsApi {
         callId: String,
         conversationId: String?,
     ) = ApiResult.Success(CallEnd(callId, 1, 1, 120, false))
+}
+
+private class RecordingPresence : CallPresence {
+    val phases = mutableListOf<CallPhase>()
+    var title: String? = null
+    var end: (() -> Unit)? = null
+
+    override fun onPhase(
+        owner: Any,
+        phase: CallPhase,
+        title: String?,
+        onEnd: () -> Unit,
+    ) {
+        phases += phase
+        this.title = title
+        end = onEnd
+    }
+
+    override fun release(owner: Any) = Unit
 }
 
 private class StubVoice : VoiceConversation {
@@ -133,6 +153,8 @@ class LessonCallHostTest {
             }
         }
 
+    private val presence = RecordingPresence()
+
     private fun vm() =
         LessonViewModel(
             SavedStateHandle(mapOf("key" to "L1")),
@@ -166,6 +188,7 @@ class LessonCallHostTest {
             CreditTrackingMonitor(),
             callsApi = calls,
             voiceFactory = Optional.of(CallVoiceFactory { voice }),
+            presence = presence,
         ).also { created += it }
 
     private fun ready(vm: LessonViewModel) = vm.state.value as LessonUiState.Ready
@@ -230,6 +253,18 @@ class LessonCallHostTest {
             vm.startCall()
             runCurrent()
             assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `the presence follows the call and the notification action ends it`() =
+        vmTest {
+            val vm = inCall()
+            assertEquals(CallPhase.Active, presence.phases.last())
+            presence.end?.invoke()
+            runCurrent()
+            assertEquals(CallPhase.Ended, vm.callState.value.phase)
+            assertEquals(CallPhase.Ended, presence.phases.last())
+            assertEquals("Ownership", presence.title)
         }
 
     @Test

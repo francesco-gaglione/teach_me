@@ -12,6 +12,7 @@ android {
 dependencies {
     implementation(project(":sdui"))
     implementation(libs.elevenlabs.android)
+    implementation(libs.androidx.core.ktx)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.compose.ui.test.junit4)

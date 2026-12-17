@@ -26,6 +26,9 @@ enum class CallBarStatus {
     Error,
     Paused,
 
+    /** Paused and the teacher asks whether the learner wants to go on (`lesson-call.md` section 5 item 8). */
+    PauseCheck,
+
     /** After the exercise result, until the teacher speaks (`lesson-call.md` section 5.7). */
     Commenting,
     TeacherSpeaking,
@@ -43,7 +46,7 @@ fun callBarStatus(state: CallSessionState): CallBarStatus? =
         CallPhase.Idle, CallPhase.Ended -> null
         CallPhase.Connecting -> CallBarStatus.Connecting
         CallPhase.Error -> CallBarStatus.Error
-        CallPhase.Paused -> CallBarStatus.Paused
+        CallPhase.Paused -> if (state.pauseCheckAsked) CallBarStatus.PauseCheck else CallBarStatus.Paused
         CallPhase.Active ->
             when {
                 state.teacherCommenting -> CallBarStatus.Commenting
