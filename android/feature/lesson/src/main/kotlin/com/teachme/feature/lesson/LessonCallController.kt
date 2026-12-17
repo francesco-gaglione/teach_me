@@ -11,9 +11,11 @@ import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallBlockInfo
 import com.teachme.feature.lesson.call.CallLessonHost
 import com.teachme.feature.lesson.call.CallPhase
+import com.teachme.feature.lesson.call.CallPresence
 import com.teachme.feature.lesson.call.CallSession
 import com.teachme.feature.lesson.call.CallSessionState
 import com.teachme.feature.lesson.call.CallVoiceFactory
+import com.teachme.feature.lesson.call.NoCallPresence
 import com.teachme.feature.lesson.call.formatExerciseResult
 import com.teachme.feature.lesson.call.pausedResult
 import com.teachme.sdui.logic.ExerciseState
@@ -31,9 +33,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -66,6 +70,8 @@ internal class LessonCallController(
     private val host: LessonStateHost,
     private val api: CallsApi,
     private val voice: CallVoiceFactory?,
+    /** The foreground service and its ongoing notification while the call is on (`lesson-call.md` section 14). */
+    private val presence: CallPresence = NoCallPresence,
     // The session's own work is light (suspending requests and timers): Main keeps tool calls and state in one order.
     private val sessionScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
 ) : CallLessonHost {
@@ -149,6 +155,16 @@ internal class LessonCallController(
             .flatMapLatest { it?.state ?: flowOf(CallSessionState()) }
             .stateIn(host.scope, SharingStarted.Eagerly, CallSessionState())
 
+    init {
+        // The notification follows the phase, not the screen: it stays while the app is in the background.
+        host.scope.launch {
+            state.map { it.phase }.distinctUntilChanged().collect { phase ->
+                val title = ((host.state.value as? LessonUiState.Ready)?.lesson)?.title
+                presence.onPhase(this, phase, title) { endCall() }
+            }
+        }
+    }
+
     /** Scroll commands for the screen, in order. */
     val scrollRequests: Flow<CallScrollRequest> = scrollChannel.receiveAsFlow()
 
@@ -200,6 +216,7 @@ internal class LessonCallController(
 
     /** The screen is gone: hang up, and close the scope once the end request is done (or given up). */
     fun release() {
+        presence.release(this)
         val current = latest
         if (current == null) {
             sessionScope.cancel()

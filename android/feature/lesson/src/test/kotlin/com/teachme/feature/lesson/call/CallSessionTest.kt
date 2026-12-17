@@ -23,8 +23,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 private class FakeCallsApi : CallsApi {
@@ -75,6 +77,7 @@ private class FakeConversation : VoiceConversation {
     val muted = mutableListOf<Boolean>()
     val messages = mutableListOf<String>()
     val ended = mutableListOf<Boolean>()
+    var sendError: Exception? = null
 
     override suspend fun connect(
         token: String,
@@ -95,6 +98,7 @@ private class FakeConversation : VoiceConversation {
     }
 
     override suspend fun sendUserMessage(text: String) {
+        sendError?.let { throw it }
         messages += text
     }
 
@@ -134,6 +138,7 @@ private class FakeHost(
 class CallSessionTest {
     private class Rig(
         val scope: TestScope,
+        guards: Boolean = false,
     ) {
         val api = FakeCallsApi()
         val conv = FakeConversation()
@@ -144,6 +149,11 @@ class CallSessionTest {
                 conv,
                 scope.backgroundScope,
                 nowMillis = { scope.currentTime },
+                // The abandonment guards would end the long-running tests below: they are off unless asked for.
+                silenceCheckAfter = if (guards) CallSession.SILENCE_CHECK_AFTER else OFF,
+                silenceTimeoutAfter = if (guards) CallSession.SILENCE_TIMEOUT_AFTER else OFF,
+                pauseCheckAfter = if (guards) CallSession.PAUSE_CHECK_AFTER else OFF,
+                pauseTimeoutAfter = if (guards) CallSession.PAUSE_TIMEOUT_AFTER else OFF,
             ).also { it.attachHost(host) }
     }
 
@@ -154,6 +164,22 @@ class CallSessionTest {
     }
 
     private fun TestScope.rig() = Rig(this)
+
+    private fun TestScope.guardRig() = Rig(this, guards = true)
+
+    /** Moves the virtual clock by [seconds] and runs what is due at the new time. */
+    private fun TestScope.pass(seconds: Int) {
+        advanceTimeBy(seconds.seconds)
+        runCurrent()
+    }
+
+    /** The learner says something: voice activity above the shared threshold, then back to quiet. */
+    private fun TestScope.learnerSpeaks(r: Rig) {
+        r.conv.learnerLevel.value = 0.9f
+        runCurrent()
+        r.conv.learnerLevel.value = 0f
+        runCurrent()
+    }
 
     private suspend fun Rig.started(): Rig {
         session.start("lesson-1")
@@ -607,4 +633,237 @@ class CallSessionTest {
             assertEquals(false, s.teacherCommenting)
             assertEquals(true, s.micMuted)
         }
+
+    // --- Abandonment guards (calls.md section 6.2) ---
+
+    @Test
+    fun silenceCheckAfterTwoMinutes() =
+        runTest {
+            val r = guardRig().started()
+            pass(119)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[silence_check]"), r.conv.messages)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+        }
+
+    @Test
+    fun silenceTimeoutOneMinuteAfterTheCheck() =
+        runTest {
+            val r = guardRig().started()
+            pass(179)
+            assertEquals(listOf("[silence_check]"), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[silence_check]", "[silence_timeout]"), r.conv.messages)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+        }
+
+    @Test
+    fun learnerSpeechBeforeTheCheckRestartsTheWindow() =
+        runTest {
+            val r = guardRig().started()
+            pass(100)
+            learnerSpeaks(r)
+            pass(119)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[silence_check]"), r.conv.messages)
+        }
+
+    @Test
+    fun learnerSpeechBetweenCheckAndTimeoutCancelsTheTimeout() =
+        runTest {
+            val r = guardRig().started()
+            pass(150)
+            learnerSpeaks(r)
+            pass(119)
+            assertEquals(listOf("[silence_check]"), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[silence_check]", "[silence_check]"), r.conv.messages)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+        }
+
+    @Test
+    fun theTeacherSpeakingOrAMutedMicIsNotLearnerSpeech() =
+        runTest {
+            val r = guardRig().started()
+            pass(100)
+            r.conv.mode.value = VoiceMode.Speaking
+            learnerSpeaks(r)
+            r.conv.mode.value = VoiceMode.Listening
+            runCurrent()
+            r.session.setMicMuted(true)
+            learnerSpeaks(r)
+            pass(19)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[silence_check]"), r.conv.messages)
+        }
+
+    @Test
+    fun learnerSpeechAfterTheTimeoutDoesNotRestartTheGuard() =
+        runTest {
+            val r = guardRig().started()
+            pass(185)
+            learnerSpeaks(r)
+            pass(15)
+            assertEquals(CallPhase.Ended, r.session.state.value.phase)
+            assertEquals(CallEndReason.Silence, r.session.state.value.endReason)
+        }
+
+    @Test
+    fun noSilenceGuardWhilePaused() =
+        runTest {
+            val r = guardRig().started()
+            pass(10)
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(589)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            assertEquals(CallPhase.Paused, r.session.state.value.phase)
+        }
+
+    @Test
+    fun pauseCheckAfterTenMinutesOpensTheMicAndStaysPaused() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(599)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            assertEquals(false, r.session.state.value.pauseCheckAsked)
+            pass(1)
+            assertEquals(listOf("[pause_check] block=q1"), r.conv.messages)
+            val s = r.session.state.value
+            assertEquals(CallPhase.Paused, s.phase)
+            assertEquals("q1", s.focusedBlockId)
+            assertEquals(false, s.micMuted)
+            assertEquals(false, s.micMutedByApp)
+            assertEquals(true, s.pauseCheckAsked)
+            assertEquals(listOf(true, false), r.conv.muted)
+            assertEquals(CallBarStatus.PauseCheck, callBarStatus(s))
+        }
+
+    @Test
+    fun pauseTimeoutOneMinuteAfterTheCheck() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(659)
+            assertEquals(listOf("[pause_check] block=q1"), r.conv.messages)
+            pass(1)
+            assertEquals(listOf("[pause_check] block=q1", "[pause_timeout] block=q1"), r.conv.messages)
+            assertEquals(CallPhase.Paused, r.session.state.value.phase)
+        }
+
+    @Test
+    fun learnerSpeechAfterThePauseCheckRestartsTheTenMinutes() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(630)
+            learnerSpeaks(r)
+            assertEquals(false, r.session.state.value.pauseCheckAsked)
+            assertEquals(false, r.session.state.value.micMuted)
+            pass(599)
+            assertEquals(listOf("[pause_check] block=q1"), r.conv.messages)
+            assertEquals(CallPhase.Paused, r.session.state.value.phase)
+            pass(1)
+            assertEquals(listOf("[pause_check] block=q1", "[pause_check] block=q1"), r.conv.messages)
+        }
+
+    @Test
+    fun resumingFromThePauseRestartsTheSilenceWindowAndDropsThePauseTimers() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(100)
+            r.session.resumeFromPause("[exercise_result] block=q1 outcome=correct feedback=\"\"")
+            val result = r.conv.messages.toList()
+            assertEquals(1, result.size)
+            pass(119)
+            assertEquals(result, r.conv.messages)
+            pass(1)
+            assertEquals(result + "[silence_check]", r.conv.messages)
+            pass(1000)
+            assertTrue(r.conv.messages.none { it.startsWith("[pause_") })
+        }
+
+    @Test
+    fun resumingAfterThePauseCheckGivesTheMicBackToTheLearnersChoice() =
+        runTest {
+            val r = guardRig().started()
+            r.session.setMicMuted(true)
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(600)
+            assertEquals(false, r.session.state.value.micMuted)
+            r.session.resumeFromPause("[exercise_result] x")
+            assertEquals(true, r.session.state.value.micMuted)
+            assertEquals(false, r.session.state.value.micMutedByApp)
+            assertEquals(true, r.conv.muted.last())
+        }
+
+    @Test
+    fun silenceFallbackEndsTheCallTwentySecondsAfterTheTimeout() =
+        runTest {
+            val r = guardRig().started()
+            pass(199)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            pass(1)
+            assertEquals(CallPhase.Ended, r.session.state.value.phase)
+            assertEquals(CallEndReason.Silence, r.session.state.value.endReason)
+            r.session.awaitEnd()
+            assertEquals(listOf("call-1" to "conv_1"), r.api.ends)
+        }
+
+    @Test
+    fun pausedFallbackEndsTheCallWithPausedTimeout() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(679)
+            assertEquals(CallPhase.Paused, r.session.state.value.phase)
+            pass(1)
+            assertEquals(CallPhase.Ended, r.session.state.value.phase)
+            assertEquals(CallEndReason.PausedTimeout, r.session.state.value.endReason)
+            r.session.awaitEnd()
+            assertEquals(1, r.api.ends.size)
+        }
+
+    @Test
+    fun theTeachersEndCallWinsOverTheFallback() =
+        runTest {
+            val r = guardRig().started()
+            pass(190)
+            r.conv.tool("end_call", "reason" to "silence")
+            pass(30)
+            r.session.awaitEnd()
+            assertEquals(CallEndReason.Silence, r.session.state.value.endReason)
+            assertEquals(listOf(true), r.conv.ended)
+            assertEquals(1, r.api.ends.size)
+        }
+
+    @Test
+    fun nothingFiresAfterTheEnd() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.tool("start_exercise", "block_id" to "q1")
+            pass(10)
+            r.session.end()
+            pass(2000)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            assertEquals(1, r.api.ends.size)
+            assertEquals(CallEndReason.LearnerRequest, r.session.state.value.endReason)
+            assertEquals(false, r.session.state.value.pauseCheckAsked)
+        }
+
+    @Test
+    fun aFailedGuardMessageDoesNotStopTheTimers() =
+        runTest {
+            val r = guardRig().started()
+            r.conv.sendError = IllegalStateException("socket closed")
+            pass(200)
+            assertEquals(emptyList<String>(), r.conv.messages)
+            assertEquals(CallEndReason.Silence, r.session.state.value.endReason)
+        }
 }
+
+private val OFF = 1000.hours

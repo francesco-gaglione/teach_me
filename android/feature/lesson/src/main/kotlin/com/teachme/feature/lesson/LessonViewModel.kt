@@ -24,8 +24,10 @@ import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicTabInbox
 import com.teachme.core.model.TopicTabNames
 import com.teachme.core.model.TutoringMode
+import com.teachme.feature.lesson.call.CallPresence
 import com.teachme.feature.lesson.call.CallSessionState
 import com.teachme.feature.lesson.call.CallVoiceFactory
+import com.teachme.feature.lesson.call.NoCallPresence
 import com.teachme.sdui.highlight.Highlight
 import com.teachme.sdui.highlight.HighlightColor
 import com.teachme.sdui.ink.InkColor
@@ -89,6 +91,8 @@ class LessonViewModel
         callsApi: CallsApi = NoCallsApi,
         /** Makes the voice conversation of a call; empty until an adapter binds a [CallVoiceFactory]. */
         voiceFactory: java.util.Optional<CallVoiceFactory> = java.util.Optional.empty(),
+        /** The foreground service of the call: the ongoing notification with «Termina chiamata». */
+        presence: CallPresence = NoCallPresence,
     ) : ViewModel() {
         /** Key of the lesson, from the navigation argument of the same name: the lesson id, or a sample's key. */
         val key: String = handle.get<String>("key").orEmpty()
@@ -117,7 +121,7 @@ class LessonViewModel
                 strokeSync,
             )
 
-        private val call = LessonCallController(host, callsApi, voiceFactory.orElse(null))
+        private val call = LessonCallController(host, callsApi, voiceFactory.orElse(null), presence)
 
         /** The state of the voice call: [CallSessionState.focusedBlockId] is the exercise the teacher sent the learner to. */
         val callState: StateFlow<CallSessionState> get() = call.state

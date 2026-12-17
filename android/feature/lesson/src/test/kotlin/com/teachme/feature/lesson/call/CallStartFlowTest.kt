@@ -47,7 +47,7 @@ class CallStartFlowTest {
 
     @Before fun grantMicrophone() {
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
-            .grantPermissions(Manifest.permission.RECORD_AUDIO)
+            .grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun availability(
@@ -141,6 +141,56 @@ class CallStartFlowTest {
         rule.onNodeWithText("Chiamare il professore").assertIsDisplayed()
         rule.onNodeWithText("Non ora").performClick()
         assertEquals(0, starts)
+    }
+
+    private fun flow(ensure: (() -> Unit) -> Unit): CallStartFlow {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        return CallStartFlow(
+            requestMicrophone = { it() },
+            availability = { availability(over = false) },
+            isOnline = { true },
+            onOffline = { offlineToasts++ },
+            onStart = { starts++ },
+            warningAccepted = { false },
+            setWarningAccepted = {},
+            ensureNotifications = ensure,
+        )
+    }
+
+    @Test fun `the notification permission is asked after the microphone and before the call starts`() {
+        var proceed: (() -> Unit)? = null
+        val flow = flow { proceed = it }
+        flow.request()
+        assertEquals(0, starts)
+        proceed!!.invoke()
+        assertEquals(1, starts)
+    }
+
+    @Test fun `without the microphone the notification permission is not asked`() {
+        var asked = 0
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val flow =
+            CallStartFlow(
+                requestMicrophone = {},
+                availability = { availability(over = false) },
+                isOnline = { true },
+                onOffline = {},
+                onStart = { starts++ },
+                warningAccepted = { false },
+                setWarningAccepted = {},
+                ensureNotifications = { asked++ },
+            )
+        flow.request()
+        assertEquals(0, asked)
+        assertEquals(0, starts)
+    }
+
+    @Test fun `the notification permission is reported granted before Android 13 or when held`() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(notificationsGranted(context))
+        shadowOf(context).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        assertFalse(notificationsGranted(context))
     }
 
     @Test fun `the call control is in the top bar only when offered`() {

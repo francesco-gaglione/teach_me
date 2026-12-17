@@ -4,4 +4,15 @@
     <!-- deviceIsOnline (call start flow, lesson-call.md section 1) reads the active network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- The voice call keeps its microphone with the app in the background (lesson-call.md section 14). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <application>
+        <service
+            android:name="com.teachme.feature.lesson.call.CallForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+    </application>
+
 </manifest>

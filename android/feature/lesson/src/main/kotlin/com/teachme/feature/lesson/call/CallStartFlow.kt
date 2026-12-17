@@ -1,8 +1,11 @@
 package com.teachme.feature.lesson.call
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -13,32 +16,38 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import com.teachme.core.designsystem.components.TeachConfirmDialog
 import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.DictationPreferences
 import com.teachme.core.ui.MicPurpose
-import com.teachme.core.ui.MicrophonePermission
 import com.teachme.core.ui.rememberMicrophonePermission
+import com.teachme.core.ui.rememberNotificationPermissionRequest
 import com.teachme.feature.lesson.R
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
  * The start flow of a call (`lesson-call.md` sections 1, 7 and 10): offline toast, then the microphone dialogs, then
- * (only above the monthly threshold, once per lesson session) the warning, then [onStart]. No dialog and no bar when
+ * the notification permission (Android 13+, asked once per lesson screen: without it the ongoing notification and its
+ * «Termina chiamata» action are invisible, and a refusal never blocks the call), then (only above the monthly
+ * threshold, once per lesson session) the warning, then [onStart]. No dialog and no bar when
  * the learner does not go on. «Richiama» and «Riprova» on the strips come through [request] too.
  */
 @Stable
 class CallStartFlow internal constructor(
-    private val permission: MicrophonePermission,
+    private val requestMicrophone: (onGranted: () -> Unit) -> Unit,
     private val availability: () -> CallAvailability,
     private val isOnline: () -> Boolean,
     private val onOffline: () -> Unit,
     private val onStart: () -> Unit,
     private val warningAccepted: () -> Boolean,
     private val setWarningAccepted: () -> Unit,
+    /** Asks for the notification permission when still needed, then runs the continuation. A refusal never blocks. */
+    private val ensureNotifications: (proceed: () -> Unit) -> Unit = { it() },
 ) {
     /** True while the monthly warning is on screen. */
     var warning by mutableStateOf(false)
@@ -53,7 +62,7 @@ class CallStartFlow internal constructor(
             onOffline()
             return
         }
-        permission.request(onGranted = ::afterPermission)
+        requestMicrophone { ensureNotifications(::afterPermission) }
     }
 
     private fun afterPermission() {
@@ -105,6 +114,16 @@ fun rememberCallStartFlow(
             purpose = MicPurpose.Call,
         )
     var accepted by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    var notificationsAsked by rememberSaveable { mutableStateOf(false) }
+    var afterNotifications by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val askNotifications =
+        rememberNotificationPermissionRequest {
+            // Granted or not, the call goes on.
+            val proceed = afterNotifications
+            afterNotifications = null
+            proceed?.invoke()
+        }
     val currentAvailability by rememberUpdatedState(availability)
     val currentOnline by rememberUpdatedState(isOnline)
     val currentOffline by rememberUpdatedState(onOffline)
@@ -112,13 +131,22 @@ fun rememberCallStartFlow(
     val flow =
         remember(permission) {
             CallStartFlow(
-                permission,
+                requestMicrophone = { granted -> permission.request(onGranted = granted) },
                 availability = { currentAvailability },
                 isOnline = { currentOnline() },
                 onOffline = { currentOffline() },
                 onStart = { currentStart() },
                 warningAccepted = { accepted },
                 setWarningAccepted = { accepted = true },
+                ensureNotifications = { proceed ->
+                    if (notificationsAsked || notificationsGranted(context)) {
+                        proceed()
+                    } else {
+                        notificationsAsked = true
+                        afterNotifications = proceed
+                        askNotifications()
+                    }
+                },
             )
         }
     if (flow.warning) {
@@ -135,6 +163,12 @@ fun rememberCallStartFlow(
     }
     return flow
 }
+
+/** True when no notification permission is needed (before Android 13) or it is already granted. */
+internal fun notificationsGranted(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
 
 /** True when the device has a network that reaches the internet (the call goes to ElevenLabs). */
 fun deviceIsOnline(context: Context): Boolean {

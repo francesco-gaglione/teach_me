@@ -221,6 +221,7 @@ internal fun callStatusText(status: CallBarStatus): String =
             CallBarStatus.Connecting -> R.string.call_status_connecting
             CallBarStatus.Error -> R.string.call_error_lost
             CallBarStatus.Paused -> R.string.call_status_paused
+            CallBarStatus.PauseCheck -> R.string.call_status_pause_check
             CallBarStatus.Commenting -> R.string.call_status_commenting
             CallBarStatus.TeacherSpeaking -> R.string.call_status_teacher
             CallBarStatus.Muted -> R.string.call_status_muted
