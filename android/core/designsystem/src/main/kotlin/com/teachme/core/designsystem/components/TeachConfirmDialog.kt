@@ -124,7 +124,7 @@ internal fun DialogErrorContent(error: DialogErrorPanel) {
 
 /**
  * Confirmation dialog (base-components section 8). Initial focus goes to the safe action
- * ([dismissLabel]); scrim tap, Back and the dismiss button all call [onDismiss]. Labels are verbs,
+ * ([dismissLabel]), unless [focusConfirm] says the confirm action is the safe one; scrim tap, Back and the dismiss button all call [onDismiss]. Labels are verbs,
  * never "Yes/No/OK". With [destructive] the confirm button uses the destructive style.
  *
  * Error slot: when the confirmed action fails the dialog stays open and shows [error] above the actions.
@@ -142,6 +142,7 @@ fun TeachConfirmDialog(
     loading: Boolean = false,
     loadingLabel: String = confirmLabel,
     error: DialogErrorPanel? = null,
+    focusConfirm: Boolean = false,
 ) {
     val stacked = LocalDensity.current.fontScale > LARGE_FONT_SCALE
     val focus = remember { FocusRequester() }
@@ -158,14 +159,14 @@ fun TeachConfirmDialog(
                 TeachButton(
                     confirmText,
                     onConfirm,
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().then(if (focusConfirm) Modifier.focusRequester(focus) else Modifier),
                     variant = confirmVariant,
                     loading = loading,
                 )
                 TeachButton(
                     dismissLabel,
                     onDismiss,
-                    Modifier.fillMaxWidth().focusRequester(focus),
+                    Modifier.fillMaxWidth().then(if (focusConfirm) Modifier else Modifier.focusRequester(focus)),
                     variant = ButtonVariant.Text,
                     enabled = !loading,
                 )
@@ -178,11 +179,17 @@ fun TeachConfirmDialog(
                 TeachButton(
                     dismissLabel,
                     onDismiss,
-                    Modifier.focusRequester(focus),
+                    if (focusConfirm) Modifier else Modifier.focusRequester(focus),
                     variant = ButtonVariant.Text,
                     enabled = !loading,
                 )
-                TeachButton(confirmText, onConfirm, variant = confirmVariant, loading = loading)
+                TeachButton(
+                    confirmText,
+                    onConfirm,
+                    if (focusConfirm) Modifier.focusRequester(focus) else Modifier,
+                    variant = confirmVariant,
+                    loading = loading,
+                )
             }
         }
     }

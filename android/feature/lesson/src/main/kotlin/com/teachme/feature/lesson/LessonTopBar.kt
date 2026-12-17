@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -32,6 +33,9 @@ import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.designsystem.components.TeachIconButton
 import com.teachme.core.designsystem.components.TeachText
 import com.teachme.core.ui.dictationBusyAnywhere
+
+/** Test tag of the call control in the top bar. */
+const val CALL_BUTTON_TAG = "lesson_call_button"
 
 private const val LARGE_FONT_TITLE_LINES = 2
 private const val LARGE_FONT_SCALE = 1.5f
@@ -60,6 +64,8 @@ fun LessonTopBar(
     queueIndicator: (@Composable () -> Unit)? = null,
     /** "Ascolta la lezione", left of the index; null when the feature is off or the audio strip is on screen. */
     listen: LessonListenAction? = null,
+    /** "Chiama il professore" (lesson-call.md section 1), left of the queue indicator; null when it is not offered. */
+    onCall: (() -> Unit)? = null,
 ) {
     val colors = TeachTheme.colors
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
@@ -89,6 +95,15 @@ fun LessonTopBar(
                 if (subtitle != null) {
                     TeachText(subtitle, style = TeachTheme.typography.ui.body, color = colors.inkSoft)
                 }
+            }
+            if (onCall != null) {
+                TeachIconButton(
+                    TeachIcons.Phone,
+                    stringResource(R.string.call_start_a11y),
+                    onCall,
+                    Modifier.testTag(CALL_BUTTON_TAG),
+                    tint = colors.ink,
+                )
             }
             queueIndicator?.invoke()
             if (listen != null) {
@@ -144,7 +159,7 @@ private val PROGRESS_HEIGHT = 4.dp
 private fun TopBarSample() {
     Column(Modifier.background(TeachTheme.colors.bg)) {
         LessonTopBar("Ownership e move", "Sezione 2 di 4", 0.4f, showIndexButton = true, onClose = {
-        }, onIndex = {}, listen = LessonListenAction(true) {})
+        }, onIndex = {}, listen = LessonListenAction(true) {}, onCall = {})
         LessonTopBar(
             "Una lezione senza sezioni",
             null,

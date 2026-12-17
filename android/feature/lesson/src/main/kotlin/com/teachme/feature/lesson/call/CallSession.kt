@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
@@ -54,12 +55,21 @@ internal const val PAUSED_WAITING =
     "paused, waiting: end your turn now without speaking or calling tools; " +
         "the outcome will arrive as [exercise_result]"
 
+/** Who is heard right now (`lesson-call.md` section 3.2); drives the waveform and the status text. */
+enum class CallSpeaker { None, Teacher, Learner }
+
 /** What the call bar (#118) and the lesson view render. */
 data class CallSessionState(
     val phase: CallPhase = CallPhase.Idle,
     /** The exercise the teacher sent the learner to (transient focus; not the learner's text highlights). */
     val focusedBlockId: String? = null,
+    /** The microphone is off, whoever turned it off. */
     val micMuted: Boolean = false,
+    /** [micMuted] because the app muted it for the pause on an exercise (`lesson-call.md` section 8), not the learner. */
+    val micMutedByApp: Boolean = false,
+    val speaker: CallSpeaker = CallSpeaker.None,
+    /** The pause ended with the exercise result and the teacher has not spoken yet (`lesson-call.md` section 5.7). */
+    val teacherCommenting: Boolean = false,
     val endReason: CallEndReason? = null,
     val error: CallError? = null,
     val maxDurationSeconds: Int? = null,
@@ -83,6 +93,12 @@ class CallSession(
     private val mutable = MutableStateFlow(CallSessionState())
     val state: StateFlow<CallSessionState> = mutable.asStateFlow()
 
+    /** Output level of the teacher's audio, 0..1: the bar's waveform while the teacher speaks. */
+    val teacherLevel: StateFlow<Float> get() = conversation.teacherLevel
+
+    /** Voice activity of the learner, 0..1: the bar's waveform while the learner speaks (not shown when muted). */
+    val learnerLevel: StateFlow<Float> get() = conversation.learnerLevel
+
     private val lock = Any()
     private var started = false
     private var ending = false
@@ -94,7 +110,14 @@ class CallSession(
     private var afterSpeech = false
     private var limitJob: Job? = null
     private var statusJob: Job? = null
+    private var speakerJob: Job? = null
+
+    /** The learner's own mic choice before the app muted for a pause; null when none is waiting to be restored. */
+    private var micBeforePause: Boolean? = null
+    private var lastMode = VoiceMode.Listening
+    private var lastLearnerLevel = 0f
     private var endJob: Job? = null
+    private var commentingJob: Job? = null
 
     @Volatile private var host: CallLessonHost? = null
 
@@ -169,6 +192,15 @@ class CallSession(
             launchEndOnce()
             return
         }
+        speakerJob =
+            scope.launch {
+                combine(conversation.mode, conversation.learnerLevel) { mode, level -> mode to level }
+                    .collect { (mode, level) ->
+                        lastMode = mode
+                        lastLearnerLevel = level
+                        recomputeSpeaker()
+                    }
+            }
         statusJob =
             scope.launch {
                 conversation.status.collect {
@@ -190,12 +222,86 @@ class CallSession(
         endJob?.join()
     }
 
+    /**
+     * The learner's mic switch (also valid while connecting: the adapter applies it once the audio starts). A choice
+     * made during a pause is the learner's: it stays after the pause ([restoreMicAfterPause] leaves it alone).
+     */
     fun setMicMuted(muted: Boolean) {
+        synchronized(lock) {
+            micBeforePause = null
+            mutable.update { it.copy(micMuted = muted, micMutedByApp = false) }
+        }
         conversation.setMicMuted(muted)
-        mutable.update { it.copy(micMuted = muted) }
+        recomputeSpeaker()
+    }
+
+    /**
+     * Gives the mic back to what the learner had chosen before the pause (`lesson-call.md` section 8). Does nothing
+     * when the learner touched the switch during the pause or when the app did not mute.
+     */
+    fun restoreMicAfterPause() {
+        val restore =
+            synchronized(lock) {
+                val before = micBeforePause ?: return
+                micBeforePause = null
+                mutable.update { it.copy(micMuted = before, micMutedByApp = false) }
+                before
+            }
+        conversation.setMicMuted(restore)
+        recomputeSpeaker()
+    }
+
+    private fun recomputeSpeaker() {
+        mutable.update {
+            if (it.phase != CallPhase.Active && it.phase != CallPhase.Paused) {
+                it
+            } else {
+                val speaker = callSpeakerOf(lastMode, lastLearnerLevel, it.micMuted)
+                it.copy(
+                    speaker = speaker,
+                    teacherCommenting = it.teacherCommenting && speaker == CallSpeaker.None,
+                )
+            }
+        }
     }
 
     suspend fun sendUserMessage(text: String) = conversation.sendUserMessage(text)
+
+    /**
+     * The learner's final outcome on the exercise the call is paused on (`calls.md` section 6.1): clears the paused
+     * state (the ring fades), gives the mic back, and sends [message] once. Only the first call while paused does
+     * anything, so the result is never sent twice; a call that is not paused (ended, or already resumed) is ignored.
+     */
+    suspend fun resumeFromPause(message: String) {
+        val resumed =
+            synchronized(lock) {
+                if (ending || mutable.value.phase != CallPhase.Paused) {
+                    false
+                } else {
+                    mutable.update {
+                        it.copy(phase = CallPhase.Active, focusedBlockId = null, teacherCommenting = true)
+                    }
+                    true
+                }
+            }
+        if (!resumed) return
+        restoreMicAfterPause()
+        // The teacher may stay silent: the "commenting" state does not outlast the timeout.
+        commentingJob?.cancel()
+        commentingJob =
+            scope.launch {
+                delay(TEACHER_COMMENTING_TIMEOUT)
+                mutable.update { it.copy(teacherCommenting = false) }
+            }
+        try {
+            conversation.sendUserMessage(message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The teacher misses one message; the learner can still talk to it.
+            mutable.update { it.copy(teacherCommenting = false) }
+        }
+    }
 
     private suspend fun onTool(
         name: String,
@@ -229,11 +335,16 @@ class CallSession(
         val paused =
             synchronized(lock) {
                 if (!ending) {
+                    // Remember the learner's own choice, unless the app already muted for an earlier pause.
+                    if (!mutable.value.micMutedByApp) micBeforePause = mutable.value.micMuted
+                    host.onPauseStarted(blockId)
                     mutable.update {
                         it.copy(
                             phase = CallPhase.Paused,
                             focusedBlockId = blockId,
+                            teacherCommenting = false,
                             micMuted = true,
+                            micMutedByApp = true,
                         )
                     }
                 }
@@ -262,6 +373,8 @@ class CallSession(
                 it.copy(
                     phase = if (error != null) CallPhase.Error else CallPhase.Ended,
                     focusedBlockId = null,
+                    speaker = CallSpeaker.None,
+                    teacherCommenting = false,
                     endReason = if (error != null) null else reason,
                     error = error,
                 )
@@ -269,6 +382,7 @@ class CallSession(
         }
         limitJob?.cancel()
         statusJob?.cancel()
+        speakerJob?.cancel()
         if (abortConnect) {
             // Connecting: tell the conversation to stop now (mic off); [start] sends the end request once the
             // connection has settled, so it carries the conversation id.
@@ -332,6 +446,9 @@ class CallSession(
         }
 
     companion object {
+        /** How long the bar waits for the teacher to start commenting on the result (`lesson-call.md` section 5.7). */
+        val TEACHER_COMMENTING_TIMEOUT: Duration = 8.seconds
+
         /** The block types that are exercises (`calls.md` section 5). */
         val ExerciseTypes =
             setOf("quiz_single", "quiz_multi", "fill_blank", "order_steps", "flashcard", "open_answer")

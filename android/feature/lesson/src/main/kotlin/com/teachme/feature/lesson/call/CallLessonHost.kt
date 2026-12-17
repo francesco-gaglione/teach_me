@@ -23,4 +23,10 @@ interface CallLessonHost {
 
     /** Brings the block into view, switching step or page when it lives in one that is not shown. Does not wait. */
     fun bringIntoView(blockId: String)
+
+    /**
+     * The call is about to pause on [blockId] (`calls.md` section 6.1): snapshot the exercise now, so an attempt that
+     * lands right after the pause is never absorbed into the baseline. Called before the paused state is published.
+     */
+    fun onPauseStarted(blockId: String) {}
 }

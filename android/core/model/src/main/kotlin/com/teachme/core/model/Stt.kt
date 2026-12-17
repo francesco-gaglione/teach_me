@@ -159,6 +159,14 @@ interface DictationPreferences {
     val permissionRequested: Flow<Boolean>
 
     suspend fun setPermissionRequested()
+
+    /**
+     * True once the first-call explanation (lesson-call.md section 10.1) has been accepted. Separate from [introSeen]:
+     * the use of the microphone is different (a conversation, not a dictation).
+     */
+    val callIntroSeen: Flow<Boolean>
+
+    suspend fun setCallIntroSeen()
 }
 
 /** A finished recording: [wav] is a complete 16 kHz mono PCM16 WAV file. */

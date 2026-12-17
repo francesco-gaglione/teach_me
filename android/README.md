@@ -34,7 +34,7 @@ Versions are pinned in `gradle/libs.versions.toml`; the Gradle wrapper pins Grad
 | `feature:mission` | Topic tab "Mission": mission card, summary, preferences saved by the Tutor, research pointers; `TopicTab` and the tab row |
 | `feature:resources` | Topic tab "Fonti": links, uploaded documents, research progress |
 | `feature:chat` | Topic tab "Chat": messages, composer, Markdown, Tutor session strip and preparing panel |
-| `feature:lesson` | Voice call session (`call/`: `CallSession`, `VoiceConversation` port, `CallLessonHost`, `CallVoiceFactory`; no call bar yet). `LessonCallController` (held by `LessonViewModel`: `startCall()`, `endCall()`, `callState`) is the `CallLessonHost` of the open lesson: `show_block`/`start_exercise` reveal the step of the block if needed and scroll to it (`CallScrollEffect`), and `CallSessionState.focusedBlockId` draws the ring of `lesson-call.md` §5 on the exercise (`Modifier.callFocus`; not the learner's highlights). The voice adapter binds `CallVoiceFactory`; without a binding `CallModule` gives an empty `Optional` and a call does not start, topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
+| `feature:lesson` | Voice call session (`call/`: `CallSession`, `VoiceConversation` port, `CallLessonHost`, `CallVoiceFactory`; the call bar and start flow are described under "Voice call adapter"). `LessonCallController` (held by `LessonViewModel`: `startCall()`, `endCall()`, `callState`) is the `CallLessonHost` of the open lesson: `show_block`/`start_exercise` reveal the step of the block if needed and scroll to it (`CallScrollEffect`), and `CallSessionState.focusedBlockId` draws the ring of `lesson-call.md` §5 on the exercise (`Modifier.callFocus`; not the learner's highlights). The voice adapter binds `CallVoiceFactory`; without a binding `CallModule` gives an empty `Optional` and a call does not start, topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
 | `feature:review` | Review of due cards |
 
 Convention plugins live in `build-logic/` (`teachme.android.application|library|compose|hilt|feature`,
@@ -171,6 +171,12 @@ The fields and the Settings group (`DictationCard`, `DictationViewModel` in `fea
 - LiveKit pulls `com.github.davidliu:audioswitch` from JitPack: `settings.gradle.kts` allows that one group only.
 - The manifest strips LiveKit's CAMERA, FOREGROUND_SERVICE_MEDIA_PROJECTION and ScreenCaptureService. RECORD_AUDIO
   stays: the app must ask for it at runtime before `startCall()` (call UI, #118), the adapter does not.
+
+### Call bar and start flow (`lesson-call.md`)
+
+- **Entry point.** `LessonTopBar(onCall = ...)`: the `phone` button «Chiama il professore» (48 dp), left of the queue indicator, only when `LessonViewModel.callAvailability.available`, the lesson is Ready and no call is on the bar (`callButtonVisible`: hidden in Connecting, Active and Paused; back after Ended and Error). Offline (`deviceIsOnline`) the tap shows the toast «Serve la connessione per chiamare il professore.».
+- **Start flow.** `rememberCallStartFlow` (`call/CallStartFlow.kt`): offline toast, then the microphone dialogs (`rememberMicrophonePermission(purpose = MicPurpose.Call)`; own per-device flag `DictationPreferences.callIntroSeen`, the system-dialog flag is shared with dictation), then, only when `overThreshold`, the monthly warning (`TeachConfirmDialog(focusConfirm = true)`, shown once per lesson session after it is accepted), then `LessonViewModel.startCall()`. «Richiama» and «Riprova» on the strips run the same flow. «Termina» → `endCall()`: the lesson stays where it is and the Ended strip shows; «Chiudi» → `dismissCall()`.
+- **Bar.** `call/CallBar*.kt` drawn by `CallBarHost`; tests in `CallBarUiTest` (compact and expanded, Paused, End) and `CallStartFlowTest`.
 
 ## Design tokens
 

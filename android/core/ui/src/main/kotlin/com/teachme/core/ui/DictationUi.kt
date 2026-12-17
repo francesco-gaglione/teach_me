@@ -107,6 +107,9 @@ private const val DOUBLE_TICK_GAP_MS = 90L
 
 val LocalDictation = staticCompositionLocalOf<DictationHost?> { null }
 
+/** The device preferences of the microphone flows, for the call start (null in previews and tests). */
+val LocalDictationPreferences = staticCompositionLocalOf<DictationPreferences?> { null }
+
 @Stable
 private class ControllerDictationHost(
     private val controller: DictationController,
@@ -176,7 +179,11 @@ fun ProvideDictation(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (activity?.isChangingConfigurations != true) controller.onLeftScreen()
     }
-    CompositionLocalProvider(LocalDictation provides host, content = content)
+    CompositionLocalProvider(
+        LocalDictation provides host,
+        LocalDictationPreferences provides preferences,
+        content = content,
+    )
 }
 
 private fun Context.findActivity(): Activity? {

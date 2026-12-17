@@ -8,6 +8,7 @@ import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AppClock
 import com.teachme.core.model.AttemptQueue
+import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallsApi
 import com.teachme.core.model.KeyNoticeSource
 import com.teachme.core.model.LessonDocumentSource
@@ -123,6 +124,21 @@ class LessonViewModel
 
         /** Scroll commands of the call (`show_block`, `start_exercise`), for the lesson screen. */
         internal val callScrollRequests get() = call.scrollRequests
+
+        /** Whether the call is offered, and the monthly minutes (`calls.md` section 2.1); loaded once on open. */
+        val callAvailability: StateFlow<CallAvailability> get() = call.availability
+
+        /** Teacher audio level, 0..1, for the call bar's waveform. */
+        val callTeacherLevel: StateFlow<Float> get() = call.teacherLevel
+
+        /** Learner voice activity, 0..1, for the call bar's waveform. */
+        val callLearnerLevel: StateFlow<Float> get() = call.learnerLevel
+
+        /** The learner's mic switch of the call bar. */
+        fun setCallMicMuted(muted: Boolean) = call.setMicMuted(muted)
+
+        /** «Chiudi» on the Ended/Error strip: removes the bar. «Richiama»/«Riprova» are [startCall]. */
+        fun dismissCall() = call.dismiss()
 
         /** Starts the voice call of this lesson (no-op when one runs, or without a voice adapter). */
         fun startCall() = call.startCall()
