@@ -199,6 +199,37 @@ async fn a_call_of_another_user_or_a_missing_one_is_404() {
 }
 
 #[tokio::test]
+async fn availability_reports_the_month_of_the_current_user_only() {
+    let (h, _) = setup(Ok(ConversationDuration::Ended(734))).await;
+    let before = h.get("/api/v1/calls/availability").await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+    assert_eq!(
+        before.body,
+        json!({
+            "available": true,
+            "minutes_used_this_month": 0,
+            "monthly_threshold_minutes": 120,
+            "over_threshold": false,
+            "max_duration_seconds": 1800,
+        })
+    );
+    h.post(&end_path(CALL), json!({"conversation_id": "conv_abc123"}))
+        .await;
+    let after = h.get("/api/v1/calls/availability").await;
+    assert_eq!(after.body["minutes_used_this_month"], 13);
+    let other = h.user("other", false).await;
+    let res = h
+        .request(
+            Some(&other),
+            axum::http::Method::GET,
+            "/api/v1/calls/availability",
+            None,
+        )
+        .await;
+    assert_eq!(res.body["minutes_used_this_month"], 0);
+}
+
+#[tokio::test]
 async fn a_bad_conversation_id_is_422() {
     let (h, fake) = setup(Ok(ConversationDuration::Ended(1))).await;
     let long = "x".repeat(129);

@@ -1,9 +1,9 @@
 //! Voice call bookkeeping endpoints (contract: `calls.md` §4).
 
-use application::{CallEnded, CallStarted};
+use application::{CallEnded, CallStarted, MAX_CALL_SECONDS};
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::routing::post;
+use axum::routing::{get, post};
 use domain::{CallId, LessonId};
 use serde::Serialize;
 use serde_json::Value;
@@ -16,8 +16,46 @@ use crate::state::AppState;
 
 pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
+        .route("/calls/availability", get(availability))
         .route("/calls/{id}/end", post(end))
         .route("/lessons/{id}/call", post(start))
+}
+
+#[derive(Serialize)]
+struct AvailabilityDto {
+    available: bool,
+    minutes_used_this_month: Option<u64>,
+    monthly_threshold_minutes: Option<u32>,
+    over_threshold: bool,
+    max_duration_seconds: u32,
+}
+
+/// Never fails because the feature is off (`calls.md` §2.1): the app asks
+/// this to decide whether to show the button at all.
+async fn availability(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+) -> Result<Json<AvailabilityDto>, ApiError> {
+    let dto = match state.calls.as_ref() {
+        Some(calls) => {
+            let a = calls.availability(user).await?;
+            AvailabilityDto {
+                available: true,
+                minutes_used_this_month: Some(a.minutes_used_this_month),
+                monthly_threshold_minutes: Some(a.monthly_threshold_minutes),
+                over_threshold: a.over_threshold,
+                max_duration_seconds: MAX_CALL_SECONDS,
+            }
+        }
+        None => AvailabilityDto {
+            available: false,
+            minutes_used_this_month: None,
+            monthly_threshold_minutes: None,
+            over_threshold: false,
+            max_duration_seconds: MAX_CALL_SECONDS,
+        },
+    };
+    Ok(Json(dto))
 }
 
 #[derive(Serialize)]

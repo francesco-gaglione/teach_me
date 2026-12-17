@@ -215,6 +215,28 @@ async fn reaching_the_threshold_flags_it() {
 }
 
 #[tokio::test]
+async fn availability_counts_only_the_closed_calls_of_the_user() {
+    let f = fixture(Ok(ConversationDuration::Ended(7200)), 20).await;
+    let before = f.service.availability(USER).await.unwrap();
+    assert_eq!(before.minutes_used_this_month, 0);
+    assert_eq!(before.monthly_threshold_minutes, 120);
+    assert!(!before.over_threshold);
+    f.service.end(USER, id(1), Some("conv_1")).await.unwrap();
+    let after = f.service.availability(USER).await.unwrap();
+    assert_eq!(after.minutes_used_this_month, 120);
+    assert!(after.over_threshold);
+    let other = UserId::new(Uuid::from_u128(77));
+    assert_eq!(
+        f.service
+            .availability(other)
+            .await
+            .unwrap()
+            .minutes_used_this_month,
+        0
+    );
+}
+
+#[tokio::test]
 async fn a_call_of_another_user_or_a_missing_one_is_not_found() {
     let f = fixture(Ok(ConversationDuration::Ended(10)), 1).await;
     let other = UserId::new(Uuid::from_u128(77));

@@ -48,6 +48,15 @@ pub struct CallStarted {
     pub over_threshold: bool,
 }
 
+/// What `GET /calls/availability` answers when the feature is on
+/// (`calls.md` §2.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallAvailability {
+    pub minutes_used_this_month: u64,
+    pub monthly_threshold_minutes: u32,
+    pub over_threshold: bool,
+}
+
 pub struct CallService {
     calls: Arc<dyn CallRepository>,
     conversations: Arc<dyn CallConversations>,
@@ -94,6 +103,17 @@ impl CallService {
 
     fn over_threshold(&self, minutes: u64) -> bool {
         minutes >= u64::from(self.monthly_threshold_minutes)
+    }
+
+    /// The month count and the threshold, for the warning the app shows
+    /// before starting (`calls.md` §2.1).
+    pub async fn availability(&self, user: UserId) -> Result<CallAvailability, AppError> {
+        let minutes = self.minutes_this_month(user).await?;
+        Ok(CallAvailability {
+            minutes_used_this_month: minutes,
+            monthly_threshold_minutes: self.monthly_threshold_minutes,
+            over_threshold: self.over_threshold(minutes),
+        })
     }
 
     /// Starts a call on a lesson of the user (`calls.md` §3.1): builds the
