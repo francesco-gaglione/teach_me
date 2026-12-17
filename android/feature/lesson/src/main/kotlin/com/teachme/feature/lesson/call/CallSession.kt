@@ -388,7 +388,7 @@ class CallSession(
 
     /**
      * The learner's final outcome on the exercise the call is paused on (`calls.md` section 6.1): clears the paused
-     * state (the ring fades), gives the mic back, and sends [message] once. Only the first call while paused does
+     * state (the ring fades), sends [message] once, then gives the mic back. Only the first call while paused does
      * anything, so the result is never sent twice; a call that is not paused (ended, or already resumed) is ignored.
      */
     suspend fun resumeFromPause(message: String) {
@@ -409,7 +409,6 @@ class CallSession(
                 }
             }
         if (!resumed) return
-        restoreMicAfterPause()
         startSilenceGuard()
         // The teacher may stay silent: the "commenting" state does not outlast the timeout.
         commentingJob?.cancel()
@@ -425,6 +424,9 @@ class CallSession(
         } catch (_: Exception) {
             // The teacher misses one message; the learner can still talk to it.
             mutable.update { it.copy(teacherCommenting = false) }
+        } finally {
+            // Only after the message: learner speech must not reach the teacher before the result (calls.md 6.1).
+            restoreMicAfterPause()
         }
     }
 

@@ -1,6 +1,6 @@
 # Contract: voice call with a teacher
 
-> Shared contract between backend and app. Owner: tech lead. Version: **v1.2** (2026-12-17). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
+> Shared contract between backend and app. Owner: tech lead. Version: **v1.2.1** (2026-12-17). Design: ADR 0026 (Decisions #105, #106, #107); UI: `docs/design/screens/lesson-call.md`.
 > The conventions of `api-conventions.md` apply (envelope of errors §7, ids §4, dates §5). Paths omit the `/api/v1` prefix.
 
 ## 1. Concepts
@@ -151,7 +151,7 @@ The app sends these as user text messages in the conversation. Each starts with 
 
 ### 6.1 `[exercise_result]`
 
-Sent once per `start_exercise`, when the exercise has its **final outcome**; then the app clears the paused state, unmutes the microphone and the teacher comments and resumes.
+Sent once per `start_exercise`, when the exercise has its **final outcome**. The app sends the message first; then it clears the paused state, gives the microphone back (it returns to the learner's choice before the pause, `lesson-call.md` §8) and the teacher comments and resumes.
 
 ```
 [exercise_result] block=<block_id> outcome=correct|partial|wrong|pending feedback="<text>"

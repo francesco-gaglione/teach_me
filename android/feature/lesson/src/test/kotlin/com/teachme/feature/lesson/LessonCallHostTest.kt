@@ -9,9 +9,11 @@ import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
 import com.teachme.core.model.CallStart
 import com.teachme.core.model.CallsApi
+import com.teachme.core.model.FollowUp
 import com.teachme.core.model.InMemoryTopicTabInbox
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
+import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallPhase
 import com.teachme.feature.lesson.call.CallPresence
@@ -20,6 +22,7 @@ import com.teachme.feature.lesson.call.ClientToolHandler
 import com.teachme.feature.lesson.call.PAUSED_WAITING
 import com.teachme.feature.lesson.call.VoiceConversation
 import com.teachme.feature.lesson.call.VoiceStatus
+import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.Outcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -418,6 +421,86 @@ class LessonCallHostTest {
             runCurrent()
             assertEquals(Outcome.Incorrect, ready(vm).exercise("q1").outcome)
             assertEquals(emptyList<String>(), voice.messages)
+        }
+
+    /** A socratic lesson with the open answer "oa" in the first section, a call running and paused on it. */
+    private suspend fun TestScope.pausedOnOpenAnswer(): LessonViewModel {
+        backend.view =
+            ApiResult.Success(
+                LessonView(lesson().copy(tutoringMode = TutoringMode.Socratic), SMALL_LESSON, emptyList(), null),
+            )
+        val vm = vm()
+        runCurrent()
+        vm.startCall()
+        runCurrent()
+        voice.tool("start_exercise", "oa")
+        runCurrent()
+        assertEquals(CallPhase.Paused, vm.callState.value.phase)
+        return vm
+    }
+
+    private fun TestScope.answer(
+        vm: LessonViewModel,
+        text: String,
+        followUp: Boolean,
+    ) {
+        if (followUp) {
+            vm.updateExercise("oa") { ExerciseReducers.setFollowUpDraft(it, text, 300) }
+            vm.updateExercise("oa") { ExerciseReducers.submitFollowUp(it) }
+        } else {
+            vm.updateExercise("oa") { ExerciseReducers.setAnswer(it, text, 300) }
+            vm.updateExercise("oa") { ExerciseReducers.submit(it) }
+        }
+    }
+
+    @Test
+    fun `an open answer with a follow-up sends nothing until the next attempt is final`() =
+        vmTest {
+            backend.grade =
+                { q ->
+                    if (q.attemptNumber ==
+                        1
+                    ) {
+                        AttemptOutcome.Partial to "Quasi."
+                    } else {
+                        AttemptOutcome.Correct to "Bene."
+                    }
+                }
+            backend.followUpOf = { q -> if (q.attemptNumber == 1) FollowUp(1, "Perché?") else null }
+            val vm = pausedOnOpenAnswer()
+            answer(vm, "Prima.", followUp = false)
+            // Grading is in flight: the grader has not answered yet.
+            assertEquals(true, ready(vm).exercise("oa").evaluating)
+            assertEquals(emptyList<String>(), voice.messages)
+            runCurrent()
+            // Graded with a Socratic follow-up: not final, the call stays paused and muted.
+            assertEquals(true, ready(vm).exercise("oa").awaitingFollowUp)
+            assertEquals(emptyList<String>(), voice.messages)
+            assertEquals(CallPhase.Paused, vm.callState.value.phase)
+            assertEquals(listOf(true), voice.muted)
+            answer(vm, "Seconda.", followUp = true)
+            assertEquals(emptyList<String>(), voice.messages)
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=oa outcome=correct feedback=\"Bene.\""), voice.messages)
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+            assertNull(vm.callState.value.focusedBlockId)
+            assertEquals(false, vm.callState.value.micMuted)
+            assertEquals(listOf(true, false), voice.muted)
+        }
+
+    @Test
+    fun `an open answer the grader leaves pending is reported as pending, once`() =
+        vmTest {
+            // The default grader answers null: the server stores it as pending.
+            val vm = pausedOnOpenAnswer()
+            answer(vm, "Prima.", followUp = false)
+            assertEquals(emptyList<String>(), voice.messages)
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=oa outcome=pending feedback=\"\""), voice.messages)
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+            assertEquals(listOf(true, false), voice.muted)
+            runCurrent()
+            assertEquals(1, voice.messages.size)
         }
 
     @Test
