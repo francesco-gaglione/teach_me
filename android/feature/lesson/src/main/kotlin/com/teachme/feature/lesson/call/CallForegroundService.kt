@@ -56,8 +56,9 @@ class CallForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    // The microphone type exists from API 30; on 29 the type declared in the manifest is enough.
     private fun foregroundType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
 
     companion object {
         const val ACTION_END = "com.teachme.feature.lesson.action.END_CALL"
