@@ -14,6 +14,7 @@
     <string name="teach_dictation_state_recording">Registrazione in corso</string>
     <string name="teach_dictation_state_transcribing">Trascrizione in corso</string>
     <string name="teach_dictation_state_busy_elsewhere">Un\'altra dettatura è in corso</string>
+    <string name="teach_dictation_state_call">Non disponibile durante la chiamata</string>
     <string name="teach_dictation_recording">Sto registrando</string>
     <string name="teach_dictation_time">%1$s / %2$s</string>
     <string name="teach_dictation_remaining">Restano %1$d s</string>

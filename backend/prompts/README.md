@@ -65,16 +65,17 @@ Se la bozza aperta è una proposta di cambio (esiste anche la confermata) l'inte
 
 Il testo finale del blocco di sistema è `system.md` seguito dal blocco `context.md` renderizzato, come **due blocchi di sistema separati** (vedi `llm-port.md` §6 e §10).
 
-## Teacher (`teacher/`, `teacher-v6`, tools `teacher-tools-v2`)
+## Teacher (`teacher/`, `teacher-v11`, tools `teacher-tools-v4`)
 
-The teacher of the voice call (ADR 0026, contract `docs/contracts/calls.md`, issue #113). It does not run on the LLM port: the LLM is the Claude model of the ElevenLabs agent, so this prompt is sent to ElevenLabs as a **per-session override** when the backend issues the conversation token (decision #105, issue #115). The text is portable (no provider feature); only the tool wiring depends on the agent platform.
+The teacher of the voice call (openspec change `build-turn-based-voice-call`). The call is turn-based and run by the backend (`application/src/call_session.rs`): the learner speaks, the utterance is transcribed, the reply of the user's LLM is streamed and synthesised sentence by sentence, and the learner cannot interrupt. The LLM is reached through the project's LLM port, so the prompt has no provider feature and no voice-platform wiring.
 
 | File | Role |
 |---|---|
-| `VERSION` | `teacher-v6`; increment at every change of the text; log it with the call |
-| `system.md` | static, no placeholders: teaching style, exercises, the answers of the three tools, the app messages of `calls.md` §6, spoken style |
+| `VERSION` | `teacher-v11`; increment at every change of the text; log it with the call |
+| `system.md` | static, no placeholders: teaching style, exercises, the answers of the three tools, the app messages, spoken style |
 | `context.md` | variable part, exactly two placeholders (a different or missing one is a startup/test error) |
-| `tools.json` | `{version, tools:[{name, description, input_schema}]}` for `show_block`, `start_exercise`, `end_call`, mirroring `calls.md` §5 (`end_call.reason` enum: `lesson_finished`, `learner_request`, `time_limit`, `silence`, `paused_timeout`). The backend maps it to the agent's client tools; the tool result strings are the exact ones of §5 |
+| `opening.md` | the user turn (`[call_started]`) the backend creates so that the teacher speaks first; it never travels on the socket and is not spoken |
+| `tools.json` | `{version, tools:[{name, description, input_schema}]}` for `show_block`, `start_exercise`, `end_call` (`end_call.reason` enum: `lesson_finished`, `learner_request`, `time_limit`, `silence`, `paused_timeout`). The backend passes them to the LLM port and runs each call through the app, whose result string goes back to the model |
 
 Placeholders of `context.md`:
 
@@ -83,7 +84,13 @@ Placeholders of `context.md`:
 | `{{content_language}}` | the topic's content language, same value as for the other roles (`italiano` or `inglese`); the teacher speaks only this language |
 | `{{lesson_text}}` | `call_lesson_text` (`application/src/call_lesson.rs`): one line per block, `[id] type: text`, extra lines indented by two spaces, exercises with their text and never their solutions |
 
-The prompt sent to the session is `system.md` followed by the rendered `context.md`. The static part comes first so that a provider with prefix caching can reuse it across calls; the lesson comes last. The per-session text is rendered once when the token is issued and is not changed during the call, so the tool results and the app messages are the only way the state reaches the teacher. Evals: `evals/README.md`, section "Teacher".
+The system prompt is `system.md` followed by the rendered `context.md`, rendered once when the call starts and held in memory (`call_prompts.rs`); the tool results and the app messages are the only way the state reaches the teacher afterwards.
+
+**Model tier and caching.** It runs on the model configured for the Tutor (mid tier, low or no thinking: every extra second is silence on the call), with the user's key. The static text comes first and the lesson last; the system block and the tools carry a cache breakpoint, and a second one moves with the last message of the history, so each turn reads the earlier ones from the cache. Short turns and a short first sentence matter for latency: speech starts when the first sentence is complete.
+
+The exercise pause is enforced by the session (no model request after a paused `start_exercise` until an app message or the learner's speech), and the prompt says the same. Evals: `evals/README.md`, section "Teacher".
+
+Versions `teacher-v1` to `teacher-v6` were measured when the call ran on a hosted voice agent; their notes below refer to that runtime.
 
 `teacher-v2` (from the first run of `teacher-v1`, `evals/results/2026-12-16_21-44-06-697`): the hand-off sentence is neutral and `start_exercise` is called once with nothing after it (v1 promised "take your time" before knowing the call would pause, and called it twice in one turn); a tool error is never voiced and never followed by "ready?"; a hint names the idea and never turns the exercise's numbers into a spoken calculation; a turn either sends the learner back or moves on, not both.
 
@@ -94,6 +101,16 @@ The prompt sent to the session is `system.md` followed by the rendered `context.
 `teacher-v5`, tools `teacher-tools-v2` (from run `evals/results/2026-12-16_21-54-56-937`): rule 3 and the `start_exercise` description forbid `end_call` after `start_exercise`, even with reason `silence`, and `[silence_timeout]` is the only reason for `silence`. The pause result stays the `calls.md` §5 v1.1 string. A first run of v5 (`evals/results/2026-12-16_21-57-26-758`, 21/24) showed the failures came from the eval runner forcing a model turn after the pause, not from the wording: the runner now ends the step there (`evals/README.md`, Teacher, "The round after the pause").
 
 `teacher-v6` (from run `evals/results/2026-12-16_22-03-51-744`, runner fixed, `teacher-v5`: 25/25 checks, silent retry in `result_wrong_leaky_feedback`): a retry starts with the hint said aloud, and the silence of rule 3 ends when the `[exercise_result]` arrives (the model read the pause instruction as still in force for the result message, which follows the pause result directly). Measured: `evals/results/2026-12-16_22-07-53-814`, 22/25 (see `evals/README.md`).
+
+`teacher-v7`: adapted to the turn-based runtime: `[call_started]` opening, no barge-in, transcribed speech with possible recognition mistakes, a short first sentence before any tool call or explanation, what to do when the learner speaks during a pause, a shorter goodbye on `[time_limit]`. Measured: `evals/results/2026-12-28_21-08-12-135`, 22/27 clean.
+
+`teacher-v8` (from that run; measured: `evals/results/2026-12-28_21-18-45-182`, see `evals/README.md`): the sentence before `start_exercise` must still make sense if the exercise does not open ("Here is the first exercise." was spoken and then nothing opened); the short first sentence is bounded at eight words and applies to replies to app messages too (`pending` and a silent retry missed it); an `unknown_block` id is not retried even when the lesson text shows it; a later exercise of a completed lesson is named by topic only, not by kind.
+
+`teacher-v9`, tools `teacher-tools-v3` (from the `teacher-v8` run; measured: `evals/results/2026-12-28_21-22-05-659`): a retry after `partial` names what was right before the hint; the silent retry (a bare `start_exercise` in reply to `[exercise_result]`, Italian case, empty in both v7 and v8) is forbidden in the tool description too, and the prompt says that the earlier "end without speaking" belonged to the paused turn.
+
+`teacher-v10`, tools `teacher-tools-v4`, not measured yet: in the v9 run both wrong-outcome cases replied with a bare `start_exercise` and no text (0/2 each). The pause result, which sits in the history just before `[exercise_result]`, is now `paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again` (it no longer says "without speaking or calling tools"), and the two v9 additions about speaking before the call (tool description, "earlier turn" sentence) are reverted. The `partial` sentence of v9 stays.
+
+`teacher-v11`, tools `teacher-tools-v4`, measured on the exercise-result cases (2026-12-29): the call session now refuses a `start_exercise` made before anything was said since the last learner utterance or app message, with the tool result `error: speak_first`, and asks the model again. The prompt only lists that result and what to do about it. Measured: every check passes on the 7 exercise-result cases (3 runs); after a wrong result the refusal fires once per reply, and about half of the comments that follow are a bare "try again" with no hint (rubric 0.5 to 0.7). Accepted as a known limit; a later prompt change should target it.
 
 ## Tutor, prima versione (storico)
 

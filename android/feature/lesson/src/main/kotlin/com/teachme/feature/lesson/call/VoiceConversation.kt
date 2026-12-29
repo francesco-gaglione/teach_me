@@ -3,19 +3,18 @@ package com.teachme.feature.lesson.call
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.JsonObject
 
 /** Connection of a [VoiceConversation], as far as the call session cares. */
-enum class VoiceStatus { Idle, Connecting, Connected, Reconnecting, Disconnected }
+enum class VoiceStatus { Idle, Connecting, Connected, Disconnected }
 
-/** Who holds the floor in the conversation, as reported by the voice SDK. */
+/** Who holds the floor in the conversation. */
 enum class VoiceMode { Listening, Speaking }
 
 private val NoLevel: StateFlow<Float> = MutableStateFlow(0f).asStateFlow()
 
 private val ListeningMode: StateFlow<VoiceMode> = MutableStateFlow(VoiceMode.Listening).asStateFlow()
 
-/** Runs a client tool of `calls.md` section 5; the returned text is the tool result given to the agent. */
+/** Runs a teacher tool; the returned text is the tool result given to the teacher. */
 fun interface ClientToolHandler {
     suspend fun onClientTool(
         name: String,
@@ -24,8 +23,8 @@ fun interface ClientToolHandler {
 }
 
 /**
- * The realtime voice conversation with the teacher, as the call session sees it. SDK-agnostic: the ElevenLabs Agents
- * adapter (WebRTC, conversation token, client tools returning a string) implements it. One instance per call.
+ * The voice conversation with the teacher, as the call session sees it. [BackendVoiceConversation] implements it on
+ * the call connection with the project's backend. One instance per call.
  */
 interface VoiceConversation {
     val status: StateFlow<VoiceStatus>
@@ -37,21 +36,18 @@ interface VoiceConversation {
     val teacherLevel: StateFlow<Float> get() = NoLevel
 
     /**
-     * Voice activity of the learner, 0..1 (a probability from the server, not a microphone level). Constant 0 when
-     * the adapter has none.
+     * Level of the learner's voice, 0..1, measured on the tablet by the end-of-utterance detector: from
+     * [LEARNER_SPEAKING_THRESHOLD] up it counts as speech. 0 while muted and while the teacher's audio plays.
+     * Constant 0 when the adapter has none.
      */
     val learnerLevel: StateFlow<Float> get() = NoLevel
 
-    /** The id of the conversation given by the SDK once it opened; null before that. Never blank. */
-    val conversationId: String?
-
     /**
-     * Opens the conversation with [token] and [sessionConfig] exactly as the backend sent them and routes the agent's
-     * client tools to [tools]. Returns when connected; throws when it cannot (the session then ends with an error).
+     * Opens the conversation of the call [callId] and routes the teacher's tools to [tools]. Returns when connected;
+     * throws when it cannot (the session then ends with an error).
      */
     suspend fun connect(
-        token: String,
-        sessionConfig: JsonObject,
+        callId: String,
         tools: ClientToolHandler,
     )
 

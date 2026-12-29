@@ -4,6 +4,7 @@ pub mod app;
 pub mod audio;
 pub mod auth;
 pub mod call_closer;
+pub mod call_ws;
 pub mod calls;
 pub mod chat;
 pub mod component_requests;

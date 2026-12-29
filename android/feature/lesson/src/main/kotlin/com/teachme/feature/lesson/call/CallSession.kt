@@ -3,10 +3,10 @@ package com.teachme.feature.lesson.call
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AttemptOutcome
-import com.teachme.core.model.CALL_CONVERSATION_ID_MAX_LENGTH
 import com.teachme.core.model.CallsApi
 import com.teachme.core.model.isCallUnavailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -52,10 +53,10 @@ enum class CallError {
     ConnectionLost,
 }
 
-/** The start_exercise result when the call pauses (calls.md §5, v1.1). */
+/** The start_exercise result when the call pauses (voice-call spec, "Exercise pauses the call"). */
 internal const val PAUSED_WAITING =
-    "paused, waiting: end your turn now without speaking or calling tools; " +
-        "the outcome will arrive as [exercise_result]"
+    "paused, waiting: end your turn now; " +
+        "the outcome arrives as [exercise_result], and then you speak again"
 
 /** Who is heard right now (`lesson-call.md` section 3.2); drives the waveform and the status text. */
 enum class CallSpeaker { None, Teacher, Learner }
@@ -98,6 +99,7 @@ class CallSession(
     private val pauseCheckAfter: Duration = PAUSE_CHECK_AFTER,
     private val pauseTimeoutAfter: Duration = PAUSE_TIMEOUT_AFTER,
     private val guardEndFallback: Duration = GUARD_END_FALLBACK,
+    private val connectTimeout: Duration = CONNECT_TIMEOUT,
 ) {
     private val mutable = MutableStateFlow(CallSessionState())
     val state: StateFlow<CallSessionState> = mutable.asStateFlow()
@@ -108,16 +110,24 @@ class CallSession(
     /** Voice activity of the learner, 0..1: the bar's waveform while the learner speaks (not shown when muted). */
     val learnerLevel: StateFlow<Float> get() = conversation.learnerLevel
 
+    private val closed = MutableStateFlow(false)
+
+    /** True once nothing of this call can be heard or recorded any more: the teacher's goodbye has finished too. */
+    val audioClosed: StateFlow<Boolean> = closed.asStateFlow()
+
     private val lock = Any()
     private var started = false
     private var ending = false
 
-    /** True while [VoiceConversation.connect] runs: the end request waits so it can carry the conversation id. */
+    /** True while [VoiceConversation.connect] runs: the end request waits until the connection has settled. */
     private var connecting = false
     private var endLaunched = false
     private var callId: String? = null
     private var afterSpeech = false
     private var limitJob: Job? = null
+
+    /** `[time_limit]` was sent: the teacher only says goodbye now. Guarded by [lock]. */
+    private var timeLimitReached = false
 
     /** The silence guard (Active) or the paused guard (Paused): never both, so one job. Guarded by [lock]. */
     private var guardJob: Job? = null
@@ -154,6 +164,7 @@ class CallSession(
                 is ApiResult.Failure -> {
                     // Nothing was recorded by the backend: no end request.
                     synchronized(lock) { ending = true }
+                    closed.value = true
                     mutable.update {
                         it.copy(
                             phase = CallPhase.Error,
@@ -176,20 +187,24 @@ class CallSession(
             return
         }
         synchronized(lock) { connecting = true }
-        try {
-            conversation.connect(
-                call.conversationToken,
-                call.sessionConfig,
-            ) { name, parameters -> onTool(name, parameters) }
-        } catch (e: CancellationException) {
-            synchronized(lock) { connecting = false }
-            finish(CallEndReason.LearnerRequest, CallError.StartFailed)
-            launchEndOnce()
-            throw e
-        } catch (_: Exception) {
-            synchronized(lock) { connecting = false }
-            finish(CallEndReason.LearnerRequest, CallError.StartFailed)
-            launchEndOnce()
+        // The teacher's opening turn may bring a tool before the session is Active: it waits until then.
+        val settled = CompletableDeferred<Unit>()
+        val opened =
+            try {
+                withTimeoutOrNull(connectTimeout) {
+                    conversation.connect(call.callId) { name, parameters ->
+                        settled.await()
+                        onTool(name, parameters)
+                    }
+                }
+            } catch (e: CancellationException) {
+                connectFailed()
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        if (opened == null) {
+            connectFailed()
             return
         }
         val connectedAt = nowMillis()
@@ -201,9 +216,9 @@ class CallSession(
                 }
                 !ending
             }
+        settled.complete(Unit)
         if (!proceed) {
-            // Ended while connecting: the conversation is closed (or closing) now; send the end request once, with
-            // the id that is known only after the connection settled.
+            // Ended while connecting: the conversation is closed (or closing) now; send the end request once.
             launchEndOnce()
             return
         }
@@ -224,14 +239,35 @@ class CallSession(
             }
         limitJob =
             scope.launch {
+                // Counted from the connection, pauses included.
                 delay(call.maxDurationSeconds.seconds)
+                if (!markTimeLimit()) return@launch
+                sendGuardMessage(TIME_LIMIT)
+                // The teacher ends with end_call, which cancels this job; if it does not, the app ends.
+                delay(guardEndFallback)
                 finish(CallEndReason.TimeLimit, error = null)
             }
         startSilenceGuard()
     }
 
+    /** The conversation did not open (or not in time): the call exists on the backend and is closed. */
+    private fun connectFailed() {
+        synchronized(lock) { connecting = false }
+        finish(CallEndReason.LearnerRequest, CallError.StartFailed)
+        launchEndOnce()
+    }
+
     /** The learner's «End call» (or any caller that ends the call now). Safe to call any number of times. */
     fun end(reason: CallEndReason = CallEndReason.LearnerRequest) = finish(reason, error = null)
+
+    /**
+     * Cuts off a goodbye still playing after the teacher's `end_call`, when the learner calls again or leaves the
+     * lesson. No-op otherwise.
+     */
+    fun hangUp() {
+        if (!synchronized(lock) { ending && afterSpeech }) return
+        scope.launch { runCatching { conversation.end(false) } }
+    }
 
     /** Waits for the end request to be done (or given up). For tests and for a screen that must not leave before. */
     suspend fun awaitEnd() {
@@ -300,7 +336,7 @@ class CallSession(
     /** Starts (or restarts) the silence window: check after 2 min, timeout 1 min later, then the fallback end. */
     private fun startSilenceGuard(onlyIfNotTimedOut: Boolean = false) {
         synchronized(lock) {
-            if (ending || mutable.value.phase != CallPhase.Active) return
+            if (ending || timeLimitReached || mutable.value.phase != CallPhase.Active) return
             if (onlyIfNotTimedOut && guardTimedOut) return
             guardJob?.cancel()
             guardTimedOut = false
@@ -328,7 +364,7 @@ class CallSession(
     ) {
         blockId ?: return
         synchronized(lock) {
-            if (ending || mutable.value.phase != CallPhase.Paused) return
+            if (ending || timeLimitReached || mutable.value.phase != CallPhase.Paused) return
             if (onlyIfNotTimedOut && guardTimedOut) return
             guardJob?.cancel()
             guardTimedOut = false
@@ -347,6 +383,16 @@ class CallSession(
                 }
         }
     }
+
+    /** The limit is reached: the abandonment guards stop, so only the goodbye or its fallback ends the call. */
+    private fun markTimeLimit(): Boolean =
+        synchronized(lock) {
+            if (!ending) {
+                timeLimitReached = true
+                guardJob?.cancel()
+            }
+            !ending
+        }
 
     private fun guardStillOn(phase: CallPhase): Boolean = synchronized(lock) { !ending && mutable.value.phase == phase }
 
@@ -394,7 +440,8 @@ class CallSession(
     suspend fun resumeFromPause(message: String) {
         val resumed =
             synchronized(lock) {
-                if (ending || mutable.value.phase != CallPhase.Paused) {
+                // Past the limit the teacher is saying goodbye: a late result must not restart the lesson.
+                if (ending || timeLimitReached || mutable.value.phase != CallPhase.Paused) {
                     false
                 } else {
                     mutable.update {
@@ -439,7 +486,9 @@ class CallSession(
             "show_block" -> showBlock(blockId)
             "start_exercise" -> startExercise(blockId)
             "end_call" -> {
-                finish(CallEndReason.fromWire(parameters["reason"]), error = null, afterSpeech = true)
+                val limit = synchronized(lock) { timeLimitReached }
+                val reason = if (limit) CallEndReason.TimeLimit else CallEndReason.fromWire(parameters["reason"])
+                finish(reason, error = null, afterSpeech = true)
                 "ok"
             }
             else -> "error: unknown_tool"
@@ -461,7 +510,8 @@ class CallSession(
         if (block.lastOutcome == AttemptOutcome.Correct) return "already_answered outcome=correct"
         val paused =
             synchronized(lock) {
-                if (!ending) {
+                val open = !ending && !timeLimitReached
+                if (open) {
                     // Remember the learner's own choice, unless the app already muted for an earlier pause.
                     if (!mutable.value.micMutedByApp && micBeforePause == null) {
                         micBeforePause = mutable.value.micMuted
@@ -479,7 +529,7 @@ class CallSession(
                     }
                     conversation.setMicMuted(true)
                 }
-                !ending
+                open
             }
         if (paused) startPauseGuard(blockId)
         // Already ending: calls.md section 5 has no "ended" error, so answer as if the block were gone.
@@ -518,7 +568,7 @@ class CallSession(
         speakerJob?.cancel()
         if (abortConnect) {
             // Connecting: tell the conversation to stop now (mic off); [start] sends the end request once the
-            // connection has settled, so it carries the conversation id.
+            // connection has settled.
             scope.launch { runCatching { conversation.end(false) } }
         } else {
             // With no call id yet, [start] sends the end when the start answer arrives.
@@ -546,24 +596,18 @@ class CallSession(
                     throw e
                 } catch (_: Exception) {
                     // The end request below is what matters.
+                } finally {
+                    closed.value = true
                 }
-                val conversationId =
-                    conversation.conversationId?.takeIf {
-                        it.length in
-                            1..CALL_CONVERSATION_ID_MAX_LENGTH
-                    }
-                sendEnd(id, conversationId)
+                sendEnd(id)
             }
     }
 
     /** `calls.md` section 7.4: retried on network errors; the endpoint is idempotent; no retry on `call_unavailable`. */
-    private suspend fun sendEnd(
-        id: String,
-        conversationId: String?,
-    ) {
+    private suspend fun sendEnd(id: String) {
         var attempt = 0
         while (true) {
-            when (val result = api.endCall(id, conversationId)) {
+            when (val result = api.endCall(id)) {
                 is ApiResult.Success -> return
                 is ApiResult.Failure -> if (!result.failure.isRetryable() || attempt >= endRetryDelays.size) return
             }
@@ -598,9 +642,13 @@ class CallSession(
         /** After the pause check, still no learner speech: the teacher says goodbye. */
         val PAUSE_TIMEOUT_AFTER: Duration = 1.minutes
 
-        /** The app ends the call itself if it is still open this long after a `*_timeout` message. */
+        /** The app ends the call itself if it is still open this long after `[time_limit]` or a `*_timeout` message. */
         val GUARD_END_FALLBACK: Duration = 20.seconds
 
+        /** The connection that is not open after this long is a failed start. */
+        val CONNECT_TIMEOUT: Duration = 20.seconds
+
+        const val TIME_LIMIT = "[time_limit]"
         const val SILENCE_CHECK = "[silence_check]"
         const val SILENCE_TIMEOUT = "[silence_timeout]"
         const val PAUSE_CHECK = "[pause_check]"

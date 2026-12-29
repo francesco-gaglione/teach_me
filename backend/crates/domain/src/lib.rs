@@ -119,16 +119,16 @@ pub use placement::{
 };
 pub use ports::llm;
 pub use ports::{
-    AttemptEvidence, AttemptRepository, AudioQueue, CallConversationError, CallConversations,
-    CallRepository, CallTokenError, CallTokens, ChatRepository, ClipRepository, ClipStore, Clock,
-    ConversationDuration, CryptoError, DocumentRepository, EvidenceRepository, FolderRepository,
-    HighlightRepository, IdGenerator, IssuedToken, JobRepository, LearningRepository,
-    LessonRepository, LlmUsageRepository, MissionRepository, OptimizerError, ParameterOptimizer,
-    PasswordHasher, PreferenceRepository, RecordSkill, RepositoryError, ResourceRepository,
-    ReviewMigrationRepository, ReviewOptimizationRepository, ReviewRepository, ReviewScheduler,
-    SchedulerError, SecretCipher, SessionRepository, SkillBasis, SkillRepository,
-    SpeechSynthesizer, SpeechTranscriber, StoredFile, StrokeRepository, TokenIssuer,
-    TopicEventPublisher, TopicRepository, TtsUsage, TutorSessionRepository, UserRepository,
+    AttemptEvidence, AttemptRepository, AudioEncoding, AudioQueue, AudioStream, CallRepository,
+    ChatRepository, Chunks, ClipRepository, ClipStore, Clock, CryptoError, DocumentRepository,
+    EvidenceRepository, FolderRepository, HighlightRepository, IdGenerator, JobRepository,
+    LearningRepository, LessonRepository, LlmUsageRepository, MissionRepository, OneChunk,
+    OptimizerError, ParameterOptimizer, PasswordHasher, PreferenceRepository, RecordSkill,
+    RepositoryError, ResourceRepository, ReviewMigrationRepository, ReviewOptimizationRepository,
+    ReviewRepository, ReviewScheduler, SchedulerError, SecretCipher, SessionRepository, SkillBasis,
+    SkillRepository, SpeechStream, SpeechSynthesizer, SpeechTranscriber, StoredFile,
+    StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, TranscriptEvent,
+    TranscriptStream, TtsUsage, TutorSessionRepository, UserRepository, collect_finals, join_text,
 };
 pub use preference::{Preference, PreferenceCursor, PreferenceScope, PreferenceText, ScopeKind};
 pub use resource::{

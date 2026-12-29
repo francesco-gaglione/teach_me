@@ -19,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.time.Instant
 
 class KtorCallsApiTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -35,7 +36,7 @@ class KtorCallsApiTest {
     }
 
     private val startBody =
-        """{"call_id":"c1","conversation_token":"tok","session_config":{"a":{"b":[1,2]}},""" +
+        """{"call_id":"c1",""" +
             """"started_at":"2026-12-16T18:02:11.204Z","max_duration_seconds":1800,"minutes_used_this_month":42,""" +
             """"monthly_threshold_minutes":120,"over_threshold":true}"""
 
@@ -57,18 +58,17 @@ class KtorCallsApiTest {
     )
 
     @Test
-    fun startCallParsesAndKeepsSessionConfigOpaque() =
+    fun startCallParsesWithoutABodyInTheRequest() =
         runBlocking {
             val seen = mutableListOf<String>()
             val r = api(startBody, seen = seen).startCall("L1") as ApiResult.Success
             assertEquals("POST /api/v1/lessons/L1/call ", seen.single())
             assertEquals("c1", r.value.callId)
-            assertEquals("tok", r.value.conversationToken)
-            assertEquals("""{"a":{"b":[1,2]}}""", r.value.sessionConfig.toString())
+            assertEquals(Instant.parse("2026-12-16T18:02:11.204Z"), r.value.startedAt)
+            assertEquals(42, r.value.minutesUsedThisMonth)
             assertEquals(1800, r.value.maxDurationSeconds)
             assertEquals(120, r.value.monthlyThresholdMinutes)
             assertTrue(r.value.overThreshold)
-            assertFalse(r.value.toString().contains("tok"))
         }
 
     @Test
@@ -124,27 +124,25 @@ class KtorCallsApiTest {
         }
 
     @Test
-    fun endCallSendsExplicitNullConversationId() =
+    fun endCallSendsAnEmptyBody() =
         runBlocking {
             val seen = mutableListOf<String>()
             val body =
                 """{"call_id":"c1","duration_seconds":734,"minutes_used_this_month":55,""" +
                     """"monthly_threshold_minutes":120,"over_threshold":false}"""
             val a = api(body, seen = seen)
-            val r = a.endCall("c1", null) as ApiResult.Success
-            a.endCall("c1", "conv_abc123")
-            assertEquals("""POST /api/v1/calls/c1/end {"conversation_id":null}""", seen[0])
-            assertEquals("""POST /api/v1/calls/c1/end {"conversation_id":"conv_abc123"}""", seen[1])
+            val r = a.endCall("c1") as ApiResult.Success
+            assertEquals("POST /api/v1/calls/c1/end ", seen.single())
             assertEquals(734, r.value.durationSeconds)
             assertEquals(55, r.value.minutesUsedThisMonth)
         }
 
     @Test
-    fun endCallValidationFailure() =
+    fun endCallNotFoundFailure() =
         runBlocking {
             val r =
-                api("""{"error":{"code":"validation_failed","message":"x"}}""", HttpStatusCode.UnprocessableEntity)
-                    .endCall("c1", "") as ApiResult.Failure
-            assertTrue(r.failure is ApiFailure.Validation)
+                api("""{"error":{"code":"not_found","message":"x"}}""", HttpStatusCode.NotFound)
+                    .endCall("c1") as ApiResult.Failure
+            assertFalse(r.failure.isCallUnavailable)
         }
 }

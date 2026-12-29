@@ -16,6 +16,8 @@ use application::{
     TutorSessionService,
 };
 use domain::llm::LlmProvider;
+
+use crate::call_ws::CallLiveness;
 use domain::{
     ClipStore, Clock, DocumentFiles, IdGenerator, JobKind, PasswordHasher, PdfError,
     PdfTextExtractor, SecretCipher, SpeechSynthesizer, SpeechTranscriber, SttEngineId, TokenIssuer,
@@ -48,6 +50,8 @@ pub struct AppOptions {
     pub daily_llm_tokens: u64,
     /// Concurrent SSE streams per user (`TEACH_ME_MAX_SSE_PER_USER`).
     pub max_sse_per_user: usize,
+    /// Ping and silence limit of a call connection.
+    pub call_liveness: CallLiveness,
 }
 
 /// Contract defaults of the resource limits (`api-conventions.md` section 12).
@@ -66,6 +70,7 @@ impl Default for AppOptions {
             storage_quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
             daily_llm_tokens: 0,
             max_sse_per_user: DEFAULT_MAX_SSE_PER_USER,
+            call_liveness: CallLiveness::default(),
         }
     }
 }
@@ -180,8 +185,13 @@ pub struct AppState {
     audio_worker: Option<Arc<AudioWorker>>,
     /// Dictation (`stt.md`); answers "off" without an engine.
     pub dictation: Arc<application::DictationService>,
-    /// Voice calls (`calls.md`); `None` when the feature is not configured.
+    /// Voice calls; `None` when the feature is not configured.
     pub calls: Option<Arc<application::CallService>>,
+    /// What the sessions of the calls work with; set together with `calls`.
+    pub(crate) call_ports: Option<application::CallPorts>,
+    pub(crate) call_liveness: CallLiveness,
+    /// The model, already scoped to the key of the user a work is for.
+    llm: Arc<dyn LlmProvider>,
     /// What `GET /ready` asks; also owns the job runner's heartbeat.
     pub ready: Arc<crate::ready::Readiness>,
     import: Arc<ImportDocument>,
@@ -274,11 +284,22 @@ impl AppState {
         self
     }
 
-    /// Turns the voice call on (`calls.md` §1); without it every call route
-    /// answers `503 call_unavailable`.
+    /// Turns the voice call on; without it every call route answers
+    /// `503 call_unavailable`. `stt` and `speech` are the engines the rest of
+    /// the app uses.
     #[must_use]
-    pub fn with_voice_calls(mut self, calls: Arc<application::CallService>) -> Self {
+    pub fn with_voice_calls(
+        mut self,
+        calls: Arc<application::CallService>,
+        stt: Arc<dyn SpeechTranscriber>,
+        speech: Arc<ClipCache>,
+    ) -> Self {
         self.calls = Some(calls);
+        self.call_ports = Some(application::CallPorts {
+            llm: self.llm.clone(),
+            stt,
+            speech,
+        });
         self
     }
 
@@ -305,6 +326,7 @@ impl AppState {
         // counted against that owner's daily token budget.
         let llm: Arc<dyn LlmProvider> =
             Arc::new(KeyScopedLlm::new(llm).with_budget(budget.clone()));
+        let call_llm = llm.clone();
         let user_repo = Arc::new(SqliteUserRepository::new(pool.clone()));
         let session_repo = Arc::new(SqliteSessionRepository::new(pool.clone()));
         let keys = Arc::new(
@@ -752,6 +774,9 @@ impl AppState {
                 SttEngineId::Local,
             )),
             calls: None,
+            call_ports: None,
+            call_liveness: options.call_liveness,
+            llm: call_llm,
             audio,
             audio_worker,
             ready,

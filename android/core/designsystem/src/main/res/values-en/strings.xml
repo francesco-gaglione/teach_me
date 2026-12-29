@@ -13,6 +13,7 @@
     <string name="teach_dictation_state_recording">Recording</string>
     <string name="teach_dictation_state_transcribing">Transcribing</string>
     <string name="teach_dictation_state_busy_elsewhere">Another dictation is in progress</string>
+    <string name="teach_dictation_state_call">Not available during a call</string>
     <string name="teach_dictation_recording">Recording</string>
     <string name="teach_dictation_time">%1$s / %2$s</string>
     <string name="teach_dictation_remaining">%1$d s left</string>

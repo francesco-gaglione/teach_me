@@ -37,6 +37,7 @@ opentelemetry-otlp = { workspace = true }
 [dev-dependencies]
 tower = { workspace = true }
 sqlx = { workspace = true }
+tokio-tungstenite = { workspace = true }
 
 [[bin]]
 name = "teach-me"
@@ -45,3 +46,7 @@ path = "src/main.rs"
 [[bin]]
 name = "validate-lesson"
 path = "src/bin/validate-lesson.rs"
+
+[[bin]]
+name = "turn-latency"
+path = "src/bin/turn-latency.rs"

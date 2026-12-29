@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import com.teachme.core.designsystem.components.TeachConfirmDialog
 import com.teachme.core.model.CallAvailability
+import com.teachme.core.model.CallProviders
 import com.teachme.core.model.DictationPreferences
 import com.teachme.core.ui.MicPurpose
 import com.teachme.core.ui.rememberMicrophonePermission
@@ -92,6 +93,7 @@ fun rememberCallStartFlow(
     isOnline: () -> Boolean,
     onOffline: () -> Unit,
     onStart: () -> Unit,
+    providers: CallProviders = CallProviders(),
 ): CallStartFlow {
     val scope = rememberCoroutineScope()
     val stored by remember(preferences) { preferences?.callIntroSeen ?: flowOf(false) }.collectAsState(false)
@@ -112,6 +114,7 @@ fun rememberCallStartFlow(
                 if (preferences != null) scope.launch { preferences.setCallIntroSeen() }
             },
             purpose = MicPurpose.Call,
+            callProviders = providers,
         )
     var accepted by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -170,7 +173,7 @@ internal fun notificationsGranted(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED
 
-/** True when the device has a network that reaches the internet (the call goes to ElevenLabs). */
+/** True when the device has a network that reaches the internet (a call needs one). */
 fun deviceIsOnline(context: Context): Boolean {
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return true
     val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false

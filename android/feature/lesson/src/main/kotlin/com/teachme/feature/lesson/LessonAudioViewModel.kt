@@ -450,6 +450,8 @@ class LessonAudioViewModel
                 stop()
                 return
             }
+            // Nothing is read aloud during a voice call.
+            if (readAloud.callActive.value) return
             when (val button = current.listenState(blockId)) {
                 // A second tap cancels the wait on this device only: the clip never starts by itself later.
                 is BlockListenState.Requesting ->
@@ -514,7 +516,7 @@ class LessonAudioViewModel
             startId: String,
             slots: () -> List<ReadingSlot>,
         ) {
-            if (!_state.value.canListenToLesson) return
+            if (!_state.value.canListenToLesson || readAloud.callActive.value) return
             slotSource = slots
             playedAny = false
             gaveUp.clear()

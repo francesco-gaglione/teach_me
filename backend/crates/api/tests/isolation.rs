@@ -434,9 +434,17 @@ fn cases(ids: &Ids) -> Vec<(String, Probe)> {
         ),
         // The harness has no voice call setup: the feature is off, checked first.
         own(
+            "GET /api/v1/calls/{id}/ws",
+            "/api/v1/calls/01933b4e-0000-7000-8000-00000000c001/ws",
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            |b| assert_eq!(b["error"]["code"], "call_unavailable"),
+        ),
+        // The harness has no voice call setup: the feature is off, checked first.
+        own(
             "POST /api/v1/calls/{id}/end",
             "/api/v1/calls/01933b4e-0000-7000-8000-00000000c001/end",
-            Some(json!({"conversation_id": null})),
+            None,
             StatusCode::SERVICE_UNAVAILABLE,
             |b| assert_eq!(b["error"]["code"], "call_unavailable"),
         ),
@@ -1050,4 +1058,33 @@ async fn the_lesson_tool_of_a_creates_the_job_only_on_the_topic_of_a() {
         )
         .await;
     assert_eq!(b_messages.body["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_live_call_is_out_of_reach_of_another_user() {
+    let replies = vec![common::call::says("Ciao."), common::call::says("Eccomi.")];
+    let mut h = Harness::new(replies).await;
+    common::call::with_calls(&mut h);
+    let lesson = common::call::seed_lesson(&h).await;
+    let call = common::call::start_call(&h, lesson).await;
+    let base = common::call::serve(&h).await;
+    let bea = user_b(&h).await;
+
+    let refused = common::call::connect(&base, &call, Some(&bea)).await;
+    assert_eq!(refused.err(), Some(404));
+    let mut client = common::call::connect(&base, &call, Some(common::TOKEN))
+        .await
+        .unwrap_or_else(|status| panic!("{}: {status}", "the owner is accepted"));
+    client.sentence(1, 1, "Ciao.").await;
+
+    let end = format!("/api/v1/calls/{call}/end");
+    let theirs = h.request(Some(&bea), Method::POST, &end, None).await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+    client.turn_end(1).await;
+    // Still running: it hears the owner and answers.
+    client
+        .send(json!({"type": "playback_finished", "turn": 1}))
+        .await;
+    client.utterance().await;
+    client.sentence(2, 1, "Eccomi.").await;
 }

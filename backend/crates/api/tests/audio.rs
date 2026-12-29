@@ -16,6 +16,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ScriptedLlm, Step};
+use domain::{Chunks, ContentLanguage, OneChunk, SpeechStream, join_text};
 use domain::{Clock, IdGenerator, JobKind};
 use domain::{EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
 use http_body_util::BodyExt;
@@ -73,18 +74,10 @@ struct FakeEngine {
     voices: Vec<Voice>,
 }
 
-#[async_trait]
-impl SpeechSynthesizer for FakeEngine {
-    fn engine(&self) -> &EngineInfo {
-        &self.info
-    }
-    fn voices(&self) -> std::sync::Arc<[Voice]> {
-        self.voices.clone().into()
-    }
-    fn default_voice(&self) -> String {
-        "vivian".to_owned()
-    }
-    async fn synthesize(
+impl FakeEngine {
+    // Same shape as the fakes that keep state and can fail.
+    #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
+    fn speak(
         &self,
         text: &str,
         voice: &str,
@@ -97,10 +90,45 @@ impl SpeechSynthesizer for FakeEngine {
     }
 }
 
+#[async_trait]
+impl SpeechSynthesizer for FakeEngine {
+    fn engine(&self) -> &EngineInfo {
+        &self.info
+    }
+    fn voices(&self) -> std::sync::Arc<[Voice]> {
+        self.voices.clone().into()
+    }
+    fn default_voice(&self) -> String {
+        "vivian".to_owned()
+    }
+    async fn synthesize_stream(
+        &self,
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError> {
+        let text = join_text(text).await;
+        Ok(OneChunk::boxed(Ok(self.speak(&text, voice, language)?)))
+    }
+}
+
 /// Like the real engine: starts with no voices and takes the fetched list.
 struct FakeExternal {
     info: EngineInfo,
     voices: std::sync::RwLock<std::sync::Arc<[Voice]>>,
+}
+
+impl FakeExternal {
+    // Same shape as the fakes that keep state and can fail.
+    #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
+    fn speak(
+        &self,
+        _: &str,
+        _: &str,
+        _: domain::ContentLanguage,
+    ) -> Result<SynthesizedClip, SpeechError> {
+        Err(SpeechError::Unavailable("not used".into()))
+    }
 }
 
 #[async_trait]
@@ -119,13 +147,14 @@ impl SpeechSynthesizer for FakeExternal {
     fn set_voices(&self, voices: Vec<Voice>) {
         *self.voices.write().unwrap() = voices.into();
     }
-    async fn synthesize(
+    async fn synthesize_stream(
         &self,
-        _: &str,
-        _: &str,
-        _: domain::ContentLanguage,
-    ) -> Result<SynthesizedClip, SpeechError> {
-        Err(SpeechError::Unavailable("not used".into()))
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError> {
+        let text = join_text(text).await;
+        Ok(OneChunk::boxed(Ok(self.speak(&text, voice, language)?)))
     }
 }
 

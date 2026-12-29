@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use domain::{SpeechTranscriber, TranscribeError};
+use domain::{
+    AudioEncoding, AudioStream, OneChunk, SpeechTranscriber, TranscribeError, TranscriptEvent,
+};
 use infrastructure::{OpenAiSttConfig, OpenAiSttTranscriber};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -216,4 +218,27 @@ async fn the_probe_asks_health() {
     );
     let fake = fake_engine(500, "{}").await;
     assert!(!adapter(&fake.base_url).is_up().await);
+}
+
+#[tokio::test]
+async fn pcm_chunks_are_sent_as_one_wav_and_the_text_comes_out_as_a_stream() {
+    let fake = fake_engine(200, r#"{"text":"hello","language":"en"}"#).await;
+    let audio = AudioStream {
+        encoding: AudioEncoding::Pcm16kMono,
+        chunks: OneChunk::boxed(b"PCM-SAMPLES!".to_vec()),
+    };
+
+    let mut heard = adapter(&fake.base_url)
+        .transcribe_stream(audio, None)
+        .await
+        .unwrap();
+
+    let TranscriptEvent::Final(segment) = heard.next().await.unwrap().unwrap() else {
+        panic!("a whole answer is a final segment");
+    };
+    assert_eq!(segment.text, "hello");
+    assert!(heard.next().await.is_none());
+    let seen = fake.seen.lock().unwrap();
+    assert!(contains(&seen[0].body, "WAVEfmt "));
+    assert!(contains(&seen[0].body, "PCM-SAMPLES!"));
 }

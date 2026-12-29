@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -156,8 +157,9 @@ internal fun ListenButton(
     val colors = TeachTheme.colors
     // While a field records or transcribes the controls stay readable but cannot start audio over the microphone.
     val dictating = dictationBusyAnywhere()
+    val callRefusal = LocalListenRefusal.current
     when (state) {
-        BlockListenState.Requestable -> RestingControl(kind, dictating, onClick)
+        BlockListenState.Requestable -> RestingControl(kind, dictating, callRefusal, onClick)
         is BlockListenState.Requesting ->
             AudioControl(
                 icon = TeachIcons.Clock,
@@ -179,7 +181,7 @@ internal fun ListenButton(
                     onClick = onClick,
                 )
             } else {
-                RestingControl(kind, dictating, onClick)
+                RestingControl(kind, dictating, callRefusal, onClick)
             }
         BlockListenState.Preparing ->
             AudioControl(
@@ -202,17 +204,25 @@ internal fun ListenButton(
     }
 }
 
+/**
+ * Not null while a voice call holds the audio: the listening controls look and read as disabled, and a tap runs this
+ * to say why.
+ */
+internal val LocalListenRefusal = compositionLocalOf<(() -> Unit)?> { null }
+
 /** "A riposo" and "Su richiesta" look and read the same: the learner does not need to know how the audio is made. */
 @Composable
 private fun RestingControl(
     kind: ListenKind,
     dictating: Boolean,
+    callRefusal: (() -> Unit)?,
     onClick: () -> Unit,
 ) {
+    val inCall = callRefusal != null
     AudioControl(
         icon = TeachIcons.Volume2,
         label = null,
-        tint = TeachTheme.colors.inkSoft,
+        tint = if (dictating || inCall) TeachTheme.colors.disabledInk else TeachTheme.colors.inkSoft,
         description =
             stringResource(
                 when (kind) {
@@ -221,15 +231,23 @@ private fun RestingControl(
                     ListenKind.Diagram -> R.string.lesson_audio_listen_diagram_a11y
                 },
             ),
-        enabled = !dictating,
-        stateText = if (dictating) stringResource(R.string.lesson_audio_disabled_dictation) else null,
-        onClick = onClick,
+        // Disabled for a call it stays tappable, to explain itself.
+        modifier = if (inCall) Modifier.semantics { disabled() } else Modifier,
+        enabled = inCall || !dictating,
+        stateText =
+            when {
+                inCall -> stringResource(R.string.lesson_audio_disabled_call)
+                dictating -> stringResource(R.string.lesson_audio_disabled_dictation)
+                else -> null
+            },
+        onClick = callRefusal ?: onClick,
     )
 }
 
 /**
  * Icon (20 dp) with an optional word, at least 48 x 48 dp, pressed fill `surfacePressed`, focus ring. Disabled controls
- * keep `inkSoft` (they carry information to read, `disabledInk` is too faint).
+ * with words keep `inkSoft` (they carry information to read, `disabledInk` is too faint); the bare listen icon uses
+ * `disabledInk`.
  */
 @Composable
 internal fun AudioControl(

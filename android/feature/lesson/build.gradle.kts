@@ -10,12 +10,15 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:network"))
     implementation(project(":sdui"))
-    implementation(libs.elevenlabs.android)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.okhttp)
+    implementation(libs.media3.exoplayer)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)

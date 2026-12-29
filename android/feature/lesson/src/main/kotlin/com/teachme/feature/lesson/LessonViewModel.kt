@@ -9,6 +9,7 @@ import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AppClock
 import com.teachme.core.model.AttemptQueue
 import com.teachme.core.model.CallAvailability
+import com.teachme.core.model.CallProviders
 import com.teachme.core.model.CallsApi
 import com.teachme.core.model.KeyNoticeSource
 import com.teachme.core.model.LessonDocumentSource
@@ -19,15 +20,18 @@ import com.teachme.core.model.LessonView
 import com.teachme.core.model.LlmKeyMonitor
 import com.teachme.core.model.NextStepRepository
 import com.teachme.core.model.NoLlmKeyMonitor
+import com.teachme.core.model.ReadAloudCoordinator
 import com.teachme.core.model.SkillsRepository
 import com.teachme.core.model.TopicLanguage
 import com.teachme.core.model.TopicTabInbox
 import com.teachme.core.model.TopicTabNames
 import com.teachme.core.model.TutoringMode
 import com.teachme.feature.lesson.call.CallPresence
+import com.teachme.feature.lesson.call.CallProvidersSource
 import com.teachme.feature.lesson.call.CallSessionState
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.NoCallPresence
+import com.teachme.feature.lesson.call.NoCallProviders
 import com.teachme.sdui.highlight.Highlight
 import com.teachme.sdui.highlight.HighlightColor
 import com.teachme.sdui.ink.InkColor
@@ -93,6 +97,10 @@ class LessonViewModel
         voiceFactory: java.util.Optional<CallVoiceFactory> = java.util.Optional.empty(),
         /** The foreground service of the call: the ongoing notification with «Termina chiamata». */
         presence: CallPresence = NoCallPresence,
+        /** Who receives the call's data (first-call dialog). */
+        callProvidersSource: CallProvidersSource = NoCallProviders,
+        /** Shared with dictation and the lesson audio: a call holds it. */
+        readAloud: ReadAloudCoordinator = ReadAloudCoordinator(),
     ) : ViewModel() {
         /** Key of the lesson, from the navigation argument of the same name: the lesson id, or a sample's key. */
         val key: String = handle.get<String>("key").orEmpty()
@@ -121,7 +129,15 @@ class LessonViewModel
                 strokeSync,
             )
 
-        private val call = LessonCallController(host, callsApi, voiceFactory.orElse(null), presence)
+        private val call =
+            LessonCallController(
+                host,
+                callsApi,
+                voiceFactory.orElse(null),
+                presence,
+                providersSource = callProvidersSource,
+                readAloud = readAloud,
+            )
 
         /** The state of the voice call: [CallSessionState.focusedBlockId] is the exercise the teacher sent the learner to. */
         val callState: StateFlow<CallSessionState> get() = call.state
@@ -131,6 +147,12 @@ class LessonViewModel
 
         /** Whether the call is offered, and the monthly minutes (`calls.md` section 2.1); loaded once on open. */
         val callAvailability: StateFlow<CallAvailability> get() = call.availability
+
+        /** True while a call holds the audio, the teacher's goodbye included. */
+        val callHoldsAudio: StateFlow<Boolean> get() = call.holdsAudio
+
+        /** Who receives the call's data, for the first-call dialog. */
+        val callProviders: StateFlow<CallProviders> get() = call.providers
 
         /** Teacher audio level, 0..1, for the call bar's waveform. */
         val callTeacherLevel: StateFlow<Float> get() = call.teacherLevel

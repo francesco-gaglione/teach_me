@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use domain::{ContentLanguage, SpeechError, SpeechSynthesizer};
+use domain::{ContentLanguage, OneChunk, SpeechError, SpeechSynthesizer};
 use infrastructure::{Qwen3TtsConfig, Qwen3TtsSynthesizer, parse_voices};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -292,4 +292,24 @@ async fn the_engine_identity_covers_model_voices_and_parameters() {
     let voices = tts.voices();
     let ids: Vec<_> = voices.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["voice_a", "voice_b"]);
+}
+
+#[tokio::test]
+async fn text_goes_in_as_a_stream_and_ogg_opus_comes_out_as_one_clip() {
+    let fake = fake_engine(200, "audio/wav", wav(&second_of_tone(), 24_000)).await;
+    let tts = synthesizer(&fake.base_url);
+
+    let mut clips = tts
+        .synthesize_stream(
+            OneChunk::boxed("Ciao a tutti.".to_owned()),
+            "voice_a",
+            ContentLanguage::It,
+        )
+        .await
+        .unwrap();
+
+    let clip = clips.next().await.unwrap().unwrap();
+    assert!(clip.audio.starts_with(b"OggS"));
+    assert_eq!(clip.duration_ms, 1000);
+    assert!(clips.next().await.is_none());
 }

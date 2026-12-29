@@ -95,9 +95,11 @@ fun LessonRoute(
         }
     // While the palette is on screen the toasts make room for it (highlight.md section 6).
     val toastLift = if (palette.visible) TeachHighlight.paletteToastLift else 0.dp
+    // Nor do they cover the call bar and its «Termina».
+    var callBarHeight by remember { mutableStateOf(0.dp) }
     TeachScreen(
         modifier = modifier,
-        toast = { TeachToastHost(toast, Modifier.padding(bottom = toastLift)) },
+        toast = { TeachToastHost(toast, Modifier.padding(bottom = toastLift + callBarHeight)) },
     ) {
         when (val s = state) {
             LessonUiState.Loading -> LoadingContent(close)
@@ -133,7 +135,9 @@ fun LessonRoute(
                 )
             is LessonUiState.Ready ->
                 CompositionLocalProvider(LocalLessonAudio provides audioControls) {
-                    LessonContent(s, viewModel, audioViewModel, toast, palette, close, ask, onOpenLesson)
+                    LessonContent(s, viewModel, audioViewModel, toast, palette, close, ask, onOpenLesson) {
+                        callBarHeight = it
+                    }
                 }
         }
     }

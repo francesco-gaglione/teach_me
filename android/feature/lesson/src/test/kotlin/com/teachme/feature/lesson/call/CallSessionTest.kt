@@ -19,8 +19,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,7 +31,7 @@ private class FakeCallsApi : CallsApi {
     var startResult: ApiResult<CallStart> = ApiResult.Success(sampleStart())
     val endResults = ArrayDeque<ApiResult<CallEnd>>()
     val starts = mutableListOf<String>()
-    val ends = mutableListOf<Pair<String, String?>>()
+    val ends = mutableListOf<String>()
     var startGate: CompletableDeferred<Unit>? = null
 
     override suspend fun availability(): ApiResult<CallAvailability> = ApiResult.Success(CallAvailability.Unavailable)
@@ -44,11 +42,8 @@ private class FakeCallsApi : CallsApi {
         return startResult
     }
 
-    override suspend fun endCall(
-        callId: String,
-        conversationId: String?,
-    ): ApiResult<CallEnd> {
-        ends += callId to conversationId
+    override suspend fun endCall(callId: String): ApiResult<CallEnd> {
+        ends += callId
         return endResults.removeFirstOrNull() ?: ApiResult.Success(CallEnd(callId, 10, 1, 120, false))
     }
 }
@@ -56,8 +51,6 @@ private class FakeCallsApi : CallsApi {
 private fun sampleStart(max: Int = 1800) =
     CallStart(
         callId = "call-1",
-        conversationToken = "tok-secret",
-        sessionConfig = JsonObject(mapOf("k" to JsonPrimitive("v"))),
         startedAt = Instant.parse("2026-12-16T18:02:11.204Z"),
         maxDurationSeconds = max,
         minutesUsedThisMonth = 0,
@@ -69,11 +62,10 @@ private class FakeConversation : VoiceConversation {
     override val status = MutableStateFlow(VoiceStatus.Idle)
     override val mode = MutableStateFlow(VoiceMode.Listening)
     override val learnerLevel = MutableStateFlow(0f)
-    override var conversationId: String? = null
     var connectError: Exception? = null
     var connectGate: CompletableDeferred<Unit>? = null
     val events = mutableListOf<String>()
-    var connected: Triple<String, JsonObject, ClientToolHandler>? = null
+    var connected: Pair<String, ClientToolHandler>? = null
     val muted = mutableListOf<Boolean>()
     val messages = mutableListOf<String>()
     val ended = mutableListOf<Boolean>()
@@ -83,16 +75,14 @@ private class FakeConversation : VoiceConversation {
     var sendError: Exception? = null
 
     override suspend fun connect(
-        token: String,
-        sessionConfig: JsonObject,
+        callId: String,
         tools: ClientToolHandler,
     ) {
         events += "connect-start"
         connectGate?.await()
         connectError?.let { throw it }
         events += "connect-done"
-        connected = Triple(token, sessionConfig, tools)
-        conversationId = "conv_1"
+        connected = callId to tools
         status.value = VoiceStatus.Connected
     }
 
@@ -116,7 +106,7 @@ private class FakeConversation : VoiceConversation {
     suspend fun tool(
         name: String,
         vararg params: Pair<String, String>,
-    ) = connected!!.third.onClientTool(name, params.toMap())
+    ) = connected!!.second.onClientTool(name, params.toMap())
 }
 
 private class FakeHost(
@@ -192,12 +182,11 @@ class CallSessionTest {
     }
 
     @Test
-    fun startPassesTokenAndConfigUnchanged() =
+    fun startConnectsWithTheCallId() =
         runTest {
             val r = rig().started()
             assertEquals(listOf("lesson-1"), r.api.starts)
-            assertEquals("tok-secret", r.conv.connected!!.first)
-            assertEquals(sampleStart().sessionConfig, r.conv.connected!!.second)
+            assertEquals("call-1", r.conv.connected!!.first)
             assertEquals(CallPhase.Active, r.session.state.value.phase)
             assertEquals(1800, r.session.state.value.maxDurationSeconds)
         }
@@ -216,14 +205,54 @@ class CallSessionTest {
         }
 
     @Test
-    fun connectFailureEndsWithNullConversationId() =
+    fun connectFailureEndsTheCall() =
         runTest {
             val r = rig()
             r.conv.connectError = IllegalStateException("boom")
             r.session.start("lesson-1")
             settle()
             assertEquals(CallError.StartFailed, r.session.state.value.error)
-            assertEquals(listOf("call-1" to null), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
+        }
+
+    @Test
+    fun connectionNotOpenAfterTwentySecondsIsAnError() =
+        runTest {
+            val r = rig()
+            r.conv.connectGate = CompletableDeferred()
+            launch { r.session.start("lesson-1") }
+            pass(19)
+            assertEquals(CallPhase.Connecting, r.session.state.value.phase)
+            pass(1)
+            assertEquals(CallPhase.Error, r.session.state.value.phase)
+            assertEquals(CallError.StartFailed, r.session.state.value.error)
+            r.session.awaitEnd()
+            assertEquals(1, r.api.ends.size)
+        }
+
+    @Test
+    fun hangUpCutsTheGoodbyeAfterEndCall() =
+        runTest {
+            val r = rig().started()
+            r.conv.tool("end_call")
+            r.session.hangUp()
+            runCurrent()
+            assertEquals(listOf(true, false), r.conv.ended)
+            assertEquals(1, r.api.ends.size)
+        }
+
+    @Test
+    fun hangUpDoesNothingUnlessSayingGoodbye() =
+        runTest {
+            val r = rig().started()
+            r.session.hangUp()
+            runCurrent()
+            assertEquals(emptyList<Boolean>(), r.conv.ended)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            r.session.end()
+            r.session.hangUp()
+            runCurrent()
+            assertEquals(listOf(false), r.conv.ended)
         }
 
     @Test
@@ -285,7 +314,7 @@ class CallSessionTest {
             assertEquals("ok", r.conv.tool("end_call", "reason" to "lesson_finished"))
             r.session.awaitEnd()
             assertEquals(listOf(true), r.conv.ended)
-            assertEquals(listOf("call-1" to "conv_1"), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
             assertEquals(CallPhase.Ended, r.session.state.value.phase)
             assertEquals(CallEndReason.LessonFinished, r.session.state.value.endReason)
         }
@@ -317,9 +346,37 @@ class CallSessionTest {
             assertEquals(0, r.api.ends.size)
             advanceTimeBy(1.seconds)
             runCurrent()
+            // At the limit the teacher is asked to say goodbye; the call is still open.
+            assertEquals(listOf(CallSession.TIME_LIMIT), r.conv.messages)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            assertEquals(0, r.api.ends.size)
+        }
+
+    @Test
+    fun withoutAGoodbyeTheAppEndsTwentySecondsAfterTheTimeLimit() =
+        runTest {
+            val r = rig().started()
+            pass(1800)
+            pass(19)
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            pass(1)
             assertEquals(CallPhase.Ended, r.session.state.value.phase)
             assertEquals(CallEndReason.TimeLimit, r.session.state.value.endReason)
-            assertEquals(listOf("call-1" to "conv_1"), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
+            assertEquals(listOf(false), r.conv.ended)
+        }
+
+    @Test
+    fun theTeachersGoodbyeEndsTheCallAsATimeLimitAndCancelsTheFallback() =
+        runTest {
+            val r = rig().started()
+            pass(1800)
+            r.conv.tool("end_call", "reason" to "learner_request")
+            runCurrent()
+            assertEquals(CallEndReason.TimeLimit, r.session.state.value.endReason)
+            settle()
+            assertEquals(listOf(true), r.conv.ended)
+            assertEquals(listOf("call-1"), r.api.ends)
         }
 
     @Test
@@ -327,10 +384,30 @@ class CallSessionTest {
         runTest {
             val r = rig().started()
             r.conv.tool("start_exercise", "block_id" to "q1")
-            advanceTimeBy(1800.seconds)
-            runCurrent()
+            pass(1800)
+            assertEquals(listOf(CallSession.TIME_LIMIT), r.conv.messages)
+            // A result arriving during the goodbye does not restart the lesson.
+            r.session.resumeFromPause("[exercise_result] block=q1")
+            assertEquals(listOf(CallSession.TIME_LIMIT), r.conv.messages)
+            pass(20)
             assertEquals(CallPhase.Ended, r.session.state.value.phase)
             assertEquals(1, r.api.ends.size)
+        }
+
+    @Test
+    fun noGuardOrExerciseStartsDuringTheGoodbye() =
+        runTest {
+            val r = guardRig()
+            // The silence check would fall 10 seconds after the limit.
+            r.api.startResult = ApiResult.Success(sampleStart(max = 110))
+            r.session.start("lesson-1")
+            pass(110)
+            assertEquals("error: unknown_block", r.conv.tool("start_exercise", "block_id" to "q1"))
+            learnerSpeaks(r)
+            pass(19)
+            assertEquals(listOf(CallSession.TIME_LIMIT), r.conv.messages)
+            pass(1)
+            assertEquals(CallEndReason.TimeLimit, r.session.state.value.endReason)
         }
 
     @Test
@@ -373,7 +450,7 @@ class CallSessionTest {
         }
 
     @Test
-    fun endWhileStartIsInFlightClosesTheCallWithNullConversation() =
+    fun endWhileStartIsInFlightClosesTheCall() =
         runTest {
             val r = rig()
             r.api.startGate = CompletableDeferred()
@@ -384,12 +461,12 @@ class CallSessionTest {
             r.api.startGate!!.complete(Unit)
             starting.await()
             settle()
-            assertEquals(listOf("call-1" to null), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
             assertNull(r.conv.connected)
         }
 
     @Test
-    fun endWhileConnectingClosesTheConversationAfterConnectAndSendsOnceWithId() =
+    fun endWhileConnectingClosesTheConversationAfterConnectAndSendsOnce() =
         runTest {
             val r = rig()
             r.conv.connectGate = CompletableDeferred()
@@ -401,7 +478,7 @@ class CallSessionTest {
             r.conv.connectGate!!.complete(Unit)
             starting.await()
             settle()
-            assertEquals(listOf("call-1" to "conv_1"), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
             assertEquals("end", r.conv.events.last())
             assert(r.conv.events.indexOf("connect-done") < r.conv.events.lastIndexOf("end"))
             assertEquals(CallPhase.Ended, r.session.state.value.phase)
@@ -416,7 +493,7 @@ class CallSessionTest {
             runCurrent()
             starting.cancel()
             settle()
-            assertEquals(listOf("call-1" to null), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
             assertEquals(CallPhase.Error, r.session.state.value.phase)
             assertEquals(CallError.StartFailed, r.session.state.value.error)
         }
@@ -436,7 +513,7 @@ class CallSessionTest {
     fun startExerciseWhileEndingAnswersUnknownBlock() =
         runTest {
             val r = rig().started()
-            val tools = r.conv.connected!!.third
+            val tools = r.conv.connected!!.second
             r.session.end()
             assertEquals("error: unknown_block", tools.onClientTool("start_exercise", mapOf("block_id" to "q1")))
         }
@@ -450,6 +527,9 @@ class CallSessionTest {
             assertEquals(CallPhase.Error, r.session.state.value.phase)
             assertEquals(CallError.ConnectionLost, r.session.state.value.error)
             assertEquals(1, r.api.ends.size)
+            // No resume: the conversation was opened once, and only a new call can follow.
+            assertEquals(1, r.conv.events.count { it == "connect-start" })
+            assertEquals(listOf("lesson-1"), r.api.starts)
         }
 
     @Test
@@ -835,7 +915,7 @@ class CallSessionTest {
             assertEquals(CallPhase.Ended, r.session.state.value.phase)
             assertEquals(CallEndReason.Silence, r.session.state.value.endReason)
             r.session.awaitEnd()
-            assertEquals(listOf("call-1" to "conv_1"), r.api.ends)
+            assertEquals(listOf("call-1"), r.api.ends)
         }
 
     @Test

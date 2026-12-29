@@ -1,4 +1,4 @@
-//! Closes the calls the app never ended (`calls.md` §4.3): a first pass soon
+//! Closes the calls the app never ended: a first pass soon
 //! after the start, then one every few minutes.
 
 use std::sync::Arc;

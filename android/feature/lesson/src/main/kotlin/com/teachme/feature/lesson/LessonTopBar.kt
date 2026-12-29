@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +44,8 @@ private const val LARGE_FONT_SCALE = 1.5f
 /** The "Ascolta la lezione" action (lesson-audio.md section 3): [enabled] false while no block has its audio yet. */
 class LessonListenAction(
     val enabled: Boolean,
+    /** A voice call holds the audio: shown disabled, and [onClick] says why. */
+    val inCall: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -109,19 +112,33 @@ fun LessonTopBar(
             if (listen != null) {
                 val dictating = dictationBusyAnywhere()
                 val recordingState = stringResource(R.string.lesson_audio_disabled_dictation)
+                val callState = stringResource(R.string.lesson_audio_disabled_call)
+                val inCall = listen.inCall
                 TeachIconButton(
                     TeachIcons.Volume2,
                     stringResource(
-                        if (listen.enabled) {
+                        if (listen.enabled || inCall) {
                             R.string.lesson_audio_listen_lesson
                         } else {
                             R.string.lesson_audio_listen_lesson_preparing
                         },
                     ),
                     listen.onClick,
-                    Modifier.semantics { if (dictating) stateDescription = recordingState },
-                    enabled = listen.enabled && !dictating,
-                    tint = if (listen.enabled && !dictating) colors.ink else colors.inkSoft,
+                    Modifier.semantics {
+                        if (inCall) {
+                            disabled()
+                            stateDescription = callState
+                        } else if (dictating) {
+                            stateDescription = recordingState
+                        }
+                    },
+                    enabled = inCall || (listen.enabled && !dictating),
+                    tint =
+                        when {
+                            inCall -> colors.disabledInk
+                            listen.enabled && !dictating -> colors.ink
+                            else -> colors.inkSoft
+                        },
                 )
             }
             if (showIndexButton) {

@@ -325,6 +325,25 @@ class LessonAudioViewModelTest {
         }
 
     @Test
+    fun aCallStopsReadingAndNothingStartsUntilItEnds() =
+        audioTest {
+            val player = FakePlayer()
+            val readAloud = ReadAloudCoordinator()
+            val model = vm(FakeAudio(manifests = listOf(manifest(ready))), player, readAloud = readAloud)
+            model.toggle("p1")
+            val owner = Any()
+            readAloud.holdForCall(owner)
+            runCurrent()
+            assertNull(model.state.value.playingBlockId)
+            assertEquals(1, player.stops)
+            model.toggle("p1")
+            assertNull(model.state.value.playingBlockId)
+            readAloud.releaseFromCall(owner)
+            model.toggle("p1")
+            assertEquals("p1", model.state.value.playingBlockId)
+        }
+
+    @Test
     fun leavingTheLessonReleasesThePlayer() =
         audioTest {
             val player = FakePlayer()

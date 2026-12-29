@@ -67,9 +67,8 @@ impl TutorPrompts {
     }
 }
 
-/// The Teacher of the voice call (ADR 0026, `calls.md`). The call runs in the
-/// voice platform, so the backend never loops over this prompt itself: it
-/// renders it once per session and hands it over (`render_session`).
+/// The Teacher of the voice call. The prompt is rendered once per call
+/// (`render_session`) and is the system prompt of the call's session.
 #[derive(Debug, Clone, Copy)]
 pub struct TeacherPrompts {
     /// Static: no variables, so it can be cached and diffed.
@@ -79,6 +78,8 @@ pub struct TeacherPrompts {
     /// JSON with the definitions of the call tools (`show_block`,
     /// `start_exercise`, `end_call`).
     pub tools: &'static str,
+    /// The user message that asks for the opening turn (`opening.md`).
+    pub opening: &'static str,
     pub version: &'static str,
 }
 
@@ -90,13 +91,13 @@ impl TeacherPrompts {
             system: include_str!("../../../prompts/teacher/system.md"),
             context_template: include_str!("../../../prompts/teacher/context.md"),
             tools: include_str!("../../../prompts/teacher/tools.json"),
+            opening: include_str!("../../../prompts/teacher/opening.md"),
             version: include_str!("../../../prompts/teacher/VERSION"),
         }
     }
 
     /// The prompt of one call: the static system text, then the context with
-    /// the language and the lesson (`call_lesson_text`). One string because
-    /// the voice platform takes one prompt.
+    /// the language and the lesson (`call_lesson_text`).
     pub fn render_session(
         &self,
         language: ContentLanguage,

@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::TOKEN;
 use common::harness::{Harness, Res};
+use domain::{AudioStream, OneChunk, TranscriptEvent, TranscriptStream};
 use domain::{SpeechTranscriber, SttEngineId, TranscribeError, Transcription};
 use infrastructure::{OpenAiSttConfig, OpenAiSttTranscriber};
 use serde_json::json;
@@ -30,13 +31,8 @@ struct Engine {
     calls: Mutex<Vec<(usize, Option<String>)>>,
 }
 
-#[async_trait]
-impl SpeechTranscriber for Engine {
-    async fn transcribe(
-        &self,
-        wav: &[u8],
-        language: Option<&str>,
-    ) -> Result<Transcription, TranscribeError> {
+impl Engine {
+    fn hear(&self, wav: &[u8], language: Option<&str>) -> Result<Transcription, TranscribeError> {
         self.calls
             .lock()
             .unwrap()
@@ -48,6 +44,20 @@ impl SpeechTranscriber for Engine {
             }),
             Mode::Down => Err(TranscribeError::Unavailable("refused".into())),
         }
+    }
+}
+
+#[async_trait]
+impl SpeechTranscriber for Engine {
+    async fn transcribe_stream(
+        &self,
+        audio: AudioStream,
+        language: Option<&str>,
+    ) -> Result<TranscriptStream, TranscribeError> {
+        let wav = audio.into_wav().await;
+        Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+            self.hear(&wav, language)?,
+        ))))
     }
 }
 

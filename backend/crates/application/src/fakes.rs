@@ -3412,6 +3412,9 @@ pub struct MemCalls {
     /// Seconds a concurrent end stores just before the next `close`, which
     /// then loses.
     pub race: Mutex<Option<u32>>,
+    /// Makes the next `mark_connected` never answer: `true` after it took
+    /// effect, `false` before.
+    pub stall_mark: Mutex<Option<bool>>,
 }
 
 #[async_trait]
@@ -3435,12 +3438,42 @@ impl domain::CallRepository for MemCalls {
             .cloned())
     }
 
+    async fn mark_connected(
+        &self,
+        user: UserId,
+        id: domain::CallId,
+        at: OffsetDateTime,
+        not_before: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        let stall = self.stall_mark.lock().unwrap().take();
+        if stall == Some(false) {
+            std::future::pending::<()>().await;
+        }
+        let marked = {
+            let mut calls = self.calls.lock().unwrap();
+            let call = calls
+                .iter_mut()
+                .find(|c| c.id == id && c.user_id == user)
+                .ok_or(RepositoryError::NotFound)?;
+            let open = call.ended_at.is_none()
+                && call.connected_at.is_none()
+                && call.started_at >= not_before;
+            if open {
+                call.connected_at = Some(at);
+            }
+            open
+        };
+        if stall.is_some() {
+            std::future::pending::<()>().await;
+        }
+        Ok(marked)
+    }
+
     async fn close(
         &self,
         user: UserId,
         id: domain::CallId,
         ended_at: OffsetDateTime,
-        conversation_id: Option<&str>,
         duration_seconds: u32,
     ) -> Result<bool, RepositoryError> {
         let mut calls = self.calls.lock().unwrap();
@@ -3457,9 +3490,6 @@ impl domain::CallRepository for MemCalls {
             return Ok(false);
         }
         call.ended_at = Some(ended_at);
-        if let Some(id) = conversation_id {
-            call.conversation_id = Some(id.to_owned());
-        }
         call.duration_seconds = Some(duration_seconds);
         Ok(true)
     }
@@ -3496,84 +3526,5 @@ impl domain::CallRepository for MemCalls {
             .filter_map(|c| c.duration_seconds)
             .map(u64::from)
             .sum())
-    }
-}
-
-/// A token issuer that answers what it is told and counts its requests.
-pub struct FakeCallTokens {
-    pub answer: Mutex<Result<domain::IssuedToken, String>>,
-    pub calls: Mutex<usize>,
-}
-
-impl FakeCallTokens {
-    pub fn answering(answer: Result<domain::IssuedToken, String>) -> Arc<Self> {
-        Arc::new(Self {
-            answer: Mutex::new(answer),
-            calls: Mutex::new(0),
-        })
-    }
-
-    pub fn issuing(token: &str, conversation_id: Option<&str>) -> Arc<Self> {
-        Self::answering(Ok(domain::IssuedToken {
-            token: token.to_owned(),
-            conversation_id: conversation_id.map(str::to_owned),
-        }))
-    }
-
-    pub fn failing() -> Arc<Self> {
-        Self::answering(Err("upstream".to_owned()))
-    }
-
-    pub fn call_count(&self) -> usize {
-        *self.calls.lock().unwrap()
-    }
-}
-
-#[async_trait]
-impl domain::CallTokens for FakeCallTokens {
-    async fn issue(&self) -> Result<domain::IssuedToken, domain::CallTokenError> {
-        *self.calls.lock().unwrap() += 1;
-        self.answer
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(domain::CallTokenError::Failed)
-    }
-}
-
-/// A conversation service that counts its requests.
-pub struct FakeConversations {
-    pub answer: Mutex<Result<domain::ConversationDuration, String>>,
-    pub requests: Mutex<Vec<String>>,
-}
-
-impl FakeConversations {
-    pub fn answering(answer: Result<domain::ConversationDuration, String>) -> Arc<Self> {
-        Arc::new(Self {
-            answer: Mutex::new(answer),
-            requests: Mutex::new(Vec::new()),
-        })
-    }
-
-    pub fn request_count(&self) -> usize {
-        self.requests.lock().unwrap().len()
-    }
-}
-
-#[async_trait]
-impl domain::CallConversations for FakeConversations {
-    async fn duration(
-        &self,
-        conversation_id: &str,
-    ) -> Result<domain::ConversationDuration, domain::CallConversationError> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push(conversation_id.to_owned());
-        self.answer
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(domain::CallConversationError::Failed)
     }
 }

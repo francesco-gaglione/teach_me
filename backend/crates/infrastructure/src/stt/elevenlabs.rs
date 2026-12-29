@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::elevenlabs::{ClientError, client, root_url};
 use async_trait::async_trait;
+use domain::{AudioStream, OneChunk, TranscriptEvent, TranscriptStream};
 use domain::{Secret, SpeechTranscriber, TranscribeError, Transcription};
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
@@ -161,20 +162,10 @@ fn language_code(raw: Option<String>) -> Option<String> {
     Some(two.to_owned())
 }
 
-#[async_trait]
-impl SpeechTranscriber for ElevenLabsTranscriber {
-    async fn is_up(&self) -> bool {
-        self.http
-            .get(&self.models_url)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success())
-    }
-
+impl ElevenLabsTranscriber {
     // Only sizes are traced: neither the audio nor the text may reach a log.
     #[tracing::instrument(name = "stt.transcribe", skip_all, fields(stt.engine = "elevenlabs", stt.bytes = wav.len()))]
-    async fn transcribe(
+    async fn hear(
         &self,
         wav: &[u8],
         language: Option<&str>,
@@ -219,6 +210,29 @@ impl SpeechTranscriber for ElevenLabsTranscriber {
             text: reply.text.trim().to_owned(),
             language: language_code(reply.language_code),
         })
+    }
+}
+
+#[async_trait]
+impl SpeechTranscriber for ElevenLabsTranscriber {
+    async fn is_up(&self) -> bool {
+        self.http
+            .get(&self.models_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+
+    async fn transcribe_stream(
+        &self,
+        audio: AudioStream,
+        language: Option<&str>,
+    ) -> Result<TranscriptStream, TranscribeError> {
+        let wav = audio.into_wav().await;
+        Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+            self.hear(&wav, language).await?,
+        ))))
     }
 }
 

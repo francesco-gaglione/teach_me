@@ -49,6 +49,9 @@ enum class DictationButtonState {
 
     /** Disabled: another field records or transcribes. */
     BusyElsewhere,
+
+    /** Disabled: a voice call is running. */
+    CallActive,
 }
 
 private val CIRCLE = 40.dp
@@ -74,6 +77,8 @@ fun DictationButton(
     val interaction = rememberInteractionState()
     val enabled = state == DictationButtonState.Idle || state == DictationButtonState.Recording
     val recording = state == DictationButtonState.Recording
+    // Disabled by a call it stays tappable, so that the host can say why.
+    val tappable = enabled || state == DictationButtonState.CallActive
     val name = stringResource(if (recording) R.string.teach_dictation_stop else R.string.teach_dictation_idle)
     val stateText =
         when (state) {
@@ -81,6 +86,7 @@ fun DictationButton(
             DictationButtonState.Recording -> stringResource(R.string.teach_dictation_state_recording)
             DictationButtonState.Transcribing -> stringResource(R.string.teach_dictation_state_transcribing)
             DictationButtonState.BusyElsewhere -> stringResource(R.string.teach_dictation_state_busy_elsewhere)
+            DictationButtonState.CallActive -> stringResource(R.string.teach_dictation_state_call)
         }
     val target = TeachTheme.layout.minTouchTarget
     Box(
@@ -94,7 +100,7 @@ fun DictationButton(
                 }.clickable(
                     interactionSource = interaction.source,
                     indication = null,
-                    enabled = enabled,
+                    enabled = tappable,
                     role = Role.Button,
                     onClick = onClick,
                 ),

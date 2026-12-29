@@ -98,9 +98,7 @@ impl AudioPreparer {
     /// lists it, else the default (`audio.md` §4.2).
     #[must_use]
     pub fn effective_voice(&self, saved: Option<&str>) -> String {
-        saved
-            .and_then(|s| self.cache.voices().into_iter().find(|v| v.id == s))
-            .map_or_else(|| self.cache.default_voice(), |v| v.id)
+        self.cache.effective_voice(saved)
     }
 
     /// The voice `user` listens with.

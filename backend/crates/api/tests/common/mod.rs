@@ -1,6 +1,7 @@
 //! Shared test doubles for the HTTP tests.
 #![allow(dead_code)]
 
+pub mod call;
 pub mod harness;
 
 use std::collections::VecDeque;

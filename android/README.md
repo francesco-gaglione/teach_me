@@ -34,7 +34,7 @@ Versions are pinned in `gradle/libs.versions.toml`; the Gradle wrapper pins Grad
 | `feature:mission` | Topic tab "Mission": mission card, summary, preferences saved by the Tutor, research pointers; `TopicTab` and the tab row |
 | `feature:resources` | Topic tab "Fonti": links, uploaded documents, research progress |
 | `feature:chat` | Topic tab "Chat": messages, composer, Markdown, Tutor session strip and preparing panel |
-| `feature:lesson` | Voice call session (`call/`: `CallSession`, `VoiceConversation` port, `CallLessonHost`, `CallVoiceFactory`; the call bar and start flow are described under "Voice call adapter"). `LessonCallController` (held by `LessonViewModel`: `startCall()`, `endCall()`, `callState`) is the `CallLessonHost` of the open lesson: `show_block`/`start_exercise` reveal the step of the block if needed and scroll to it (`CallScrollEffect`), and `CallSessionState.focusedBlockId` draws the ring of `lesson-call.md` §5 on the exercise (`Modifier.callFocus`; not the learner's highlights). The voice adapter binds `CallVoiceFactory`; without a binding `CallModule` gives an empty `Optional` and a call does not start, topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
+| `feature:lesson` | Voice call session (`call/`: `CallSession`, `VoiceConversation` port, `CallLessonHost`, `CallVoiceFactory`; the call bar and start flow are described under "Voice call adapter"). `LessonCallController` (held by `LessonViewModel`: `startCall()`, `endCall()`, `callState`) is the `CallLessonHost` of the open lesson: `show_block`/`start_exercise` reveal the step of the block if needed and scroll to it (`CallScrollEffect`), and `CallSessionState.focusedBlockId` draws the ring of `lesson-call.md` §5 on the exercise (`Modifier.callFocus`; not the learner's highlights). `VoiceModule` binds `CallVoiceFactory`; without a binding `CallModule` gives an empty `Optional` and a call does not start, topic tabs "Lezioni" and "Cosa sai" (next step, skill map, progress), the lesson screen (steps, audio, highlights, ink, attempts), diagnostic and assessment lessons |
 | `feature:review` | Review of due cards |
 
 Convention plugins live in `build-logic/` (`teachme.android.application|library|compose|hilt|feature`,
@@ -159,18 +159,20 @@ The fields and the Settings group (`DictationCard`, `DictationViewModel` in `fea
 - **core:ui**: `rememberMicrophonePermission(introSeen, onIntroAccepted)` (first-use explanation, rationale, settings dialog).
 - `RECORD_AUDIO` is in the manifest (microphone `uses-feature` not required).
 
-## Voice call adapter (ElevenLabs Agents, `docs/contracts/calls.md`)
+## Voice call adapter (project backend)
 
-- `feature:lesson/call/ElevenLabsVoiceConversation` implements `VoiceConversation` over the official SDK
-  `io.elevenlabs:elevenlabs-android` (WebRTC via LiveKit, version in the catalog). One instance per call, made by
-  `VoiceModule` (`CallVoiceFactory`). It sits in `feature:lesson` because the port and `ClientToolHandler` live there.
-- It connects with the `conversation_token` only (never logged or stored). `session_config` is opaque in the contract
-  and is ignored for now (TODO(#109) in the code, until the backend defines it). The three client tools
-  (`show_block`, `start_exercise`, `end_call`) call the `ClientToolHandler`; its string is the tool result.
-- `end(afterSpeech = true)` waits for the SDK mode to leave SPEAKING (cap 15 s), then ends the session.
-- LiveKit pulls `com.github.davidliu:audioswitch` from JitPack: `settings.gradle.kts` allows that one group only.
-- The manifest strips LiveKit's CAMERA, FOREGROUND_SERVICE_MEDIA_PROJECTION and ScreenCaptureService. RECORD_AUDIO
-  stays: the app must ask for it at runtime before `startCall()` (call UI, #118), the adapter does not.
+- `call/BackendVoiceConversation` implements `VoiceConversation` on `CallConnection` (WebSocket to the backend,
+  `call_id` from the start answer, Bearer token and `X-App-Version`). `VoiceModule` (`CallVoiceFactory`) makes one
+  connection, detector, microphone, player and `Dispatchers.Main.immediate` scope per call.
+- `mode` is Speaking while the teacher's audio plays; `teacherLevel` comes from `TeacherLevelMeter`, a tap on the
+  player's audio sink read at the playback position; `learnerLevel` comes from the end-of-utterance detector.
+- `end(afterSpeech = true)` keeps the connection open until the backend's `end` (which arrives once the speech has
+  played), giving up after 10 s without teacher audio or 60 s in all.
+- `CallSession` fails a connection not open after 20 s (`CONNECT_TIMEOUT`). A `401` on the upgrade goes to
+  `UnauthorizedHandler`. The `turn_failed` event is ignored.
+- The start answer is `call_id`, `started_at`, `max_duration_seconds` and the month figures. The end request has no
+  body (the backend measures the duration) and is retried on network and 5xx errors.
+- The app asks for RECORD_AUDIO before `startCall()`; the adapter does not.
 
 ### Abandonment guards (`calls.md` section 6.2, `CallSession`)
 
@@ -205,7 +207,10 @@ The fields and the Settings group (`DictationCard`, `DictationViewModel` in `fea
 ### Call bar and start flow (`lesson-call.md`)
 
 - **Entry point.** `LessonTopBar(onCall = ...)`: the `phone` button «Chiama il professore» (48 dp), left of the queue indicator, only when `LessonViewModel.callAvailability.available`, the lesson is Ready and no call is on the bar (`callButtonVisible`: hidden in Connecting, Active and Paused; back after Ended and Error). Offline (`deviceIsOnline`) the tap shows the toast «Serve la connessione per chiamare il professore.».
-- **Start flow.** `rememberCallStartFlow` (`call/CallStartFlow.kt`): offline toast, then the microphone dialogs (`rememberMicrophonePermission(purpose = MicPurpose.Call)`; own per-device flag `DictationPreferences.callIntroSeen`, the system-dialog flag is shared with dictation), then the notification permission (`POST_NOTIFICATIONS`, Android 13+, via `rememberNotificationPermissionRequest` from `core:ui`; asked once per lesson screen when not granted, because without it the call notification and its «Termina chiamata» action are invisible; a refusal never blocks the call), then, only when `overThreshold`, the monthly warning (`TeachConfirmDialog(focusConfirm = true)`, shown once per lesson session after it is accepted), then `LessonViewModel.startCall()`. «Richiama» and «Riprova» on the strips run the same flow. «Termina» → `endCall()`: the lesson stays where it is and the Ended strip shows; «Chiudi» → `dismissCall()`.
+- **Start flow.** `rememberCallStartFlow` (`call/CallStartFlow.kt`): offline toast, then the microphone dialogs (`rememberMicrophonePermission(purpose = MicPurpose.Call)`; own per-device flag `DictationPreferences.callIntroSeen`, stored as `call_intro_seen_v2` so that devices which accepted the older text see the current one once, the system-dialog flag is shared with dictation), then the notification permission (`POST_NOTIFICATIONS`, Android 13+, via `rememberNotificationPermissionRequest` from `core:ui`; asked once per lesson screen when not granted, because without it the call notification and its «Termina chiamata» action are invisible; a refusal never blocks the call), then, only when `overThreshold`, the monthly warning (`TeachConfirmDialog(focusConfirm = true)`, shown once per lesson session after it is accepted), then `LessonViewModel.startCall()`. The first-call dialog also appears when the microphone is already granted (for dictation), and names who receives the data (`CallProvidersSource`: `GET /stt` default engine, the remote engine of `GET /tts/voices`, the user's LLM provider; loaded with the availability; anything unknown is described, not named; a local transcription engine is said to stay on the server). «Richiama» and «Riprova» on the strips run the same flow. «Termina» → `endCall()`: the lesson stays where it is and the Ended strip shows; «Chiudi» → `dismissCall()`.
+- **During a call.** The controller holds `ReadAloudCoordinator` (`holdForCall` from the tap until Ended or Error): read-aloud stops before the connection opens, the «Ascolta» controls are disabled (the hold lasts until the conversation has closed, goodbye included; a tap on a disabled control says why in a toast), and `DictationController` ends a recording in progress (it is still transcribed) and refuses new ones (`DictationButtonState.CallActive`).
+- **30-minute limit.** Counted from the connection, pauses included. `CallSession` sends `[time_limit]`, stops the abandonment guards, and ends the call itself 20 s later if the teacher's `end_call` has not arrived.
+- **No reconnect.** A dropped connection is the Error state; «Riprova» starts a new call.
 - **Bar.** `call/CallBar*.kt` drawn by `CallBarHost`; tests in `CallBarUiTest` (compact and expanded, Paused, End) and `CallStartFlowTest`.
 
 ## Design tokens

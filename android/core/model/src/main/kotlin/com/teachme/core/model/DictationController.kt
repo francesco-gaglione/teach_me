@@ -114,6 +114,8 @@ class DictationController(
     private val readAloud: ReadAloudStopper,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long,
+    /** True while a voice call runs: dictation is disabled until it ends. */
+    val callActive: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val mutableState = MutableStateFlow<DictationState>(DictationState.Idle)
     val state: StateFlow<DictationState> = mutableState.asStateFlow()
@@ -152,6 +154,14 @@ class DictationController(
         scope.launch {
             preferences.enabled.collect { enabled -> if (!enabled) cancel() }
         }
+        // A call takes the microphone: a recording in progress ends and is transcribed, so nothing said is lost.
+        scope.launch {
+            callActive.collect { active ->
+                if (!active) return@collect
+                stop()
+                permissionDenied()
+            }
+        }
     }
 
     /** Asks the server again whether dictation is on (login, app start, Settings). Failures keep the last value. */
@@ -180,7 +190,7 @@ class DictationController(
     ) {
         val current = mutableState.value
         if (current is DictationState.Recording || current is DictationState.Transcribing) return
-        if (!micAvailable.value) {
+        if (!micAvailable.value || callActive.value) {
             mutableState.value = DictationState.Idle
             return
         }

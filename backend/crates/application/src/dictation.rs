@@ -207,6 +207,7 @@ mod tests {
 
     use async_trait::async_trait;
     use domain::Transcription;
+    use domain::{AudioStream, OneChunk, TranscriptEvent, TranscriptStream};
 
     use super::*;
 
@@ -215,15 +216,24 @@ mod tests {
         calls: Mutex<usize>,
     }
 
-    #[async_trait]
-    impl SpeechTranscriber for Fake {
-        async fn transcribe(
-            &self,
-            _: &[u8],
-            _: Option<&str>,
-        ) -> Result<Transcription, TranscribeError> {
+    impl Fake {
+        fn hear(&self, _: &[u8], _: Option<&str>) -> Result<Transcription, TranscribeError> {
             *self.calls.lock().unwrap() += 1;
             self.heard.clone().map_err(TranscribeError::Unavailable)
+        }
+    }
+
+    #[async_trait]
+    impl SpeechTranscriber for Fake {
+        async fn transcribe_stream(
+            &self,
+            audio: AudioStream,
+            language: Option<&str>,
+        ) -> Result<TranscriptStream, TranscribeError> {
+            let wav = audio.into_wav().await;
+            Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+                self.hear(&wav, language)?,
+            ))))
         }
     }
 
@@ -366,13 +376,8 @@ mod tests {
 
     struct Slow(Duration);
 
-    #[async_trait]
-    impl SpeechTranscriber for Slow {
-        async fn transcribe(
-            &self,
-            _: &[u8],
-            _: Option<&str>,
-        ) -> Result<Transcription, TranscribeError> {
+    impl Slow {
+        async fn hear(&self, _: &[u8], _: Option<&str>) -> Result<Transcription, TranscribeError> {
             tokio::time::sleep(self.0).await;
             Ok(Transcription {
                 text: "late".into(),
@@ -381,17 +386,40 @@ mod tests {
         }
     }
 
+    #[async_trait]
+    impl SpeechTranscriber for Slow {
+        async fn transcribe_stream(
+            &self,
+            audio: AudioStream,
+            language: Option<&str>,
+        ) -> Result<TranscriptStream, TranscribeError> {
+            let wav = audio.into_wav().await;
+            Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+                self.hear(&wav, language).await?,
+            ))))
+        }
+    }
+
     struct SlowFail(Duration);
+
+    impl SlowFail {
+        async fn hear(&self, _: &[u8], _: Option<&str>) -> Result<Transcription, TranscribeError> {
+            tokio::time::sleep(self.0).await;
+            Err(TranscribeError::Unavailable("HTTP 503".into()))
+        }
+    }
 
     #[async_trait]
     impl SpeechTranscriber for SlowFail {
-        async fn transcribe(
+        async fn transcribe_stream(
             &self,
-            _: &[u8],
-            _: Option<&str>,
-        ) -> Result<Transcription, TranscribeError> {
-            tokio::time::sleep(self.0).await;
-            Err(TranscribeError::Unavailable("HTTP 503".into()))
+            audio: AudioStream,
+            language: Option<&str>,
+        ) -> Result<TranscriptStream, TranscribeError> {
+            let wav = audio.into_wav().await;
+            Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+                self.hear(&wav, language).await?,
+            ))))
         }
     }
 

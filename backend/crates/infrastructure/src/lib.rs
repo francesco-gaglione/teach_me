@@ -3,8 +3,6 @@
 pub mod anthropic;
 pub mod audio;
 pub mod audio_queue;
-pub mod call_conversations;
-pub mod call_tokens;
 pub mod calls;
 pub mod chat;
 pub mod clock;
@@ -37,12 +35,6 @@ pub use self::fsrs::FsrsScheduler;
 pub use anthropic::{AnthropicConfig, AnthropicProvider, ApiAuth, RoleModel};
 pub use audio::{FsClipStore, SqliteClipRepository};
 pub use audio_queue::SqliteAudioQueue;
-pub use call_conversations::{
-    ElevenLabsConversations, ElevenLabsConversationsBuildError, ElevenLabsConversationsConfig,
-};
-pub use call_tokens::{
-    ElevenLabsCallTokens, ElevenLabsCallTokensBuildError, ElevenLabsCallTokensConfig,
-};
 pub use calls::SqliteCallRepository;
 pub use chat::SqliteChatRepository;
 pub use clock::SystemClock;

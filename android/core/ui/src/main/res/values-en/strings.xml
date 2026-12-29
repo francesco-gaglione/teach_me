@@ -160,9 +160,14 @@
     <string name="mic_blocked_title">Microphone turned off</string>
     <string name="mic_blocked_body">You turned off the microphone permission. To use dictation, turn it on again in the system settings.</string>
     <string name="mic_call_intro_title">Call the teacher</string>
-    <string name="mic_call_intro_body">To talk with the teacher, the app uses the microphone while the call is on. Your voice and the lesson text are sent to ElevenLabs, an external service. The microphone is on only during the call and you always see the bar at the bottom.</string>
+    <string name="mic_call_intro_body">To talk with the teacher, the app uses the microphone during the call.\n\nSome data leaves your server:\n• your voice goes to %1$s, which transcribes it;\n• the lesson text, what you say and your exercise results go to %2$s;\n• the teacher\'s replies go to %3$s, which reads them aloud.\n\nExternal services may keep the data under their own rules. The microphone is on only during the call and you always see the bar at the bottom.</string>
+    <string name="mic_call_intro_body_local_stt">To talk with the teacher, the app uses the microphone during the call. Your voice is transcribed on your server.\n\nSome data leaves your server:\n• the lesson text, what you say and your exercise results go to %1$s;\n• the teacher\'s replies go to %2$s, which reads them aloud.\n\nExternal services may keep the data under their own rules. The microphone is on only during the call and you always see the bar at the bottom.</string>
+    <string name="mic_call_provider_stt">a transcription service set up on the server</string>
+    <string name="mic_call_provider_llm">an AI service set up on the server</string>
+    <string name="mic_call_provider_tts">a voice service set up on the server</string>
     <string name="mic_call_rationale_body">Without microphone permission I cannot call the teacher. You can read the lesson and do the exercises as usual.</string>
     <string name="mic_call_blocked_body">You turned off the microphone permission. To call the teacher, turn it on again in the system settings.</string>
+    <string name="dictation_paused_call">You can\'t dictate during a call.</string>
     <string name="mic_blocked_cancel">Cancel</string>
     <string name="mic_blocked_open_settings">Open settings</string>
     <!-- Dictation notices (docs/design/components/dictation.md sections 5 and 7). -->

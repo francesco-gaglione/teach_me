@@ -1,9 +1,8 @@
 //! Ports: traits implemented by the infrastructure layer.
 
 mod audio;
-mod call_conversations;
 mod call_repository;
-mod call_tokens;
+mod chunks;
 mod clock;
 mod crypto;
 mod events;
@@ -16,10 +15,12 @@ mod skill_repository;
 mod stt;
 mod tutor_session_repository;
 
-pub use audio::{AudioQueue, ClipRepository, ClipStore, SpeechSynthesizer, StoredFile, TtsUsage};
-pub use call_conversations::{CallConversationError, CallConversations, ConversationDuration};
+pub use audio::{
+    AudioQueue, ClipRepository, ClipStore, SpeechStream, SpeechSynthesizer, StoredFile, TtsUsage,
+    join_text,
+};
 pub use call_repository::CallRepository;
-pub use call_tokens::{CallTokenError, CallTokens, IssuedToken};
+pub use chunks::{Chunks, OneChunk};
 pub use clock::Clock;
 pub use crypto::{CryptoError, PasswordHasher, SecretCipher, TokenIssuer};
 pub use events::TopicEventPublisher;
@@ -36,5 +37,8 @@ pub use review_scheduler::{ReviewScheduler, SchedulerError};
 pub use skill_repository::{
     AttemptEvidence, EvidenceRepository, RecordSkill, SkillBasis, SkillRepository,
 };
-pub use stt::SpeechTranscriber;
+pub use stt::{
+    AudioEncoding, AudioStream, SpeechTranscriber, TranscriptEvent, TranscriptStream,
+    collect_finals,
+};
 pub use tutor_session_repository::TutorSessionRepository;

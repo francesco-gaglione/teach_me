@@ -13,7 +13,21 @@ use crate::audio::{
 };
 use crate::ids::{ClipId, LessonId, UserId};
 use crate::language::ContentLanguage;
-use crate::ports::RepositoryError;
+use crate::ports::{Chunks, OneChunk, RepositoryError};
+
+/// Speech in the order to play it: each item is a complete clip on its own.
+/// An `Err` ends the stream.
+pub type SpeechStream = Box<dyn Chunks<Result<SynthesizedClip, SpeechError>>>;
+
+/// Waits for the whole text of a stream, for the engines that only take a
+/// finished one.
+pub async fn join_text(mut text: Box<dyn Chunks<String>>) -> String {
+    let mut whole = String::new();
+    while let Some(chunk) = text.next().await {
+        whole.push_str(&chunk);
+    }
+    whole
+}
 
 /// A text-to-speech engine. Voices are opaque ids; nothing outside the adapter
 /// and the configuration that lists them may depend on what they are.
@@ -37,14 +51,38 @@ pub trait SpeechSynthesizer: Send + Sync {
     async fn is_up(&self) -> bool {
         true
     }
-    /// Speaks `text` in `language` with `voice`: Ogg Opus mono and its
-    /// duration. [`SpeechError::UnknownVoice`] if `voice` is not in the list.
+    /// Text in, audio out: speaks the chunks of `text` in `language` with
+    /// `voice` as clips of Ogg Opus mono with their duration.
+    /// [`SpeechError::UnknownVoice`] if `voice` is not in the list. A failure
+    /// may come out of the call or of the stream.
+    async fn synthesize_stream(
+        &self,
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError>;
+
+    /// Speaks a whole text as one clip. Ogg clips cannot be joined blindly, so
+    /// an engine that answers a whole text with several must override this.
     async fn synthesize(
         &self,
         text: &str,
         voice: &str,
         language: ContentLanguage,
-    ) -> Result<SynthesizedClip, SpeechError>;
+    ) -> Result<SynthesizedClip, SpeechError> {
+        let mut clips = self
+            .synthesize_stream(OneChunk::boxed(text.to_owned()), voice, language)
+            .await?;
+        let clip = clips
+            .next()
+            .await
+            .ok_or_else(|| SpeechError::Failed("the engine sent no audio".into()))??;
+        match clips.next().await {
+            None => Ok(clip),
+            Some(Ok(_)) => Err(SpeechError::Failed("more than one clip".into())),
+            Some(Err(e)) => Err(e),
+        }
+    }
 }
 
 #[async_trait]
@@ -180,4 +218,78 @@ pub trait AudioQueue: Send + Sync {
         lesson: LessonId,
         voice: &str,
     ) -> Result<HashMap<String, BlockAudioState>, RepositoryError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::ports::chunks::testing::{queued, ready};
+
+    type Answer = Vec<Result<SynthesizedClip, SpeechError>>;
+
+    /// Answers a single synthesis with the given items.
+    struct Scripted(EngineInfo, Mutex<Answer>);
+
+    #[async_trait]
+    impl SpeechSynthesizer for Scripted {
+        fn engine(&self) -> &EngineInfo {
+            &self.0
+        }
+        fn voices(&self) -> Arc<[Voice]> {
+            Arc::from([])
+        }
+        fn default_voice(&self) -> String {
+            String::new()
+        }
+        async fn synthesize_stream(
+            &self,
+            _text: Box<dyn Chunks<String>>,
+            _voice: &str,
+            _language: ContentLanguage,
+        ) -> Result<SpeechStream, SpeechError> {
+            Ok(queued(std::mem::take(&mut *self.1.lock().unwrap())))
+        }
+    }
+
+    fn synthesize(answer: Answer) -> Result<SynthesizedClip, SpeechError> {
+        let info = EngineInfo {
+            engine: "scripted".into(),
+            model: "m".into(),
+            params: String::new(),
+        };
+        let engine = Scripted(info, Mutex::new(answer));
+        ready(engine.synthesize("t", "v", ContentLanguage::En))
+    }
+
+    fn clip() -> SynthesizedClip {
+        SynthesizedClip {
+            audio: vec![1],
+            duration_ms: 1,
+        }
+    }
+
+    #[test]
+    fn text_deltas_are_joined_as_they_are() {
+        let text = queued(["Ci", "ao, ", "", "tutti."].map(str::to_owned));
+        assert_eq!(ready(join_text(text)), "Ciao, tutti.");
+    }
+
+    #[test]
+    fn a_whole_text_is_answered_with_exactly_one_clip() {
+        assert_eq!(synthesize(vec![Ok(clip())]).unwrap(), clip());
+        assert!(matches!(synthesize(vec![]), Err(SpeechError::Failed(_))));
+        assert!(matches!(
+            synthesize(vec![Ok(clip()), Ok(clip())]),
+            Err(SpeechError::Failed(_))
+        ));
+        assert!(matches!(
+            synthesize(vec![
+                Ok(clip()),
+                Err(SpeechError::Unavailable("lost".into()))
+            ]),
+            Err(SpeechError::Unavailable(_))
+        ));
+    }
 }

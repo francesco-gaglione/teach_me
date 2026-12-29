@@ -43,10 +43,6 @@ pub enum AppError {
     /// (`501 not_implemented`, temporary: `skills.md` §10).
     #[error("not implemented")]
     NotImplemented,
-    /// An external service the request depends on refused or failed (the
-    /// voice service that issues a call token); nothing was stored.
-    #[error("upstream service failed")]
-    UpstreamFailed,
     /// Unexpected storage failure; never shown to the client.
     #[error("storage failure: {0}")]
     Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -136,6 +132,8 @@ pub enum ConflictReason {
     SessionActive,
     /// The session is already finished or abandoned.
     SessionClosed,
+    /// The call is closed or already has its one connection.
+    CallNotConnectable,
 }
 
 impl AppError {
