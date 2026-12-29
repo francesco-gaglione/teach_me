@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import com.teachme.core.designsystem.screenMargin
 import com.teachme.core.model.GlossaryTerm
 import com.teachme.core.model.gradeBlocker
 import com.teachme.core.ui.LocalDictationPreferences
+import com.teachme.core.ui.LocalDictationRefusal
 import com.teachme.core.ui.LocalLlmKeyStatus
 import com.teachme.core.ui.LocalOpenLlmKeySettings
 import com.teachme.feature.lesson.call.CallPhase
@@ -81,6 +83,7 @@ import com.teachme.sdui.render.rememberHardwareKeyboard
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import com.teachme.core.ui.R as CoreUiR
 
 internal val CONTEXT_PANE_TOP = 24.dp
 private val COLUMN_BOTTOM_PADDING = 96.dp
@@ -96,6 +99,7 @@ internal fun LessonContent(
     onClose: () -> Unit,
     onAsk: (String) -> Unit,
     onOpenLesson: (String) -> Unit,
+    onCallBarHeight: (Dp) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val layout = TeachTheme.layout
@@ -144,6 +148,7 @@ internal fun LessonContent(
             isOnline = { deviceIsOnline(appContext) },
             onOffline = { showToast(callOffline, null, null) },
             onStart = vm::startCall,
+            providers = vm.callProviders.collectAsState().value,
         )
     // Not during loading or in the error panels (this is the Ready lesson), nor while a call is on the bar.
     val showCallButton = ready.lesson != null && callButtonVisible(callAvailability, callPhase)
@@ -318,6 +323,9 @@ internal fun LessonContent(
     // The call bar is measured, never hard-coded: it grows with the font scale and a two-line status (lesson-call.md section 2.3).
     var callBarHeightPx by remember { mutableStateOf(0) }
     val callBarHeight = with(density) { callBarHeightPx.toDp() }
+    val reportCallBarHeight by rememberUpdatedState(onCallBarHeight)
+    LaunchedEffect(callBarHeight) { reportCallBarHeight(callBarHeight) }
+    DisposableEffect(Unit) { onDispose { reportCallBarHeight(0.dp) } }
     val columnBottomPadding =
         if (callBarHeightPx >
             0
@@ -359,8 +367,15 @@ internal fun LessonContent(
             .value.focusedBlockId
 
     val audio = LocalLessonAudio.current.state
+    // A voice call holds the audio: the listening controls are disabled.
+    val callHoldsAudio by vm.callHoldsAudio.collectAsState()
+    val listenPaused = stringResource(R.string.lesson_audio_paused_call)
+    val dictationPaused = stringResource(CoreUiR.string.dictation_paused_call)
+    val refuseListen = { showToast(listenPaused, null, null) }
+    val refuseDictation = { showToast(dictationPaused, null, null) }
     val listenAction =
         rememberLessonListening(audio, audioVm, listState, latestItems, latest, toast, scope, ::scrollToKey)
+            ?.let { if (callHoldsAudio) LessonListenAction(enabled = false, inCall = true, refuseListen) else it }
 
     val current = ready.sections.sections[ready.currentIndex]
     val missing = LessonProgress.missing(current, ready.socratic) { ready.exercise(it) }
@@ -408,6 +423,8 @@ internal fun LessonContent(
         }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSdui provides environment,
+        LocalListenRefusal provides refuseListen.takeIf { callHoldsAudio },
+        LocalDictationRefusal provides refuseDictation,
         LocalHighlightHost provides if (ready.hasStudyTools) highlightHost else NoHighlights,
     ) {
         BoxWithConstraints(

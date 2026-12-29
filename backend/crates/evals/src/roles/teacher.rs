@@ -1,10 +1,10 @@
-//! Teacher of the voice call (ADR 0026, `docs/contracts/calls.md`).
+//! Teacher of the voice call.
 //!
-//! Fidelity gap, on purpose: no backend use case runs this loop (the call
-//! lives in the voice platform). The runner drives the LLM port directly with
-//! the per-session prompt and the call tools, and plays the platform's part:
-//! scripted learner turns, scripted app messages and tool results. It sees no
-//! audio, latency or barge-in. Format: `backend/evals/README.md`, "Teacher".
+//! Fidelity gap, on purpose: the runner does not use the backend's call
+//! session. It drives the LLM port directly with the per-session prompt and
+//! the call tools, and plays the session's and the app's part: scripted
+//! learner turns, scripted app messages and tool results. It sees no audio or
+//! latency. Format: `backend/evals/README.md`, "Teacher".
 
 use std::fmt::Write as _;
 
@@ -12,7 +12,8 @@ use anyhow::{Context, anyhow, bail};
 use application::TeacherPrompts;
 use domain::ContentLanguage;
 use domain::llm::{
-    LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, Part, SystemBlock, ToolDef,
+    LlmMessage, LlmProvider, LlmRequest, LlmRole, MessageRole, Part, SystemBlock, ToolChoice,
+    ToolDef,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -25,13 +26,18 @@ use crate::suite::{Case, Suite, criteria};
 /// The chat-like role: the Teacher is a short-turn conversational role like
 /// the Tutor, so it runs on the model the configuration gives the Tutor.
 const ROLE: LlmRole = LlmRole::Tutor;
-/// Model calls in one step (the README's "max 5 rounds").
+/// Tool rounds in one step (the README's "max 5 rounds"); like the session,
+/// one more request then asks the model to speak without tools.
 const MAX_ROUNDS: usize = 5;
-/// The `start_exercise` result when the call pauses (`calls.md` §5, v1.1).
-const PAUSED_WAITING: &str = "paused, waiting: end your turn now without speaking or calling tools; the outcome will arrive as [exercise_result]";
+/// The app's `start_exercise` result when the call pauses.
+const PAUSED_WAITING: &str = "paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again";
+/// The session's answer to a `start_exercise` made before anything was said
+/// since the step's input (text with no letter nor digit is not said): it is
+/// not sent to the app and does not pause.
+use application::call_session::SPEAK_FIRST;
 /// Spoken turns are short; a tool call needs a few tokens more.
 const MAX_OUTPUT_TOKENS: u32 = 600;
-/// Block types `start_exercise` accepts (`calls.md` `5).
+/// Block types `start_exercise` accepts.
 const EXERCISES: [&str; 6] = [
     "quiz_single",
     "quiz_multi",
@@ -260,7 +266,7 @@ fn tool_defs(prompts: &TeacherPrompts) -> anyhow::Result<Vec<ToolDef>> {
 }
 
 /// What the simulated app answers to a tool call: the step's fixed string, or
-/// the one derived from the lesson (`calls.md` `5).
+/// the one derived from the lesson.
 fn tool_result(
     name: &str,
     input: &Value,
@@ -290,6 +296,9 @@ struct Step {
     /// What the simulated app answered to each call, in the same order.
     results: Vec<String>,
     rounds: usize,
+    /// `start_exercise` calls refused with `speak_first`. The app never saw
+    /// them, so they are not in `calls` or `results`.
+    speak_first: usize,
 }
 
 /// Appends a user part, merging into the previous user message (the API wants
@@ -348,7 +357,9 @@ fn history_messages(history: &[Value]) -> Vec<LlmMessage> {
 /// One learner or app turn: the model answers, the tools it calls get their
 /// results, until it speaks without a tool call, calls `end_call`, the call
 /// pauses (unless `after_pause`, which plays the round after the pause) or the
-/// rounds run out.
+/// rounds run out, after which it is asked once more with no tools. Like the
+/// call session, it refuses a `start_exercise` made after `[time_limit]` or
+/// `end_call`, or a silent one.
 async fn play_step(
     llm: &dyn LlmProvider,
     request: &LlmRequest,
@@ -364,15 +375,27 @@ async fn play_step(
         calls: Vec::new(),
         results: Vec::new(),
         rounds: 0,
+        speak_first: 0,
     };
-    for round in 1..=MAX_ROUNDS {
+    let mut ending = user_text.starts_with("[time_limit]");
+    for round in 1..=MAX_ROUNDS + 1 {
         let mut req = request.clone();
         req.messages.clone_from(messages);
-        let response = llm
+        if round > MAX_ROUNDS {
+            req.tool_choice = ToolChoice::None;
+        }
+        let mut response = llm
             .complete(req)
             .await
             .map_err(|e| anyhow!("teacher call failed: {e}"))?;
         step.rounds = round;
+        // A provider that calls a tool it was told not to use is not obeyed.
+        if round > MAX_ROUNDS {
+            response
+                .message
+                .parts
+                .retain(|p| !matches!(p, Part::ToolUse { .. }));
+        }
         let said = response.text();
         if !said.trim().is_empty() {
             if !step.text.is_empty() {
@@ -400,12 +423,24 @@ async fn play_step(
             break;
         }
         messages.push(response.message);
+        let silent = !step.text.chars().any(char::is_alphanumeric);
         let results: Vec<Part> = uses
             .iter()
-            .map(|(id, name, input)| Part::ToolResult {
-                tool_use_id: id.clone(),
-                content: tool_result(name, input, blocks, fixed),
-                is_error: false,
+            .map(|(id, name, input)| {
+                let (content, is_error) = if name == "start_exercise" && ending {
+                    // The app is on its way out: it must not pause.
+                    ("error: unknown_block".to_owned(), false)
+                } else if name == "start_exercise" && silent {
+                    (SPEAK_FIRST.to_owned(), true)
+                } else {
+                    (tool_result(name, input, blocks, fixed), false)
+                };
+                ending |= name == "end_call";
+                Part::ToolResult {
+                    tool_use_id: id.clone(),
+                    content,
+                    is_error,
+                }
             })
             .collect();
         // The call pauses: the step ends here and the app's next message (the
@@ -415,14 +450,21 @@ async fn play_step(
             && results.iter().any(
                 |p| matches!(p, Part::ToolResult { content, .. } if content == PAUSED_WAITING),
             );
-        step.results.extend(results.iter().filter_map(|p| match p {
-            Part::ToolResult { content, .. } => Some(content.clone()),
-            _ => None,
-        }));
-        push_user(messages, results);
         let hung_up = paused || uses.iter().any(|(_, n, _)| n == "end_call");
-        step.calls
-            .extend(uses.into_iter().map(|(_, name, input)| (name, input)));
+        for ((_, name, input), result) in uses.into_iter().zip(&results) {
+            let Part::ToolResult { content, .. } = result else {
+                continue;
+            };
+            // A call refused because the call is ending stays visible to the
+            // checks: the model should not have made it.
+            if content == SPEAK_FIRST {
+                step.speak_first += 1;
+            } else {
+                step.calls.push((name, input));
+                step.results.push(content.clone());
+            }
+        }
+        push_user(messages, results);
         if hung_up {
             break;
         }
@@ -649,6 +691,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
     let mut transcript = transcript_of(&history);
     let mut turns: Vec<TurnReport> = Vec::new();
     let mut rounds = 0usize;
+    let mut speak_first = 0usize;
 
     for (index, step) in case.array("steps").iter().enumerate() {
         let (who, input) = match (step["learner"].as_str(), step["app"].as_str()) {
@@ -672,6 +715,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         .await
         .with_context(|| format!("step {index}"))?;
         rounds += played.rounds;
+        speak_first += played.speak_first;
         let expect = step.get("expect").cloned().unwrap_or(Value::Null);
         let spec = step_spec(&base, expect.get("deterministic"));
         let mut checks = text_checks(&spec, &played.text, &blocks);
@@ -715,6 +759,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
             extras: json!({
                 "tool_calls": played.calls.iter().map(|(n, i)| json!({"name": n, "input": i})).collect::<Vec<_>>(),
                 "model_calls": played.rounds,
+                "speak_first": played.speak_first,
             }),
         });
     }
@@ -723,6 +768,7 @@ pub async fn run(env: &Env, suite: &Suite, case: &Case) -> anyhow::Result<RoleRu
         ..RoleRun::default()
     };
     run.metrics.insert("model_calls".into(), rounds as f64);
+    run.metrics.insert("speak_first".into(), speak_first as f64);
     Ok(run)
 }
 
@@ -941,6 +987,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_silent_start_exercise_is_refused_and_the_model_speaks_first() {
+        let b = blocks();
+        let request = LlmRequest::new(ROLE, "teacher");
+        let start = |id: &str| call(id, "start_exercise", json!({"block_id": "q_discount"}));
+        let script = Scripted(Mutex::new(vec![
+            vec![start("1")],
+            vec![Part::Text("Not quite.".into()), start("2")],
+        ]));
+        let mut messages = Vec::new();
+        let step = play_step(
+            &script,
+            &request,
+            &mut messages,
+            "[exercise_result]",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!((step.rounds, step.speak_first, step.calls.len()), (2, 1, 1));
+        assert_eq!(step.text, "Not quite.");
+        assert_eq!(step.results, [PAUSED_WAITING]);
+        assert!(matches!(
+            &messages[2].parts[0],
+            Part::ToolResult { content, is_error: true, .. } if content == SPEAK_FIRST
+        ));
+
+        // Text said in an earlier round of the step is enough.
+        let script = Scripted(Mutex::new(vec![
+            vec![
+                Part::Text("Look.".into()),
+                call("1", "show_block", json!({"block_id": "h_intro"})),
+            ],
+            vec![start("2")],
+        ]));
+        let step = play_step(
+            &script,
+            &request,
+            &mut Vec::new(),
+            "go",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!((step.speak_first, step.calls.len()), (0, 2));
+
+        // A model that stays silent is stopped by the round limit.
+        let script = Scripted(Mutex::new((0..9).map(|_| vec![start("s")]).collect()));
+        let step = play_step(
+            &script,
+            &request,
+            &mut Vec::new(),
+            "go",
+            &b,
+            &Map::new(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (step.rounds, step.speak_first, step.calls.len()),
+            (MAX_ROUNDS + 1, MAX_ROUNDS, 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn start_exercise_is_refused_when_ending_and_punctuation_is_not_speech() {
+        let b = blocks();
+        let request = LlmRequest::new(ROLE, "teacher");
+        let start = || call("s", "start_exercise", json!({"block_id": "q_discount"}));
+        for (input, text, expected, refused) in [
+            ("[time_limit]", "", "error: unknown_block", 0),
+            ("go", "...", SPEAK_FIRST, 1),
+        ] {
+            let script = Scripted(Mutex::new(vec![vec![Part::Text(text.into()), start()]]));
+            let mut messages = Vec::new();
+            let step = play_step(
+                &script,
+                &request,
+                &mut messages,
+                input,
+                &b,
+                &Map::new(),
+                false,
+            )
+            .await
+            .unwrap();
+            assert_eq!(step.speak_first, refused);
+            assert!(matches!(
+                &messages[2].parts[0],
+                Part::ToolResult { content, .. } if content == expected
+            ));
+        }
+    }
+
+    #[tokio::test]
     async fn the_loop_stops_at_end_call_and_at_five_rounds() {
         let b = blocks();
         let request = LlmRequest::new(ROLE, "teacher");
@@ -986,7 +1131,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!((step.rounds, step.calls.len()), (MAX_ROUNDS, MAX_ROUNDS));
+        assert_eq!(
+            (step.rounds, step.calls.len()),
+            (MAX_ROUNDS + 1, MAX_ROUNDS)
+        );
     }
 
     #[test]

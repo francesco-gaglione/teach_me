@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -51,6 +54,8 @@ import com.teachme.core.designsystem.components.DictationUndo
 import com.teachme.core.designsystem.components.StatusVariant
 import com.teachme.core.designsystem.components.TeachButton
 import com.teachme.core.designsystem.components.TeachStatusPanel
+import com.teachme.core.designsystem.components.TeachToastHost
+import com.teachme.core.designsystem.components.TeachToastState
 import com.teachme.core.designsystem.components.dictationHighlight
 import com.teachme.core.designsystem.components.insertDictation
 import com.teachme.core.model.DictationController
@@ -76,6 +81,9 @@ interface DictationHost {
 
     /** The server offers dictation and the user did not turn it off. */
     val micAvailable: Boolean
+
+    /** A voice call is running: the microphone of every field is disabled. */
+    val callActive: Boolean get() = false
 
     /** Starts recording for [fieldId]; asks for the microphone first when needed. */
     fun start(
@@ -107,6 +115,12 @@ private const val DOUBLE_TICK_GAP_MS = 90L
 
 val LocalDictation = staticCompositionLocalOf<DictationHost?> { null }
 
+/**
+ * Says why a microphone disabled by a voice call cannot start. [ProvideDictation] gives an app-wide toast; a screen with
+ * its own toast (the lesson, above its call bar) replaces it.
+ */
+val LocalDictationRefusal = staticCompositionLocalOf<() -> Unit> { {} }
+
 /** The device preferences of the microphone flows, for the call start (null in previews and tests). */
 val LocalDictationPreferences = staticCompositionLocalOf<DictationPreferences?> { null }
 
@@ -117,12 +131,13 @@ private class ControllerDictationHost(
 ) : DictationHost {
     override var state: DictationState by mutableStateOf(controller.state.value)
     override var micAvailable: Boolean by mutableStateOf(controller.micAvailable.value)
+    override var callActive: Boolean by mutableStateOf(controller.callActive.value)
 
     override fun start(
         fieldId: String,
         selection: () -> DictationSelection,
     ) {
-        if (controller.state.value.isBusy) return
+        if (controller.state.value.isBusy || controller.callActive.value) return
         controller.beginPermissionRequest(fieldId)
         permission.request(
             onGranted = { controller.start(fieldId, selection) },
@@ -175,15 +190,23 @@ fun ProvideDictation(
     LaunchedEffect(host) { if (!permission.hasDialog) controller.permissionDenied() }
     LaunchedEffect(host) { controller.state.collect { host.state = it } }
     LaunchedEffect(host) { controller.micAvailable.collect { host.micAvailable = it } }
+    LaunchedEffect(host) { controller.callActive.collect { host.callActive = it } }
     val activity = LocalContext.current.findActivity()
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (activity?.isChangingConfigurations != true) controller.onLeftScreen()
     }
+    val toast = remember { TeachToastState() }
+    val paused = stringResource(R.string.dictation_paused_call)
     CompositionLocalProvider(
         LocalDictation provides host,
         LocalDictationPreferences provides preferences,
-        content = content,
-    )
+        LocalDictationRefusal provides { scope.launch { toast.show(paused) } },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            TeachToastHost(toast, Modifier.align(Alignment.BottomCenter))
+        }
+    }
 }
 
 private fun Context.findActivity(): Activity? {
@@ -409,14 +432,17 @@ fun rememberDictationField(
                     if (s.fieldId == id) DictationButtonState.Transcribing else DictationButtonState.BusyElsewhere
                 is DictationState.RequestingPermission ->
                     if (s.fieldId == id) DictationButtonState.Idle else DictationButtonState.BusyElsewhere
-                else -> DictationButtonState.Idle
+                else -> if (host.callActive) DictationButtonState.CallActive else DictationButtonState.Idle
             }
         }
     }
     val busy = dictationBusy(id)
+    val refusal = LocalDictationRefusal.current
     val onClick: () -> Unit = {
         if (host.state.let { it is DictationState.Recording && it.fieldId == id }) {
             host.stop()
+        } else if (host.callActive) {
+            refusal()
         } else {
             infoRes = null
             host.start(id, selection)

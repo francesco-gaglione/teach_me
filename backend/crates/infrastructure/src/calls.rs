@@ -1,4 +1,4 @@
-//! SQLite adapter for voice-call bookkeeping (ADR 0026, migration 0043).
+//! SQLite adapter for voice-call bookkeeping (migrations 0043 and 0044).
 
 use async_trait::async_trait;
 use domain::{Call, CallId, CallRepository, LessonId, RepositoryError, UserId};
@@ -41,6 +41,7 @@ fn row_to_call(row: &SqliteRow) -> Result<Call, RepositoryError> {
     let lesson: Option<String> = row.try_get("lesson_id").map_err(storage)?;
     let started: String = row.try_get("started_at").map_err(storage)?;
     let ended: Option<String> = row.try_get("ended_at").map_err(storage)?;
+    let connected: Option<String> = row.try_get("connected_at").map_err(storage)?;
     let duration: Option<i64> = row.try_get("duration_seconds").map_err(storage)?;
     Ok(Call {
         id,
@@ -51,7 +52,7 @@ fn row_to_call(row: &SqliteRow) -> Result<Call, RepositoryError> {
             .transpose()?,
         started_at: parse_ts(&started)?,
         ended_at: ended.as_deref().map(parse_ts).transpose()?,
-        conversation_id: row.try_get("conversation_id").map_err(storage)?,
+        connected_at: connected.as_deref().map(parse_ts).transpose()?,
         duration_seconds: duration
             .map(|d| u32::try_from(d).map_err(|_| corrupt("call duration", &raw)))
             .transpose()?,
@@ -62,7 +63,7 @@ fn row_to_call(row: &SqliteRow) -> Result<Call, RepositoryError> {
 impl CallRepository for SqliteCallRepository {
     async fn create(&self, call: &Call) -> Result<(), RepositoryError> {
         sqlx::query(
-            "INSERT INTO calls (id, user_id, lesson_id, started_at, ended_at, conversation_id, duration_seconds) \
+            "INSERT INTO calls (id, user_id, lesson_id, started_at, ended_at, connected_at, duration_seconds) \
              VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(call.id.to_string())
@@ -70,7 +71,7 @@ impl CallRepository for SqliteCallRepository {
         .bind(call.lesson_id.map(|l| l.to_string()))
         .bind(format_ts(call.started_at))
         .bind(call.ended_at.map(format_ts))
-        .bind(call.conversation_id.as_deref())
+        .bind(call.connected_at.map(format_ts))
         .bind(call.duration_seconds.map(i64::from))
         .execute(&self.pool)
         .await
@@ -90,22 +91,50 @@ impl CallRepository for SqliteCallRepository {
             .transpose()
     }
 
+    async fn mark_connected(
+        &self,
+        user: UserId,
+        id: CallId,
+        at: OffsetDateTime,
+        not_before: OffsetDateTime,
+    ) -> Result<bool, RepositoryError> {
+        // The `IS NULL` guards make this atomic: one connection per call.
+        let changed = sqlx::query(
+            "UPDATE calls SET connected_at = ? \
+             WHERE id = ? AND user_id = ? AND connected_at IS NULL AND ended_at IS NULL \
+             AND started_at >= ?",
+        )
+        .bind(format_ts(at))
+        .bind(id.to_string())
+        .bind(user.to_string())
+        .bind(format_ts(not_before))
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?
+        .rows_affected();
+        if changed > 0 {
+            return Ok(true);
+        }
+        self.get(user, id)
+            .await?
+            .map(|_| false)
+            .ok_or(RepositoryError::NotFound)
+    }
+
     async fn close(
         &self,
         user: UserId,
         id: CallId,
         ended_at: OffsetDateTime,
-        conversation_id: Option<&str>,
         duration_seconds: u32,
     ) -> Result<bool, RepositoryError> {
         // The `ended_at IS NULL` guard makes the close atomic: of two
         // concurrent ends, only one changes the row.
         let changed = sqlx::query(
-            "UPDATE calls SET ended_at = ?, conversation_id = COALESCE(?, conversation_id), duration_seconds = ? \
+            "UPDATE calls SET ended_at = ?, duration_seconds = ? \
              WHERE id = ? AND user_id = ? AND ended_at IS NULL",
         )
         .bind(format_ts(ended_at))
-        .bind(conversation_id)
         .bind(i64::from(duration_seconds))
         .bind(id.to_string())
         .bind(user.to_string())
@@ -219,15 +248,9 @@ mod tests {
             .unwrap();
         if let Some(s) = seconds {
             assert!(
-                repo.close(
-                    user,
-                    cid(n),
-                    at + time::Duration::seconds(s.into()),
-                    None,
-                    s
-                )
-                .await
-                .unwrap()
+                repo.close(user, cid(n), at + time::Duration::seconds(s.into()), s)
+                    .await
+                    .unwrap()
             );
         }
     }
@@ -241,27 +264,47 @@ mod tests {
         assert!(call.is_open());
 
         let end = T0 + time::Duration::seconds(90);
-        assert!(
-            repo.close(ALICE, cid(1), end, Some("conv_1"), 90)
-                .await
-                .unwrap()
-        );
+        assert!(repo.close(ALICE, cid(1), end, 90).await.unwrap());
         let stored = repo.get(ALICE, cid(1)).await.unwrap().unwrap();
         assert_eq!(stored.ended_at, Some(end));
-        assert_eq!(stored.conversation_id.as_deref(), Some("conv_1"));
         assert_eq!(stored.duration_seconds, Some(90));
         assert!(!stored.is_open());
     }
 
     #[tokio::test]
-    async fn closing_without_an_id_keeps_the_stored_one() {
+    async fn only_the_first_connection_of_an_open_call_is_recorded() {
         let repo = repo().await;
-        let mut call = Call::start(cid(1), ALICE, lesson(), T0);
-        call.conversation_id = Some("conv_start".to_owned());
-        repo.create(&call).await.unwrap();
-        assert!(repo.close(ALICE, cid(1), T0, None, 0).await.unwrap());
+        add(&repo, 1, ALICE, T0, None).await;
+        assert!(repo.mark_connected(ALICE, cid(1), T0, T0).await.unwrap());
+        let later = T0 + time::Duration::seconds(5);
+        assert!(!repo.mark_connected(ALICE, cid(1), later, T0).await.unwrap());
         let stored = repo.get(ALICE, cid(1)).await.unwrap().unwrap();
-        assert_eq!(stored.conversation_id.as_deref(), Some("conv_start"));
+        assert_eq!(stored.connected_at, Some(T0));
+
+        add(&repo, 2, ALICE, T0, Some(0)).await;
+        assert!(!repo.mark_connected(ALICE, cid(2), later, T0).await.unwrap());
+        for (user, id) in [(bob(), cid(1)), (ALICE, cid(9))] {
+            let err = repo.mark_connected(user, id, T0, T0).await.unwrap_err();
+            assert!(matches!(err, RepositoryError::NotFound), "{err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_started_before_the_limit_is_not_connected() {
+        let repo = repo().await;
+        add(&repo, 1, ALICE, T0, None).await;
+        let at = T0 + time::Duration::minutes(6);
+        let just_after = T0 + time::Duration::milliseconds(1);
+        assert!(
+            !repo
+                .mark_connected(ALICE, cid(1), at, just_after)
+                .await
+                .unwrap()
+        );
+        let stored = repo.get(ALICE, cid(1)).await.unwrap().unwrap();
+        assert_eq!(stored.connected_at, None);
+        // The limit itself is still in time.
+        assert!(repo.mark_connected(ALICE, cid(1), at, T0).await.unwrap());
     }
 
     #[tokio::test]
@@ -270,12 +313,7 @@ mod tests {
         add(&repo, 1, ALICE, T0, Some(120)).await;
         let before = repo.get(ALICE, cid(1)).await.unwrap();
         let later = T0 + time::Duration::hours(1);
-        assert!(
-            !repo
-                .close(ALICE, cid(1), later, Some("other"), 999)
-                .await
-                .unwrap()
-        );
+        assert!(!repo.close(ALICE, cid(1), later, 999).await.unwrap());
         assert_eq!(repo.get(ALICE, cid(1)).await.unwrap(), before);
         assert_eq!(repo.month_seconds(ALICE, T0).await.unwrap(), 120);
     }
@@ -286,7 +324,7 @@ mod tests {
         add(&repo, 1, ALICE, T0, None).await;
         assert_eq!(repo.get(bob(), cid(1)).await.unwrap(), None);
         for (user, id) in [(bob(), cid(1)), (ALICE, cid(9))] {
-            let err = repo.close(user, id, T0, None, 5).await.unwrap_err();
+            let err = repo.close(user, id, T0, 5).await.unwrap_err();
             assert!(matches!(err, RepositoryError::NotFound), "{err:?}");
         }
         assert!(repo.get(ALICE, cid(1)).await.unwrap().unwrap().is_open());

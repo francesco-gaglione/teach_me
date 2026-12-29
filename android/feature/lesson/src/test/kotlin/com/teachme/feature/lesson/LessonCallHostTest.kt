@@ -1,6 +1,7 @@
 package com.teachme.feature.lesson
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
@@ -13,6 +14,7 @@ import com.teachme.core.model.FollowUp
 import com.teachme.core.model.InMemoryTopicTabInbox
 import com.teachme.core.model.LessonStatus
 import com.teachme.core.model.LessonView
+import com.teachme.core.model.ReadAloudCoordinator
 import com.teachme.core.model.TutoringMode
 import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallPhase
@@ -24,6 +26,7 @@ import com.teachme.feature.lesson.call.VoiceConversation
 import com.teachme.feature.lesson.call.VoiceStatus
 import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.Outcome
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -36,10 +39,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
@@ -66,19 +69,18 @@ private class StubCalls : CallsApi {
 
     override suspend fun startCall(lessonId: String) =
         ApiResult.Success(
-            CallStart("call-1", "tok", JsonObject(emptyMap()), Instant.EPOCH, 1800, 0, 120, false),
+            CallStart("call-1", Instant.EPOCH, 1800, 0, 120, false),
         )
 
-    override suspend fun endCall(
-        callId: String,
-        conversationId: String?,
-    ) = ApiResult.Success(CallEnd(callId, 1, 1, 120, false))
+    override suspend fun endCall(callId: String) = ApiResult.Success(CallEnd(callId, 1, 1, 120, false))
 }
 
 private class RecordingPresence : CallPresence {
     val phases = mutableListOf<CallPhase>()
     var title: String? = null
     var end: (() -> Unit)? = null
+    var owner: Any? = null
+    var released: Any? = null
 
     override fun onPhase(
         owner: Any,
@@ -86,24 +88,31 @@ private class RecordingPresence : CallPresence {
         title: String?,
         onEnd: () -> Unit,
     ) {
+        this.owner = owner
         phases += phase
         this.title = title
         end = onEnd
     }
 
-    override fun release(owner: Any) = Unit
+    override fun release(owner: Any) {
+        released = owner
+    }
 }
 
-private class StubVoice : VoiceConversation {
+private class StubVoice(
+    private val readAloud: ReadAloudCoordinator,
+) : VoiceConversation {
+    /** Whether the call already held the audio when the connection was opened. */
+    var heldAtConnect: Boolean? = null
+
     override val status = MutableStateFlow(VoiceStatus.Idle)
-    override var conversationId: String? = null
     var tools: ClientToolHandler? = null
 
     override suspend fun connect(
-        token: String,
-        sessionConfig: JsonObject,
+        callId: String,
         tools: ClientToolHandler,
     ) {
+        heldAtConnect = readAloud.callActive.value
         this.tools = tools
         status.value = VoiceStatus.Connected
     }
@@ -119,7 +128,14 @@ private class StubVoice : VoiceConversation {
         messages += text
     }
 
+    val ended = mutableListOf<Boolean>()
+
+    /** When set, a goodbye is still playing until it completes. */
+    var goodbye: CompletableDeferred<Unit>? = null
+
     override suspend fun end(afterSpeech: Boolean) {
+        if (afterSpeech) goodbye?.await()
+        ended += afterSpeech
         status.value = VoiceStatus.Disconnected
     }
 
@@ -135,7 +151,8 @@ class LessonCallHostTest {
     private val backend = FakeLessons()
     private val queue = MemoryQueue()
     private val created = mutableListOf<LessonViewModel>()
-    private val voice = StubVoice()
+    private val readAloud = ReadAloudCoordinator()
+    private val voice = StubVoice(readAloud)
     private val calls = StubCalls()
 
     @Before
@@ -189,6 +206,7 @@ class LessonCallHostTest {
             callsApi = calls,
             voiceFactory = Optional.of(CallVoiceFactory { voice }),
             presence = presence,
+            readAloud = readAloud,
         ).also { created += it }
 
     private fun ready(vm: LessonViewModel) = vm.state.value as LessonUiState.Ready
@@ -202,6 +220,70 @@ class LessonCallHostTest {
         runCurrent()
         return vm
     }
+
+    @Test
+    fun `a call holds the audio from before it connects until it ends`() =
+        vmTest {
+            val vm = inCall()
+            assertEquals(true, voice.heldAtConnect)
+            assertEquals(true, readAloud.callActive.value)
+            vm.endCall()
+            runCurrent()
+            assertEquals(false, readAloud.callActive.value)
+            vm.startCall()
+            runCurrent()
+            assertEquals(true, readAloud.callActive.value)
+            ViewModelStore().apply { put("lesson", vm) }.clear()
+            runCurrent()
+            assertEquals(false, readAloud.callActive.value)
+        }
+
+    @Test
+    fun `the audio stays held while the goodbye is still playing`() =
+        vmTest {
+            val vm = inCall()
+            val goodbye = CompletableDeferred<Unit>()
+            voice.goodbye = goodbye
+            voice.tools!!.onClientTool("end_call", emptyMap())
+            runCurrent()
+            assertEquals(CallPhase.Ended, vm.callState.value.phase)
+            assertEquals(true, readAloud.callActive.value)
+            goodbye.complete(Unit)
+            runCurrent()
+            assertEquals(false, readAloud.callActive.value)
+        }
+
+    @Test
+    fun `leaving the lesson releases the notification of its own call`() =
+        vmTest {
+            val vm = inCall()
+            ViewModelStore().apply { put("lesson", vm) }.clear()
+            runCurrent()
+            assertSame(presence.owner, presence.released)
+        }
+
+    @Test
+    fun `calling again during the goodbye cuts it off`() =
+        vmTest {
+            val vm = inCall()
+            voice.tools!!.onClientTool("end_call", emptyMap())
+            runCurrent()
+            assertEquals(listOf(true), voice.ended)
+            vm.startCall()
+            runCurrent()
+            assertEquals(listOf(true, false), voice.ended)
+        }
+
+    @Test
+    fun `leaving the lesson during the goodbye cuts it off`() =
+        vmTest {
+            val vm = inCall()
+            voice.tools!!.onClientTool("end_call", emptyMap())
+            runCurrent()
+            ViewModelStore().apply { put("lesson", vm) }.clear()
+            runCurrent()
+            assertEquals(listOf(true, false), voice.ended)
+        }
 
     @Test
     fun `availability is loaded once when the lesson opens`() =

@@ -14,6 +14,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use domain::{Chunks, OneChunk, SpeechStream, join_text};
 use domain::{
     ContentLanguage, EngineInfo, Secret, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice,
 };
@@ -231,59 +232,10 @@ fn transport(e: &reqwest::Error) -> SpeechError {
     SpeechError::Unavailable(kind.to_owned())
 }
 
-#[async_trait]
-impl SpeechSynthesizer for ElevenLabsSynthesizer {
-    fn engine(&self) -> &EngineInfo {
-        &self.info
-    }
-
-    fn voices(&self) -> Arc<[Voice]> {
-        self.voices
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn default_voice(&self) -> String {
-        let voices = self.voices();
-        voices
-            .iter()
-            .find(|v| v.id == self.preferred_default)
-            .or_else(|| voices.first())
-            .map_or_else(String::new, |v| v.id.clone())
-    }
-
-    /// Voices with an id or label the adapter would not take (the remote id
-    /// ends up in a URL path) and repeated ids are dropped.
-    fn set_voices(&self, voices: Vec<Voice>) {
-        let mut seen = HashSet::new();
-        let kept: Arc<[Voice]> = voices
-            .into_iter()
-            .filter(|v| {
-                is_valid_voice_id(&v.id) && is_valid_label(&v.label) && seen.insert(v.id.clone())
-            })
-            .collect();
-        *self.voices.write().unwrap_or_else(PoisonError::into_inner) = kept;
-    }
-
-    fn remove_voice(&self, voice: &str) {
-        let mut guard = self.voices.write().unwrap_or_else(PoisonError::into_inner);
-        let kept: Arc<[Voice]> = guard.iter().filter(|v| v.id != voice).cloned().collect();
-        *guard = kept;
-    }
-
-    async fn is_up(&self) -> bool {
-        self.http
-            .get(&self.models_url)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success())
-    }
-
+impl ElevenLabsSynthesizer {
     // Only sizes are traced: the text must not reach a log.
     #[tracing::instrument(name = "tts.synthesize", skip_all, fields(tts.engine = ENGINE, tts.chars = text.chars().count()))]
-    async fn synthesize(
+    async fn speak(
         &self,
         text: &str,
         voice: &str,
@@ -363,6 +315,69 @@ impl SpeechSynthesizer for ElevenLabsSynthesizer {
             audio: encoded.audio,
             duration_ms: encoded.duration_ms,
         })
+    }
+}
+
+#[async_trait]
+impl SpeechSynthesizer for ElevenLabsSynthesizer {
+    fn engine(&self) -> &EngineInfo {
+        &self.info
+    }
+
+    fn voices(&self) -> Arc<[Voice]> {
+        self.voices
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn default_voice(&self) -> String {
+        let voices = self.voices();
+        voices
+            .iter()
+            .find(|v| v.id == self.preferred_default)
+            .or_else(|| voices.first())
+            .map_or_else(String::new, |v| v.id.clone())
+    }
+
+    /// Voices with an id or label the adapter would not take (the remote id
+    /// ends up in a URL path) and repeated ids are dropped.
+    fn set_voices(&self, voices: Vec<Voice>) {
+        let mut seen = HashSet::new();
+        let kept: Arc<[Voice]> = voices
+            .into_iter()
+            .filter(|v| {
+                is_valid_voice_id(&v.id) && is_valid_label(&v.label) && seen.insert(v.id.clone())
+            })
+            .collect();
+        *self.voices.write().unwrap_or_else(PoisonError::into_inner) = kept;
+    }
+
+    fn remove_voice(&self, voice: &str) {
+        let mut guard = self.voices.write().unwrap_or_else(PoisonError::into_inner);
+        let kept: Arc<[Voice]> = guard.iter().filter(|v| v.id != voice).cloned().collect();
+        *guard = kept;
+    }
+
+    async fn is_up(&self) -> bool {
+        self.http
+            .get(&self.models_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+
+    async fn synthesize_stream(
+        &self,
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError> {
+        let text = join_text(text).await;
+        Ok(OneChunk::boxed(Ok(self
+            .speak(&text, voice, language)
+            .await?)))
     }
 }
 

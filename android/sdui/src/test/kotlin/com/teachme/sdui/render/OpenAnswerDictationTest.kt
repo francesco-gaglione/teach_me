@@ -3,8 +3,10 @@ package com.teachme.sdui.render
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +17,7 @@ import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.model.DictationSelection
 import com.teachme.core.model.DictationState
 import com.teachme.core.ui.LocalDictation
+import com.teachme.core.ui.LocalDictationRefusal
 import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.model.LessonDocument
@@ -69,6 +72,7 @@ class OpenAnswerDictationTest {
     private fun show(
         host: FakeDictationHost?,
         initial: ExerciseState = ExerciseState(),
+        onRefusal: () -> Unit = {},
     ) {
         states.map["oa"] = initial
         rule.setContent {
@@ -77,6 +81,7 @@ class OpenAnswerDictationTest {
                 val env = SduiEnvironment(doc, NoHost, states, socratic = true)
                 CompositionLocalProvider(
                     LocalDictation provides host,
+                    LocalDictationRefusal provides onRefusal,
                     LocalSdui provides env,
                 ) { OpenAnswerBlock(block) }
             }
@@ -96,6 +101,20 @@ class OpenAnswerDictationTest {
     @Test fun `the microphone is shown when dictation is available`() {
         show(FakeDictationHost())
         assertEquals(1, mics())
+    }
+
+    @Test fun `during a call the microphone is disabled and a tap says why`() {
+        val host = FakeDictationHost().apply { callActive = true }
+        var refusals = 0
+        show(host, onRefusal = { refusals++ })
+        val mic = rule.onNodeWithContentDescription("Detta con la voce")
+        mic.assertIsNotEnabled()
+        mic.assert(hasStateDescription("Non disponibile durante la chiamata"))
+        mic.performClick()
+        assertEquals(1, refusals)
+        assertEquals(null, host.startedField)
+        rule.runOnIdle { host.callActive = false }
+        mic.assertIsEnabled()
     }
 
     @Test fun `Invia is disabled while recording and transcribing`() {

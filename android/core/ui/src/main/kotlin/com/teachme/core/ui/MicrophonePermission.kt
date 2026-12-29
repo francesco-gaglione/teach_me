@@ -20,7 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.teachme.core.designsystem.components.TeachConfirmDialog
+import com.teachme.core.model.CallProviders
 import com.teachme.core.model.ElevenLabsEngineId
+import com.teachme.core.model.LlmProvider
 import com.teachme.core.model.SttEngine
 
 /** What the microphone is asked for: the dialogs say so (dictation.md section 8, lesson-call.md section 10). */
@@ -41,6 +43,7 @@ class MicrophonePermission internal constructor(
     private val onRequested: () -> Unit,
     private val onIntroAccepted: () -> Unit,
     private val launch: () -> Unit,
+    private val purpose: MicPurpose = MicPurpose.Dictation,
 ) {
     internal var dialog by mutableStateOf(MicDialog.None)
         private set
@@ -64,7 +67,8 @@ class MicrophonePermission internal constructor(
         onGranted: () -> Unit,
         onDenied: () -> Unit = {},
     ) {
-        if (isGranted) {
+        // A call explains where the voice goes even when the microphone was already granted for dictation.
+        if (isGranted && (purpose != MicPurpose.Call || introSeen())) {
             onGranted()
             return
         }
@@ -94,7 +98,7 @@ class MicrophonePermission internal constructor(
     internal fun continueIntro() {
         onIntroAccepted()
         dialog = MicDialog.None
-        launchSystemDialog()
+        if (isGranted) onSystemResult(true) else launchSystemDialog()
     }
 
     internal fun allowAgain() {
@@ -135,7 +139,8 @@ class MicrophonePermission internal constructor(
  * Remembers a [MicrophonePermission] and draws its dialogs where it is called, so call it once per screen (or per
  * field host). [introSeen] says whether the first-use explanation was already accepted; [onIntroAccepted] stores it.
  * [permissionRequested] says whether the system dialog was ever launched ([onRequested] stores it): before that, a
- * missing permission is never "blocked for good". [purpose] picks the wording of the dialogs.
+ * missing permission is never "blocked for good". [purpose] picks the wording of the dialogs; [callProviders] names
+ * who receives the data in the first-call dialog.
  */
 @Composable
 fun rememberMicrophonePermission(
@@ -145,6 +150,7 @@ fun rememberMicrophonePermission(
     onIntroAccepted: () -> Unit,
     effectiveEngine: SttEngine? = null,
     purpose: MicPurpose = MicPurpose.Dictation,
+    callProviders: CallProviders = CallProviders(),
 ): MicrophonePermission {
     val context = LocalContext.current
     val currentIntroSeen by rememberUpdatedState(introSeen)
@@ -163,6 +169,7 @@ fun rememberMicrophonePermission(
                 onRequested = { currentOnRequested() },
                 onIntroAccepted = { currentAccepted() },
                 launch = { launcher.launch(Manifest.permission.RECORD_AUDIO) },
+                purpose = purpose,
             )
         }
     holder = permission
@@ -172,7 +179,7 @@ fun rememberMicrophonePermission(
             if (purpose == MicPurpose.Call) {
                 TeachConfirmDialog(
                     title = stringResource(R.string.mic_call_intro_title),
-                    body = stringResource(R.string.mic_call_intro_body),
+                    body = callIntroBody(callProviders),
                     confirmLabel = stringResource(R.string.mic_intro_continue),
                     dismissLabel = stringResource(R.string.mic_intro_not_now),
                     onConfirm = permission::continueIntro,
@@ -214,6 +221,28 @@ fun rememberMicrophonePermission(
     }
     return permission
 }
+
+/** Where the learner's voice and the lesson go during a call, naming the server's providers. */
+@Composable
+private fun callIntroBody(providers: CallProviders): String {
+    val stt = providers.stt
+    val llm =
+        when (providers.llm) {
+            LlmProvider.Anthropic -> "Anthropic"
+            LlmProvider.OpenRouter -> "OpenRouter"
+            LlmProvider.Unknown -> stringResource(R.string.mic_call_provider_llm)
+        }
+    val tts = providers.ttsEngineId?.let(::engineName) ?: stringResource(R.string.mic_call_provider_tts)
+    return if (stt != null && !stt.external) {
+        stringResource(R.string.mic_call_intro_body_local_stt, llm, tts)
+    } else {
+        val sttName = stt?.id?.let(::engineName) ?: stringResource(R.string.mic_call_provider_stt)
+        stringResource(R.string.mic_call_intro_body, sttName, llm, tts)
+    }
+}
+
+/** A proper name for a known engine; any other external id is shown as is. */
+private fun engineName(id: String): String = if (id == ElevenLabsEngineId) "ElevenLabs" else id
 
 /** The first-use dialog; the body changes when the audio leaves the home server (dictation.md section 8). */
 @Composable

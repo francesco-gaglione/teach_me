@@ -86,10 +86,10 @@ class DataStoreDictationPreferences(
         store.data.map { it[KEY_PERMISSION_REQUESTED] ?: false }.distinctUntilChanged()
 
     override val callIntroSeen: Flow<Boolean> =
-        store.data.map { it[KEY_CALL_INTRO_SEEN] ?: false }.distinctUntilChanged()
+        store.data.map { it[KEY_CALL_INTRO_SEEN_V2] ?: false }.distinctUntilChanged()
 
     override suspend fun setCallIntroSeen() {
-        store.edit { it[KEY_CALL_INTRO_SEEN] = true }
+        store.edit { it[KEY_CALL_INTRO_SEEN_V2] = true }
     }
 
     override suspend fun setEnabled(enabled: Boolean) {
@@ -121,7 +121,9 @@ class DataStoreDictationPreferences(
         val KEY_ENGINE = stringPreferencesKey("dictation_engine")
         val KEY_INTRO_SEEN = booleanPreferencesKey("dictation_intro_seen")
         val KEY_PERMISSION_REQUESTED = booleanPreferencesKey("dictation_permission_requested")
-        val KEY_CALL_INTRO_SEEN = booleanPreferencesKey("call_intro_seen")
+
+        // v2: the dialog now names who receives the data, so whoever accepted the old one sees it once again.
+        val KEY_CALL_INTRO_SEEN_V2 = booleanPreferencesKey("call_intro_seen_v2")
     }
 }
 
@@ -346,7 +348,7 @@ object DictationProvidesModule {
         recorder: AudioRecorder,
         repository: SttRepository,
         preferences: DictationPreferences,
-        readAloud: ReadAloudStopper,
+        readAloud: ReadAloudCoordinator,
     ): DictationController =
         DictationController(
             recorder,
@@ -355,5 +357,6 @@ object DictationProvidesModule {
             readAloud,
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             SystemClock::elapsedRealtime,
+            readAloud.callActive,
         )
 }

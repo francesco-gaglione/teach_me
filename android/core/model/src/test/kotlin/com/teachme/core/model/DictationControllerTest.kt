@@ -120,6 +120,7 @@ class DictationControllerTest {
     private val stt = FakeSttRepository()
     private val prefs = FakeDictationPrefs()
     private var readAloudStops = 0
+    private val callActive = MutableStateFlow(false)
 
     private fun TestScope.controller() =
         DictationController(
@@ -130,6 +131,7 @@ class DictationControllerTest {
             // Not backgroundScope: advanceUntilIdle does not run background tasks.
             CoroutineScope(StandardTestDispatcher(testScheduler)),
             { testScheduler.currentTime },
+            callActive,
         ).also { runCurrent() }
 
     private fun DictationController.startField(
@@ -155,6 +157,26 @@ class DictationControllerTest {
             c.acknowledgeInserted()
             assertEquals(DictationState.Idle, c.state.value)
             assertEquals(1, recorder.stops)
+        }
+
+    @Test
+    fun `a call ends a recording, keeps what was said and disables dictation until it is over`() =
+        runTest {
+            val c = controller()
+            c.startField()
+            advanceTimeBy(2_000)
+            callActive.value = true
+            advanceUntilIdle()
+            assertEquals(1, recorder.stops)
+            assertTrue(c.state.value is DictationState.Inserted)
+            c.acknowledgeInserted()
+            c.startField()
+            assertEquals(DictationState.Idle, c.state.value)
+            callActive.value = false
+            runCurrent()
+            c.startField()
+            assertTrue(c.state.value is DictationState.Recording)
+            c.cancel()
         }
 
     @Test

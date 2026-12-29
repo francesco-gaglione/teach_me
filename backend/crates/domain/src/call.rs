@@ -15,9 +15,9 @@ pub struct Call {
     pub started_at: OffsetDateTime,
     /// `None` while the call is open.
     pub ended_at: Option<OffsetDateTime>,
-    /// The `ElevenLabs` conversation id: stored at the start when the token
-    /// answer carries it, otherwise set when the app reports the end.
-    pub conversation_id: Option<String>,
+    /// When the call's connection opened, the start of its measured duration;
+    /// `None` until then.
+    pub connected_at: Option<OffsetDateTime>,
     /// Set together with `ended_at`.
     pub duration_seconds: Option<u32>,
 }
@@ -32,7 +32,7 @@ impl Call {
             lesson_id: Some(lesson_id),
             started_at: at,
             ended_at: None,
-            conversation_id: None,
+            connected_at: None,
             duration_seconds: None,
         }
     }

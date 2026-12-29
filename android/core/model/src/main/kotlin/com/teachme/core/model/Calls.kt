@@ -1,30 +1,19 @@
 package com.teachme.core.model
 
-import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
 /** `calls.md` section 3.2: the `code` of the 503 that says the call feature is not configured on the server. */
 const val CALL_UNAVAILABLE_CODE = "call_unavailable"
 
-/** The longest the conversation id the backend accepts (`calls.md` section 4.1). */
-const val CALL_CONVERSATION_ID_MAX_LENGTH = 128
-
 /** Answer of `POST /lessons/{id}/call` (`calls.md` section 3.1). */
 data class CallStart(
     val callId: String,
-    /** Opaque and short-lived: handed to the voice SDK as received, never parsed, stored or logged. */
-    val conversationToken: String,
-    /** Opaque: handed to the voice SDK as received; may be empty. */
-    val sessionConfig: JsonObject,
     val startedAt: Instant,
     val maxDurationSeconds: Int,
     val minutesUsedThisMonth: Int,
     val monthlyThresholdMinutes: Int,
     val overThreshold: Boolean,
-) {
-    // The generated one would print the token.
-    override fun toString(): String = "CallStart(callId=$callId, maxDurationSeconds=$maxDurationSeconds)"
-}
+)
 
 /** Answer of `POST /calls/{id}/end` (`calls.md` section 4.1). */
 data class CallEnd(
@@ -62,6 +51,15 @@ data class CallAvailability(
 /** `calls.md` section 2.1: `max_duration_seconds` is always 1800. */
 const val DEFAULT_CALL_MAX_DURATION_SECONDS = 1800
 
+/** Who receives what during a call, for the first-call dialog. Null or unknown when the app could not learn it. */
+data class CallProviders(
+    /** The server's default speech-to-text engine (`GET /stt`). */
+    val stt: SttEngine? = null,
+    val llm: LlmProvider = LlmProvider.Unknown,
+    /** The id of the remote text-to-speech engine (`GET /tts/voices`): a call is never spoken by the local one. */
+    val ttsEngineId: String? = null,
+)
+
 /** Endpoints of `docs/contracts/calls.md` sections 2 to 4. */
 interface CallsApi {
     /** `calls.md` section 2.1. Never fails because the feature is off: that is `available = false`. */
@@ -70,11 +68,8 @@ interface CallsApi {
     /** A 503 [CALL_UNAVAILABLE_CODE] comes back as [ApiFailure.Unexpected] with that `error.code`. */
     suspend fun startCall(lessonId: String): ApiResult<CallStart>
 
-    /** [conversationId] is null when the conversation never opened. Idempotent on the server. */
-    suspend fun endCall(
-        callId: String,
-        conversationId: String?,
-    ): ApiResult<CallEnd>
+    /** No body: the server measures the duration. Idempotent on the server. */
+    suspend fun endCall(callId: String): ApiResult<CallEnd>
 }
 
 /** True when this failure is the 503 `call_unavailable` (the app stops retrying on it). */

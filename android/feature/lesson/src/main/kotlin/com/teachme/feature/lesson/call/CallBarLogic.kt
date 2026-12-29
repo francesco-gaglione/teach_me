@@ -6,8 +6,8 @@ import java.util.Locale
 internal const val LEARNER_SPEAKING_THRESHOLD = 0.5f
 
 /**
- * Who is heard (`lesson-call.md` section 3.2). The teacher wins: barge-in switches to the learner as soon as the SDK
- * leaves the speaking mode. A muted mic never counts as the learner speaking.
+ * Who is heard (`lesson-call.md` section 3.2). The teacher wins: barge-in switches to the learner as soon as the
+ * conversation leaves the speaking mode. A muted mic never counts as the learner speaking.
  */
 internal fun callSpeakerOf(
     mode: VoiceMode,

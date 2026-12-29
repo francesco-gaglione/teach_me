@@ -11,7 +11,9 @@ use application::{AudioSettings, ExternalEngine};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use domain::TranscriptEvent;
 use domain::TtsUsage;
+use domain::{AudioStream, Chunks, OneChunk, SpeechStream, TranscriptStream, join_text};
 use domain::{Clock, IdGenerator};
 use domain::{ContentLanguage, EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
 use domain::{SpeechTranscriber, TranscribeError, Transcription};
@@ -33,6 +35,14 @@ struct Engine {
     probes: AtomicUsize,
 }
 
+impl Engine {
+    // Same shape as the fakes that keep state and can fail.
+    #[allow(clippy::unused_self)]
+    fn speak(&self, _: &str, _: &str, _: ContentLanguage) -> Result<SynthesizedClip, SpeechError> {
+        Err(SpeechError::Unavailable("test".into()))
+    }
+}
+
 #[async_trait]
 impl SpeechSynthesizer for Engine {
     fn engine(&self) -> &EngineInfo {
@@ -48,13 +58,14 @@ impl SpeechSynthesizer for Engine {
         self.probes.fetch_add(1, Ordering::SeqCst);
         self.up
     }
-    async fn synthesize(
+    async fn synthesize_stream(
         &self,
-        _: &str,
-        _: &str,
-        _: ContentLanguage,
-    ) -> Result<SynthesizedClip, SpeechError> {
-        Err(SpeechError::Unavailable("test".into()))
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError> {
+        let text = join_text(text).await;
+        Ok(OneChunk::boxed(Ok(self.speak(&text, voice, language)?)))
     }
 }
 
@@ -359,18 +370,29 @@ struct Dictation {
     probes: AtomicUsize,
 }
 
+impl Dictation {
+    // Same shape as the fakes that keep state and can fail.
+    #[allow(clippy::unused_self)]
+    fn hear(&self, _: &[u8], _: Option<&str>) -> Result<Transcription, TranscribeError> {
+        Err(TranscribeError::Unavailable("test".into()))
+    }
+}
+
 #[async_trait]
 impl SpeechTranscriber for Dictation {
     async fn is_up(&self) -> bool {
         self.probes.fetch_add(1, Ordering::SeqCst);
         self.up
     }
-    async fn transcribe(
+    async fn transcribe_stream(
         &self,
-        _: &[u8],
-        _: Option<&str>,
-    ) -> Result<Transcription, TranscribeError> {
-        Err(TranscribeError::Unavailable("test".into()))
+        audio: AudioStream,
+        language: Option<&str>,
+    ) -> Result<TranscriptStream, TranscribeError> {
+        let wav = audio.into_wav().await;
+        Ok(OneChunk::boxed(Ok(TranscriptEvent::Final(
+            self.hear(&wav, language)?,
+        ))))
     }
 }
 

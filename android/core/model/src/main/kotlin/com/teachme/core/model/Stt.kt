@@ -4,8 +4,10 @@ package com.teachme.core.model
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.time.Duration.Companion.seconds
 
 /** Limits and timings of dictation (docs/design/components/dictation.md section 12). */
@@ -214,9 +216,32 @@ fun interface ReadAloudStopper {
     fun stopReadAloud()
 }
 
-/** Meeting point between dictation (calls [stopReadAloud]) and the lesson audio (collects [stopRequests]). */
+/**
+ * Meeting point between dictation (calls [stopReadAloud]), the lesson audio (collects [stopRequests]) and the voice
+ * call, which holds the audio while it runs ([callActive]): nothing is read aloud and dictation is disabled.
+ */
 class ReadAloudCoordinator : ReadAloudStopper {
     private val requests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val holders = mutableSetOf<Any>()
+    private val call = MutableStateFlow(false)
+
+    /** True while at least one call holds the audio. */
+    val callActive: StateFlow<Boolean> = call.asStateFlow()
+
+    /** A call of [owner] starts: stops the read-aloud at once. Safe to repeat. */
+    @Synchronized
+    fun holdForCall(owner: Any) {
+        if (!holders.add(owner)) return
+        call.value = true
+        stopReadAloud()
+    }
+
+    /** The call of [owner] is over. No-op when it holds nothing. */
+    @Synchronized
+    fun releaseFromCall(owner: Any) {
+        holders.remove(owner)
+        call.value = holders.isNotEmpty()
+    }
 
     /** Emits once per request; the lesson screens that play clips stop them. */
     val stopRequests: SharedFlow<Unit> = requests

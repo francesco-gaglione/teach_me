@@ -13,6 +13,7 @@ internal class FakeDictationHost(
 ) : DictationHost {
     override var state: DictationState by mutableStateOf(DictationState.Idle)
     override var micAvailable: Boolean by mutableStateOf(available)
+    override var callActive: Boolean by mutableStateOf(false)
     var startedField: String? = null
     var startSelection: (() -> DictationSelection)? = null
     var stopped = 0

@@ -1,96 +1,115 @@
-//! `POST /calls/{id}/end` (contract `calls.md` §4).
+//! Voice call endpoints: start, end, availability and the stale-call pass.
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use api::app::{Limits, build_router};
-use application::CallService;
-use async_trait::async_trait;
+use api::state::AppOptions;
+use application::{CallService, ClipCache, ExternalEngine};
 use axum::http::StatusCode;
 use common::TOKEN;
 use common::harness::{Harness, T0};
 use domain::{
-    Call, CallConversationError, CallConversations, CallId, CallRepository, CallTokenError,
-    CallTokens, ConversationDuration, IssuedToken, LessonId, UserId,
+    AudioStream, Call, CallId, CallRepository, LessonId, LlmUsageRepository, SpeechTranscriber,
+    TranscribeError, TranscriptStream, TtsUsage, UserId,
 };
 use infrastructure::{
-    SqliteCallRepository, SqliteLessonRepository, SqliteTopicRepository, UuidV7Generator,
+    ElevenLabsSynthesizer, ElevenLabsTtsConfig, FsClipStore, Qwen3TtsConfig, Qwen3TtsSynthesizer,
+    Secret, SqliteCallRepository, SqliteClipRepository, SqliteLessonRepository,
+    SqliteLlmUsageRepository, SqliteTopicRepository, SqliteTtsUsage, UuidV7Generator, parse_voices,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// The bookkeeping tests open no connection, so nothing is ever transcribed.
+struct Unheard;
+
+#[async_trait::async_trait]
+impl SpeechTranscriber for Unheard {
+    async fn transcribe_stream(
+        &self,
+        _audio: AudioStream,
+        _language: Option<&str>,
+    ) -> Result<TranscriptStream, TranscribeError> {
+        Err(TranscribeError::Unavailable("unused".into()))
+    }
+}
+
 const LESSON: &str = "01933b4e-0000-7000-8000-00000000a001";
 const CALL: &str = "01933b4e-0000-7000-8000-00000000c001";
 const AT: &str = "2026-11-08T14:00:00.000Z";
+/// The harness clock's month, and the TTS character cap of the tests.
+const MONTH: &str = "2026-11";
+const CAP: u64 = 100;
 
-struct Conversations {
-    answer: Result<ConversationDuration, String>,
-    asked: Mutex<Vec<String>>,
+/// The read-aloud cache with a capped remote engine; neither engine is ever
+/// asked to speak.
+fn speech(h: &Harness) -> Arc<ClipCache> {
+    let local = Qwen3TtsSynthesizer::new(Qwen3TtsConfig::new(
+        "http://127.0.0.1:9".to_owned(),
+        parse_voices("vivian:Vivian"),
+        "vivian".to_owned(),
+    ))
+    .unwrap();
+    let remote = ElevenLabsSynthesizer::new(ElevenLabsTtsConfig::new(
+        Secret::new("xi-key").unwrap(),
+        Vec::new(),
+        "",
+    ))
+    .unwrap();
+    let store = FsClipStore::new(std::env::temp_dir().join("teach_me_calls_unused"));
+    Arc::new(
+        ClipCache::new(
+            Arc::new(local),
+            Arc::new(SqliteClipRepository::new(h.pool.clone())),
+            Arc::new(store),
+            h.state.clock.clone(),
+            Arc::new(UuidV7Generator),
+        )
+        .with_external(
+            ExternalEngine {
+                synthesizer: Arc::new(remote),
+                usage: Arc::new(SqliteTtsUsage::new(h.pool.clone())),
+                monthly_chars: CAP,
+            },
+            true,
+        ),
+    )
 }
 
-#[async_trait]
-impl CallConversations for Conversations {
-    async fn duration(&self, id: &str) -> Result<ConversationDuration, CallConversationError> {
-        self.asked.lock().unwrap().push(id.to_owned());
-        self.answer.clone().map_err(CallConversationError::Failed)
-    }
+async fn use_chars(h: &Harness, chars: u64) {
+    SqliteTtsUsage::new(h.pool.clone())
+        .add_chars(MONTH, chars)
+        .await
+        .unwrap();
 }
 
-struct Tokens {
-    answer: Result<IssuedToken, String>,
-    asked: Mutex<usize>,
+/// A harness with the call feature on and a call of the owner, started 20
+/// minutes before the harness clock and not yet connected.
+async fn setup() -> Harness {
+    setup_with_options(AppOptions::default()).await
 }
 
-#[async_trait]
-impl CallTokens for Tokens {
-    async fn issue(&self) -> Result<IssuedToken, CallTokenError> {
-        *self.asked.lock().unwrap() += 1;
-        self.answer.clone().map_err(CallTokenError::Failed)
-    }
-}
-
-fn issued() -> IssuedToken {
-    IssuedToken {
-        token: "tok_secret".to_owned(),
-        conversation_id: Some("conv_new".to_owned()),
-    }
-}
-
-/// A harness with the call feature on, a call of the owner open since 20
-/// minutes before the harness clock, and the fake service.
-async fn setup(answer: Result<ConversationDuration, String>) -> (Harness, Arc<Conversations>) {
-    let (h, fake, _) = setup_with(answer, Ok(issued())).await;
-    (h, fake)
-}
-
-async fn setup_with(
-    answer: Result<ConversationDuration, String>,
-    token: Result<IssuedToken, String>,
-) -> (Harness, Arc<Conversations>, Arc<Tokens>) {
-    let mut h = Harness::new(vec![]).await;
-    let fake = Arc::new(Conversations {
-        answer,
-        asked: Mutex::new(Vec::new()),
-    });
-    let tokens = Arc::new(Tokens {
-        answer: token,
-        asked: Mutex::new(0),
-    });
+async fn setup_with_options(options: AppOptions) -> Harness {
+    let mut h = Harness::with_options(vec![], options).await;
     let service = CallService::new(
         Arc::new(SqliteCallRepository::new(h.pool.clone())),
-        fake.clone(),
         Arc::new(SqliteLessonRepository::new(h.pool.clone())),
         Arc::new(SqliteTopicRepository::new(h.pool.clone())),
-        tokens.clone(),
+        h.state.keys.clone(),
+        speech(&h),
         Arc::new(UuidV7Generator),
         h.state.clock.clone(),
         120,
     );
-    h.state = h.state.clone().with_voice_calls(Arc::new(service));
+    h.state = h
+        .state
+        .clone()
+        .with_voice_calls(Arc::new(service), Arc::new(Unheard), speech(&h));
     h.router = build_router(h.state.clone(), Limits::default());
     seed_call(&h).await;
-    (h, fake, tokens)
+    h
 }
 
 async fn seed_call(h: &Harness) {
@@ -119,88 +138,89 @@ fn end_path(id: &str) -> String {
     format!("/api/v1/calls/{id}/end")
 }
 
+fn call_id() -> CallId {
+    CallId::new(Uuid::parse_str(CALL).unwrap())
+}
+
+/// When the seeded call started.
+fn started() -> time::OffsetDateTime {
+    T0 - time::Duration::minutes(20)
+}
+
+/// Opens the connection of the seeded call as soon as it started.
+async fn connect_call(h: &Harness) {
+    h.set_time(started());
+    h.state
+        .calls
+        .as_ref()
+        .unwrap()
+        .mark_connected(UserId::OWNER, call_id())
+        .await
+        .unwrap();
+}
+
+/// The owner's end request, with no body.
+async fn end_call(h: &Harness, path: &str) -> common::harness::Res {
+    h.request(Some(TOKEN), axum::http::Method::POST, path, None)
+        .await
+}
+
 #[tokio::test]
-async fn ending_a_call_stores_the_duration_of_the_service() {
-    let (h, fake) = setup(Ok(ConversationDuration::Ended(734))).await;
-    let res = h
-        .post(&end_path(CALL), json!({"conversation_id": "conv_abc123"}))
-        .await;
+async fn ending_a_connected_call_stores_the_measured_duration() {
+    let h = setup().await;
+    connect_call(&h).await;
+    h.set_time(started() + time::Duration::minutes(10));
+    let res = end_call(&h, &end_path(CALL)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body,
         json!({
             "call_id": CALL,
-            "duration_seconds": 734,
-            "minutes_used_this_month": 13,
+            "duration_seconds": 600,
+            "minutes_used_this_month": 10,
             "monthly_threshold_minutes": 120,
             "over_threshold": false
         })
     );
-    assert_eq!(*fake.asked.lock().unwrap(), vec!["conv_abc123".to_owned()]);
 }
 
 #[tokio::test]
-async fn a_null_conversation_id_closes_the_call_with_the_wall_clock() {
-    let (h, fake) = setup(Ok(ConversationDuration::Ended(5))).await;
-    let res = h
-        .post(&end_path(CALL), json!({"conversation_id": null}))
-        .await;
-    assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(res.body["duration_seconds"], 1200);
-    assert!(fake.asked.lock().unwrap().is_empty());
+async fn ending_a_call_that_never_connected_stores_zero() {
+    let h = setup().await;
+    let res = end_call(&h, &end_path(CALL)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["duration_seconds"], 0);
+    assert_eq!(res.body["minutes_used_this_month"], 0);
 }
 
 #[tokio::test]
-async fn a_failing_service_still_answers_200() {
-    let (h, _) = setup(Err("down".to_owned())).await;
-    let res = h
-        .post(&end_path(CALL), json!({"conversation_id": "c"}))
-        .await;
-    assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(res.body["duration_seconds"], 1200);
-}
-
-#[tokio::test]
-async fn a_repeated_end_answers_the_same_and_asks_nobody() {
-    let (h, fake) = setup(Ok(ConversationDuration::Ended(734))).await;
-    let first = h
-        .post(&end_path(CALL), json!({"conversation_id": "a"}))
-        .await;
-    let second = h
-        .post(&end_path(CALL), json!({"conversation_id": "b"}))
-        .await;
+async fn a_repeated_end_answers_the_same() {
+    let h = setup().await;
+    connect_call(&h).await;
+    h.set_time(started() + time::Duration::minutes(10));
+    let first = end_call(&h, &end_path(CALL)).await;
+    h.set_time(started() + time::Duration::minutes(20));
+    let second = end_call(&h, &end_path(CALL)).await;
     assert_eq!(second.status, StatusCode::OK);
     assert_eq!(first.body, second.body);
-    assert_eq!(fake.asked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn a_call_of_another_user_or_a_missing_one_is_404() {
-    let (h, _) = setup(Ok(ConversationDuration::Ended(1))).await;
+    let h = setup().await;
     let bea = h.user("bea", false).await;
-    let body = Some(json!({"conversation_id": null}));
     let theirs = h
-        .request(
-            Some(&bea),
-            axum::http::Method::POST,
-            &end_path(CALL),
-            body.clone(),
-        )
+        .request(Some(&bea), axum::http::Method::POST, &end_path(CALL), None)
         .await;
     assert_eq!(theirs.status, StatusCode::NOT_FOUND);
     assert_eq!(theirs.body["error"]["code"], "not_found");
-    let missing = h
-        .post(
-            &end_path("01933b4e-0000-7000-8000-00000000c999"),
-            json!({"conversation_id": null}),
-        )
-        .await;
+    let missing = end_call(&h, &end_path("01933b4e-0000-7000-8000-00000000c999")).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn availability_reports_the_month_of_the_current_user_only() {
-    let (h, _) = setup(Ok(ConversationDuration::Ended(734))).await;
+    let h = setup().await;
     let before = h.get("/api/v1/calls/availability").await;
     assert_eq!(before.status, StatusCode::OK, "{}", before.body);
     assert_eq!(
@@ -213,8 +233,9 @@ async fn availability_reports_the_month_of_the_current_user_only() {
             "max_duration_seconds": 1800,
         })
     );
-    h.post(&end_path(CALL), json!({"conversation_id": "conv_abc123"}))
-        .await;
+    connect_call(&h).await;
+    h.set_time(started() + time::Duration::minutes(13));
+    end_call(&h, &end_path(CALL)).await;
     let after = h.get("/api/v1/calls/availability").await;
     assert_eq!(after.body["minutes_used_this_month"], 13);
     let other = h.user("other", false).await;
@@ -230,42 +251,9 @@ async fn availability_reports_the_month_of_the_current_user_only() {
 }
 
 #[tokio::test]
-async fn a_bad_conversation_id_is_422() {
-    let (h, fake) = setup(Ok(ConversationDuration::Ended(1))).await;
-    let long = "x".repeat(129);
-    let wide = "é".repeat(128);
-    let too_wide = "é".repeat(129);
-    let bad: Vec<Value> = vec![
-        json!({}),
-        json!({"conversation_id": ""}),
-        json!({"conversation_id": long}),
-        json!({"conversation_id": too_wide}),
-        json!({"conversation_id": 5}),
-        json!([]),
-    ];
-    for body in bad {
-        let res = h.post(&end_path(CALL), body.clone()).await;
-        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        assert_eq!(res.body["error"]["code"], "validation_failed");
-        assert_eq!(
-            res.body["error"]["details"],
-            json!([{"field": "conversation_id", "issue": "invalid"}])
-        );
-    }
-    assert!(fake.asked.lock().unwrap().is_empty());
-    // 128 characters count, even when they take more bytes.
-    let ok = h
-        .post(&end_path(CALL), json!({"conversation_id": wide}))
-        .await;
-    assert_eq!(ok.status, StatusCode::OK);
-}
-
-#[tokio::test]
 async fn a_bad_id_is_400() {
-    let (h, _) = setup(Ok(ConversationDuration::Ended(1))).await;
-    let res = h
-        .post(&end_path("nope"), json!({"conversation_id": null}))
-        .await;
+    let h = setup().await;
+    let res = end_call(&h, &end_path("nope")).await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
     assert_eq!(res.body["error"]["code"], "invalid_id");
 }
@@ -273,20 +261,17 @@ async fn a_bad_id_is_400() {
 #[tokio::test]
 async fn without_the_feature_it_is_503_before_anything_else() {
     let h = Harness::new(vec![]).await;
-    for (path, body) in [
-        (end_path(CALL), json!({"conversation_id": null})),
-        (end_path("nope"), json!({})),
-    ] {
-        let res = h.post(&path, body).await;
+    for path in [end_path(CALL), end_path("nope")] {
+        let res = end_call(&h, &path).await;
         assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(res.body["error"]["code"], "call_unavailable");
     }
 }
 
 #[tokio::test]
-async fn one_pass_of_the_closer_closes_a_stale_call_once() {
+async fn one_pass_of_the_closer_closes_a_never_connected_stale_call_with_zero() {
     // The seeded call is 20 minutes old: not stale yet.
-    let (h, fake) = setup(Ok(ConversationDuration::Ended(1))).await;
+    let h = setup().await;
     let closer = api::call_closer::CallCloser::new(h.state.calls.clone().unwrap());
     assert_eq!(closer.close_once().await, 0);
 
@@ -294,15 +279,12 @@ async fn one_pass_of_the_closer_closes_a_stale_call_once() {
     assert_eq!(closer.close_once().await, 1);
     assert_eq!(closer.close_once().await, 0);
 
-    let id = CallId::new(Uuid::parse_str(CALL).unwrap());
     let call = SqliteCallRepository::new(h.pool.clone())
-        .get(UserId::OWNER, id)
+        .get(UserId::OWNER, call_id())
         .await
         .unwrap()
         .unwrap();
-    // No conversation id was stored at the start: the limit, and no request.
-    assert_eq!(call.duration_seconds, Some(1800));
-    assert!(fake.asked.lock().unwrap().is_empty());
+    assert_eq!(call.duration_seconds, Some(0));
 }
 
 fn start_path(id: &str) -> String {
@@ -318,8 +300,8 @@ async fn open_calls(h: &Harness) -> usize {
 }
 
 #[tokio::test]
-async fn starting_a_call_answers_the_contract_with_no_body_and_with_an_empty_object() {
-    let (h, _, tokens) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+async fn starting_a_call_answers_with_no_provider_token_or_configuration() {
+    let h = setup().await;
     for body in [None, Some(json!({}))] {
         let res = h
             .request(
@@ -330,34 +312,57 @@ async fn starting_a_call_answers_the_contract_with_no_body_and_with_an_empty_obj
             )
             .await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-        let b = &res.body;
-        assert!(Uuid::parse_str(b["call_id"].as_str().unwrap()).is_ok());
-        assert_eq!(b["conversation_token"], "tok_secret");
-        assert_eq!(b["started_at"], "2026-11-08T14:36:01.129Z");
-        assert_eq!(b["max_duration_seconds"], 1800);
-        // The seeded call is still open: it counts 0.
-        assert_eq!(b["minutes_used_this_month"], 0);
-        assert_eq!(b["monthly_threshold_minutes"], 120);
-        assert_eq!(b["over_threshold"], false);
-        let agent = &b["session_config"]["conversation_config_override"]["agent"];
-        assert_eq!(agent["language"], "it");
-        assert!(
-            agent["prompt"]["prompt"]
-                .as_str()
-                .is_some_and(|p| !p.is_empty())
+        let call_id = res.body["call_id"].as_str().unwrap().to_owned();
+        assert!(Uuid::parse_str(&call_id).is_ok());
+        assert_eq!(
+            res.body,
+            json!({
+                "call_id": call_id,
+                "started_at": "2026-11-08T14:36:01.129Z",
+                "max_duration_seconds": 1800,
+                // The seeded call is still open: it counts 0.
+                "minutes_used_this_month": 0,
+                "monthly_threshold_minutes": 120,
+                "over_threshold": false
+            })
         );
     }
-    assert_eq!(*tokens.asked.lock().unwrap(), 2);
     // The seeded call and the two new ones, all open.
     assert_eq!(open_calls(&h).await, 3);
 }
 
 #[tokio::test]
-async fn a_call_that_failed_to_get_a_token_is_502_and_stores_nothing() {
-    let (h, _, _) = setup_with(Ok(ConversationDuration::Ended(0)), Err("down".to_owned())).await;
+async fn starting_without_an_llm_key_is_409_and_stores_nothing() {
+    let h = setup().await;
+    let removed = h
+        .request(
+            Some(TOKEN),
+            axum::http::Method::DELETE,
+            "/api/v1/me/llm-key",
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
     let res = h.post(&start_path(LESSON), json!({})).await;
-    assert_eq!(res.status, StatusCode::BAD_GATEWAY);
-    assert_eq!(res.body["error"]["code"], "upstream_failed");
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"]["code"], "llm_key_missing");
+    assert_eq!(open_calls(&h).await, 1);
+}
+
+#[tokio::test]
+async fn starting_with_a_spent_llm_budget_is_429_and_stores_nothing() {
+    let options = AppOptions {
+        daily_llm_tokens: 100,
+        ..AppOptions::default()
+    };
+    let h = setup_with_options(options).await;
+    SqliteLlmUsageRepository::new(h.pool.clone())
+        .add_tokens(UserId::OWNER, T0.date(), 100)
+        .await
+        .unwrap();
+    let res = h.post(&start_path(LESSON), json!({})).await;
+    assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
+    assert_eq!(res.body["error"]["code"], "llm_budget_exceeded");
     assert_eq!(open_calls(&h).await, 1);
 }
 
@@ -370,8 +375,8 @@ async fn starting_is_503_when_the_feature_is_off() {
 }
 
 #[tokio::test]
-async fn the_lesson_of_another_user_or_a_missing_one_is_404_and_asks_no_token() {
-    let (h, _, tokens) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+async fn the_lesson_of_another_user_or_a_missing_one_is_404_and_stores_nothing() {
+    let h = setup().await;
     let bea = h.user("bea", false).await;
     let theirs = h
         .request(
@@ -390,13 +395,52 @@ async fn the_lesson_of_another_user_or_a_missing_one_is_404_and_asks_no_token() 
         )
         .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    assert_eq!(*tokens.asked.lock().unwrap(), 0);
+    assert_eq!(open_calls(&h).await, 1);
 }
 
 #[tokio::test]
 async fn starting_with_a_bad_id_is_400() {
-    let (h, _, _) = setup_with(Ok(ConversationDuration::Ended(0)), Ok(issued())).await;
+    let h = setup().await;
     let res = h.post(&start_path("nope"), json!({})).await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
     assert_eq!(res.body["error"]["code"], "invalid_id");
+}
+
+#[tokio::test]
+async fn availability_is_false_when_the_feature_is_off() {
+    let h = Harness::new(vec![]).await;
+    let res = h.get("/api/v1/calls/availability").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, unavailable());
+}
+
+#[tokio::test]
+async fn a_reached_tts_cap_offers_no_call_but_still_ends_one() {
+    let h = setup().await;
+    use_chars(&h, CAP - 1).await;
+    let below = h.get("/api/v1/calls/availability").await;
+    assert_eq!(below.body["available"], true, "{}", below.body);
+
+    use_chars(&h, 1).await;
+    let res = h.get("/api/v1/calls/availability").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, unavailable());
+    let start = h.post(&start_path(LESSON), json!({})).await;
+    assert_eq!(start.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(start.body["error"]["code"], "call_unavailable");
+    assert_eq!(open_calls(&h).await, 1);
+
+    // The call opened before the cap was reached is closed as usual.
+    let end = end_call(&h, &end_path(CALL)).await;
+    assert_eq!(end.status, StatusCode::OK, "{}", end.body);
+}
+
+fn unavailable() -> Value {
+    json!({
+        "available": false,
+        "minutes_used_this_month": null,
+        "monthly_threshold_minutes": null,
+        "over_threshold": false,
+        "max_duration_seconds": 1800,
+    })
 }

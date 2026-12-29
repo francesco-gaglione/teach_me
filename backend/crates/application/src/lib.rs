@@ -8,6 +8,9 @@ pub mod audio_queue;
 pub mod audio_service;
 pub mod budget;
 pub mod call_lesson;
+mod call_live;
+pub mod call_prompts;
+pub mod call_session;
 pub mod calls;
 pub mod chat;
 pub mod completion;
@@ -136,6 +139,12 @@ pub use audio_service::{
     VoiceList,
 };
 pub use budget::LlmBudget;
+pub use call_live::{CallCloseCause, CallClosed};
+pub use call_prompts::{CallPrompt, CallPrompts};
+pub use call_session::{
+    CallClosure, CallEndReason, CallInput, CallOutput, CallPorts, CallSession, CallSessionError,
+    CallSetup, CallState, MAX_UTTERANCE_BYTES,
+};
 pub use calls::{CallAvailability, CallEnded, CallService, CallStarted, MAX_CALL_SECONDS};
 pub use chat::{ChatService, ChatSettings, MessagePage, SentTurn};
 pub use completion::RunLessonCompletion;

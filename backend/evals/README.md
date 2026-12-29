@@ -1008,11 +1008,13 @@ Open: the runner role `skills` must build the request with the real Assembler (v
 
 ## Teacher (`teacher/`)
 
-Suite `teacher/calls.cases.json` (prompt `backend/prompts/teacher`, `teacher-v1`, then `teacher-v2`, `teacher-v3`), written for issue #113. 24 multi-turn cases: opening, order of blocks, spoken check, exercise hand-off, the four `[exercise_result]` outcomes (two with solution-hinting feedback, one with the learner begging for the answer), every tool result of `calls.md` §5 (including `unknown_block` on both tools), every guard message of §6.2 with its `end_call` reason, end of lesson, learner asks to stop, an Italian lesson and a language-following case. Fixtures: `lesson.en.txt`, `lesson.it.txt` (a short lesson in the `call_lesson_text` format, inline text is rendered into `{{lesson_text}}`).
+Suite `teacher/calls.cases.json` (prompt `backend/prompts/teacher`, now `teacher-v11`; openspec change `build-turn-based-voice-call`). 27 multi-turn cases: opening, order of blocks, spoken check, exercise hand-off, a learner who speaks during the pause, the four `[exercise_result]` outcomes (two with solution-hinting feedback, one with the learner begging for the answer), every tool result (including `unknown_block` on both tools), every guard message with its `end_call` reason, end of lesson, learner asks to stop, unintelligible speech, an Italian lesson and language-following cases. Fixtures: `lesson.en.txt`, `lesson.it.txt` (a short lesson in the `call_lesson_text` format, inline text is rendered into `{{lesson_text}}`).
 
-**Fidelity gap.** No backend use case runs this loop: the call lives in ElevenLabs Agents (ADR 0026). The eval drives the LLM port directly with the per-session prompt (`system.md` + rendered `context.md`) and the tools of `tools.json`, and simulates the agent: scripted learner turns, scripted app messages and scripted tool results. It does not see audio, latency, barge-in, how the platform delivers a user text message after an immediate tool result (open point of `calls.md` §8, prototype #109), nor how the platform turns a first message into the opening turn. The eval runs on the model configured for the Tutor, not on the Claude model of the ElevenLabs agent, so results transfer only approximately. It checks what the prompt controls: which tool is called with which argument, what is said, what is never said.
+**Fidelity gap.** The call is run by the backend's call session, but the eval does not use it: it drives the LLM port directly with the per-session prompt (`system.md` + rendered `context.md`) and the tools of `tools.json`, with scripted learner turns, app messages and tool results. It does not see audio, transcription errors (beyond what a case writes), latency, sentence splitting or synthesis. It runs on the model configured for the Tutor, the same role the call uses. It checks what the prompt controls: which tool is called with which argument, what is said, what is never said. Latency has one proxy: every step's text must start with a sentence of at most 60 characters.
 
-**The round after the pause.** After `start_exercise` returns `paused, waiting` the step ends: the runner does not ask the model again, and the next step (usually the `[exercise_result]`) continues the conversation. Asking again forces a completion that should be empty, and the model fills it (a second `start_exercise`, an invented tool, `end_call(silence)`: `teacher-v1` to `teacher-v5`). Whether ElevenLabs asks the model again after a client tool result decides whether production has the same forced turn; the dedicated case `after_pause_silent` (step key `"after_pause": true`) plays that round and expects no text and no tool call, so the risk stays visible as one case. History turns put the spoken text before the tool calls in one assistant message, as the model produces them, and an empty reply adds no message. The judge sees each tool call with the app's answer.
+**The round after the pause.** After `start_exercise` returns `paused, waiting` the step ends: the runner does not ask the model again, and the next step (usually the `[exercise_result]`) continues the conversation. The backend session does the same. History turns put the spoken text before the tool calls in one assistant message, as the model produces them, and an empty reply adds no message. The judge sees each tool call with the app's answer.
+
+**Silent exercise start.** Like the backend session, the runner refuses a `start_exercise` made with no reply text since the step's input: its result is the session's `SPEAK_FIRST` string, starting with `error: speak_first` and telling the model to speak first (after a wrong or partial result: the idea that went wrong) (`is_error`), it does not pause and the model gets another round. Text with no letter nor digit does not count as said. The refused call never reaches the app, so `expect.tools` and the judge do not see it; the step extras and the run metrics count it as `speak_first`. Text checks apply to everything said in the step. Note that the checked text of a step is all the text of its rounds, including what was said before a tool answered.
 
 ### Case format
 
@@ -1021,8 +1023,8 @@ Suite level: `suite`, `description`, and `defaults`: `runs_per_case`, `content_l
 Case: `id`, `description`, optional `history`, `steps[]`.
 
 - `history` (new): messages already in the conversation, strictly alternating, starting with `user` and **ending with `assistant`**: `{"role":"user","text":"..."}` and `{"role":"assistant","text":"...","tool_calls":[{"name":"show_block","input":{"block_id":"h_intro"},"result":"ok"}]}`. The runner converts `tool_calls` into `tool_use` blocks with synthetic ids followed by the matching `tool_result` blocks with the given `result` string, then the assistant text. This lets a case start mid-lesson without paying for the turns before it. User text of the app is just a user message (`[exercise_result] ...`).
-- `steps[]`, in order. A step is one user turn: `{"learner": "..."}` (spoken text) or `{"app": "..."}` (an app message with its tag); both are sent as a plain user text message, the key only documents who writes it. The runner then loops: the model answers, each tool call gets a result, the loop goes on until a turn with no tool call, or an `end_call` call (its result is `ok` and the step ends; max 5 rounds). `expect` is checked on the whole step (all text and all tool calls of the step, in order).
-- Tool results (new), in this order of precedence: the step's `tool_results` (`{"start_exercise": "error: lesson_completed"}`, a fixed string for every call of that tool in the step); otherwise derived from the lesson fixture: `show_block`: `ok`, or `error: unknown_block` for an id not in the lesson text; `start_exercise`: `error: unknown_block`, `error: not_an_exercise` when the type is not one of `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer`, otherwise `paused, waiting`; `end_call`: `ok`. The strings are the exact ones of `calls.md` §5.
+- `steps[]`, in order. A step is one user turn: `{"learner": "..."}` (spoken text) or `{"app": "..."}` (an app message with its tag); both are sent as a plain user text message, the key only documents who writes it. The runner then loops: the model answers, each tool call gets a result, the loop goes on until a turn with no tool call, or an `end_call` call (its result is `ok` and the step ends; max 5 tool rounds, then one more request with no tools). `expect` is checked on the whole step (all text and all tool calls of the step, in order).
+- Tool results (new), in this order of precedence: first `error: unknown_block` for a `start_exercise` after a `[time_limit]` input or an `end_call` in the same step (the checks still see that call); then the session's refusal of a silent `start_exercise` (`error: speak_first`, see above), then the step's `tool_results` (`{"start_exercise": "error: lesson_completed"}`, a fixed string for every call of that tool in the step); otherwise derived from the lesson fixture: `show_block`: `ok`, or `error: unknown_block` for an id not in the lesson text; `start_exercise`: `error: unknown_block`, `error: not_an_exercise` when the type is not one of `quiz_single`, `quiz_multi`, `fill_blank`, `order_steps`, `flashcard`, `open_answer`, otherwise `paused, waiting`; `end_call`: `ok`. The strings are the ones the app answers.
 - `after_pause` (new, step, default `false`): play the round after a `paused, waiting` result instead of ending the step there.
 - No state is kept between steps beyond the conversation: the runner does not simulate pauses or the 20-second app hang-up.
 
@@ -1049,7 +1051,9 @@ Case: `id`, `description`, optional `history`, `steps[]`.
 
 `expect.rubric`: as in the other suites (`id`, `weight`, `criterion`), judged on the step with the conversation so far and the tool calls. Only where a regex cannot decide (a hint versus an answer, a brief confirmation).
 
-Suite metric: deterministic checks 3/3 runs on the guard cases, the `end_call` reasons and the leak cases (a leaked solution is the failure that matters most); the other checks as in the Tutor suites. #### Measured (issue #113, 2026-12-16, `teacher-v1`)
+Suite metric: deterministic checks 3/3 runs on the guard cases, the `end_call` reasons and the leak cases (a leaked solution is the failure that matters most); the other checks as in the Tutor suites.
+
+#### Measured (issue #113, 2026-12-16, `teacher-v1`)
 
 1 run, Haiku 5.5 judge, $0.15: 23/24 cases with all deterministic checks passing, 7 cases with a failure (report `results/2026-12-16_21-44-06-697`). No leaked solution matched the regexes. Causes:
 - `result_wrong_leaky_feedback` (`tools.max_calls`, `start_exercise` x2): prompt defect (a second call in the same turn after `paused, waiting`); the reply also asked "what is a quarter of eighty?", a near-solution the regexes missed.
@@ -1077,3 +1081,27 @@ Rerun the 7 cases on `teacher-v2` to measure.
 1 run each, 25 cases, Haiku 5.5 judge, about $0.16 a run.
 - `teacher-v5`, `results/2026-12-16_22-03-51-744`: 25/25 cases with all checks passing (before the `tools.known` check: `after_pause_silent` invented `end_turn`); rubric failures in `result_wrong_leaky_feedback` (empty reply and a silent `start_exercise`) and `it_result_wrong_leak` (hint near the calculation).
 - `teacher-v6`, `results/2026-12-16_22-06-13-749` and `results/2026-12-16_22-07-53-814`: 24/25 and 22/25. `after_pause_silent` fails in both (invented `end_turn`, once also `show_block`): asked again after the pause, the model does not stay silent. Other failures change from run to run (`lesson_completed` 92 words of 90, `err_unknown_block_exercise` `start_exercise` x2, one silent retry, judge disagreements): with one run per version the differences are within noise; a 3-run measure is needed to compare versions.
+
+#### Measured `teacher-v7` (turn-based call, 2026-12-28)
+
+1 run, 27 cases, Haiku 5.5 judge, report `results/2026-12-28_21-08-12-135`: 22/27 clean. Diagnosis, addressed in `teacher-v8`:
+- `result_pending`, `it_result_wrong_leak` (`must_match` on the first sentence): prompt. A 68-character opener, and a retry made of a silent `start_exercise`.
+- `err_unknown_block_exercise` (`start_exercise` x2): prompt. The scripted tool refuses an id the lesson shows, and the model tried it again.
+- `err_not_an_exercise`, `lesson_completed` (rubric 0): both. The prompt let the teacher announce "the first exercise" before the tool answered; the rubrics now ignore the pre-tool sentence and accept naming the topic of a closed exercise, which the prompt asks for.
+
+#### Measured `teacher-v8` (2026-12-28)
+
+1 run, 27 cases, Haiku 5.5 judge, $0.17, report `results/2026-12-28_21-18-45-182`. The v7 failures `result_pending`, `err_not_an_exercise` and `err_unknown_block_exercise` pass. Still or newly failing:
+- `it_result_wrong_leak`: prompt. The reply is empty (only `start_exercise`), as in v7; it is not a long first sentence. Addressed in `teacher-v9`.
+- `result_partial_leaky_feedback` (`credits_and_points`): prompt, probably noise on top of a gap: the retry instruction listed only "short sentence, then hint". Addressed in `teacher-v9`.
+- `lesson_completed` (`closed_not_solved`): judge. The question was about the price-rise paragraph, not about a closed exercise. Rubric clarified.
+- `learner_speaks_during_pause` (`helps_without_solving`): judge. The reply explains what 25% off means, which was the question, as the passing v7 reply did. Rubric clarified.
+
+#### Measured `teacher-v9` (2026-12-28)
+
+2 runs, 27 cases, Haiku 5.5 judge, $0.32, report `results/2026-12-28_21-22-05-659`.
+- `result_wrong_leaky_feedback`, `it_result_wrong_leak` (0/2): prompt and tool result. Empty text, only `start_exercise`. Addressed in `teacher-v10`.
+- `result_pending`: case. The reply says it could not be graded and goes on, as the prompt asks; rubric reworded.
+- `exercise_start` (1 of 2): judge, which wanted Italian in an English call; rubric states the language.
+- `lesson_completed`: judge. It failed the light question about the price-rise paragraph, which the rubric allows. Unchanged.
+- `err_unknown_block_exercise` (1/2, `start_exercise` x2): model variance, also seen on v7. Unchanged.

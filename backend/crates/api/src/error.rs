@@ -92,7 +92,7 @@ pub enum ApiError {
     /// 503 `stt_unavailable`: dictation is off or its engine failed.
     #[error("speech-to-text unavailable")]
     SttUnavailable,
-    /// 503 `call_unavailable`: the voice call is not configured (`calls.md` §1).
+    /// 503 `call_unavailable`: the voice call is not configured.
     #[error("voice call unavailable")]
     CallUnavailable,
 }
@@ -206,6 +206,7 @@ fn conflict_code(reason: ConflictReason) -> &'static str {
         | ConflictReason::ReadAloudOff
         | ConflictReason::StepInProgress
         | ConflictReason::SessionClosed
+        | ConflictReason::CallNotConnectable
         | ConflictReason::SkillsNotOpen => "conflict",
     }
 }
@@ -307,6 +308,10 @@ fn conflict_message(reason: ConflictReason) -> (&'static str, &'static str) {
         ConflictReason::SessionActive => (
             "C'è già una sessione di verifica aperta su questo argomento: riprendila o abbandonala.",
             "An examination session is already open on this topic: resume it or abandon it.",
+        ),
+        ConflictReason::CallNotConnectable => (
+            "La chiamata è chiusa o già collegata.",
+            "The call is closed or already connected.",
         ),
         ConflictReason::SessionClosed => (
             "La sessione è già conclusa.",
@@ -658,7 +663,6 @@ impl From<AppError> for ApiError {
                 )
             }
             AppError::NotImplemented => Self::NotImplemented,
-            AppError::UpstreamFailed => Self::UpstreamFailed,
             AppError::Storage(source) => {
                 // Details stay in the log; the client only sees `internal`.
                 tracing::error!(error = %source, "storage failure");

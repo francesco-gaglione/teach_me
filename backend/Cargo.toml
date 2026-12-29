@@ -21,9 +21,9 @@ missing_panics_doc = "allow"
 anyhow = "1.0.104"
 base64 = "0.23.1"
 async-trait = "0.1.92"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "tracing", "original-uri", "matched-path", "query", "multipart"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "tracing", "original-uri", "matched-path", "query", "multipart", "ws"] }
 http-body-util = "0.1.5"
-futures-util = { version = "0.3.34", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # `preserve_order`: an output schema reaches the provider in the order of its
 # file, and the model writes the fields in that order (issue #86).
@@ -40,6 +40,7 @@ opentelemetry = "0.33.1"
 opentelemetry_sdk = "0.33.1"
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
 tracing-opentelemetry = "0.34"
+tokio-tungstenite = "0.29.0"
 toml = "1.2.1"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace", "timeout", "limit", "catch-panic", "sensitive-headers"] }

@@ -5,17 +5,21 @@ import com.teachme.core.model.ApiResult
 import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
+import com.teachme.core.model.CallProviders
 import com.teachme.core.model.CallStart
 import com.teachme.core.model.CallsApi
+import com.teachme.core.model.ReadAloudCoordinator
 import com.teachme.core.model.UnreachableReason
 import com.teachme.feature.lesson.call.CallBlockInfo
 import com.teachme.feature.lesson.call.CallLessonHost
 import com.teachme.feature.lesson.call.CallPhase
 import com.teachme.feature.lesson.call.CallPresence
+import com.teachme.feature.lesson.call.CallProvidersSource
 import com.teachme.feature.lesson.call.CallSession
 import com.teachme.feature.lesson.call.CallSessionState
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.NoCallPresence
+import com.teachme.feature.lesson.call.NoCallProviders
 import com.teachme.feature.lesson.call.formatExerciseResult
 import com.teachme.feature.lesson.call.pausedResult
 import com.teachme.sdui.logic.ExerciseState
@@ -50,10 +54,8 @@ internal object NoCallsApi : CallsApi {
     override suspend fun startCall(lessonId: String): ApiResult<CallStart> =
         ApiResult.Failure(ApiFailure.Network(UnreachableReason.ConnectionRefused))
 
-    override suspend fun endCall(
-        callId: String,
-        conversationId: String?,
-    ): ApiResult<CallEnd> = ApiResult.Failure(ApiFailure.Network(UnreachableReason.ConnectionRefused))
+    override suspend fun endCall(callId: String): ApiResult<CallEnd> =
+        ApiResult.Failure(ApiFailure.Network(UnreachableReason.ConnectionRefused))
 }
 
 /** Where the open lesson has to scroll for the call: the lesson screen collects these (one-shot). */
@@ -74,6 +76,9 @@ internal class LessonCallController(
     private val presence: CallPresence = NoCallPresence,
     // The session's own work is light (suspending requests and timers): Main keeps tool calls and state in one order.
     private val sessionScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    private val providersSource: CallProvidersSource = NoCallProviders,
+    /** Holds the audio while a call runs: read-aloud stops and dictation is disabled. */
+    private val readAloud: ReadAloudCoordinator = ReadAloudCoordinator(),
 ) : CallLessonHost {
     private val session = MutableStateFlow<CallSession?>(null)
     private var startJob: Job? = null
@@ -88,13 +93,21 @@ internal class LessonCallController(
      */
     val availability: StateFlow<CallAvailability> = _availability.asStateFlow()
 
+    private val _providers = MutableStateFlow(CallProviders())
+
+    /** Who receives the call's data, for the first-call dialog; loaded before the call is offered. */
+    val providers: StateFlow<CallProviders> = _providers.asStateFlow()
+
     init {
         if (voice != null) {
             host.scope.launch {
                 // A sample lesson has no backend: only a lesson from the server can have a call.
                 host.state.first { it is LessonUiState.Ready && it.lesson != null }
                 val result = api.availability()
-                if (result is ApiResult.Success) _availability.value = result.value
+                if (result is ApiResult.Success) {
+                    if (result.value.available) _providers.value = providersSource.load()
+                    _availability.value = result.value
+                }
             }
         }
     }
@@ -160,10 +173,15 @@ internal class LessonCallController(
         host.scope.launch {
             state.map { it.phase }.distinctUntilChanged().collect { phase ->
                 val title = ((host.state.value as? LessonUiState.Ready)?.lesson)?.title
-                presence.onPhase(this, phase, title) { endCall() }
+                // The controller is the owner, not this coroutine: [release] must match it.
+                val owner = this@LessonCallController
+                presence.onPhase(owner, phase, title) { endCall() }
             }
         }
     }
+
+    /** True from the tap on a call until its audio is over: read-aloud and dictation are refused. */
+    val holdsAudio: StateFlow<Boolean> get() = readAloud.callActive
 
     /** Scroll commands for the screen, in order. */
     val scrollRequests: Flow<CallScrollRequest> = scrollChannel.receiveAsFlow()
@@ -175,10 +193,20 @@ internal class LessonCallController(
         if (ready.lesson == null) return
         val current = session.value
         if (current != null && current.state.value.phase !in FinishedPhases) return
+        // «Richiama» while the previous teacher is still saying goodbye: the two must not overlap.
+        latest?.hangUp()
         val next = CallSession(api, factory.create(), sessionScope)
         next.attachHost(this)
         latest = next
         session.value = next
+        // Before the session starts: the read-aloud is silent before the call connects.
+        readAloud.holdForCall(this)
+        // Given back when the conversation has closed, not at Ended: the goodbye may still be playing.
+        host.scope.launch {
+            next.audioClosed.first { it }
+            // «Richiama» meanwhile: the newer call keeps the hold.
+            if (latest === next) readAloud.releaseFromCall(this@LessonCallController)
+        }
         startJob = sessionScope.launch { next.start(host.key) }
     }
 
@@ -217,12 +245,14 @@ internal class LessonCallController(
     /** The screen is gone: hang up, and close the scope once the end request is done (or given up). */
     fun release() {
         presence.release(this)
+        readAloud.releaseFromCall(this)
         val current = latest
         if (current == null) {
             sessionScope.cancel()
             return
         }
         current.end()
+        current.hangUp()
         sessionScope.launch {
             withTimeoutOrNull(RELEASE_TIMEOUT_MS) {
                 startJob?.join()

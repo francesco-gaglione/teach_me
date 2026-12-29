@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use domain::{
     CLIP_MAX_IDLE, Clip, ClipId, ClipRepository, ClipStore, Clock, ContentLanguage, EngineInfo,
-    IdGenerator, RepositoryError, SpeechError, SpeechSynthesizer, TtsUsage, UserId, Voice,
-    clip_key, text_hash, usage_month,
+    IdGenerator, OneChunk, RepositoryError, SpeechError, SpeechStream, SpeechSynthesizer, TtsUsage,
+    UserId, Voice, clip_key, text_hash, usage_month,
 };
 use time::Duration;
 use tokio::sync::{RwLock, RwLockReadGuard};
@@ -474,6 +474,62 @@ impl ClipCache {
         Ok(report)
     }
 
+    /// The voice a saved choice stands for: itself while the server still
+    /// lists it, else the default (`audio.md` §4.2).
+    #[must_use]
+    pub fn effective_voice(&self, saved: Option<&str>) -> String {
+        saved
+            .and_then(|s| self.voices().into_iter().find(|v| v.id == s))
+            .map_or_else(|| self.default_voice(), |v| v.id)
+    }
+
+    /// The voice of a voice call: the user's effective read-aloud voice when
+    /// the external engine has it, else that engine's default (the local one
+    /// is too slow for a conversation). `None` with no external voices.
+    #[must_use]
+    pub fn live_voice(&self, saved: Option<&str>) -> Option<String> {
+        let external = self.active_external()?;
+        let voice = self.effective_voice(saved);
+        Some(if self.is_external_voice(&voice) {
+            voice
+        } else {
+            external.synthesizer.default_voice()
+        })
+    }
+
+    /// Speech of a running call: outside the clip cache, always on the
+    /// external engine, counted against the monthly characters but never
+    /// refused by the cap (a lesson in progress is not cut).
+    pub async fn speak_live(
+        &self,
+        text: &str,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, AudioError> {
+        let Some(external) = &self.external else {
+            return Err(SpeechError::Unavailable("no external engine".into()).into());
+        };
+        let synthesizer = external.synthesizer.clone();
+        let usage = external.usage.clone();
+        let clock = self.clock.clone();
+        let (text, voice) = (text.to_owned(), voice.to_owned());
+        // Its own task: the engine bills the request even if the caller gives
+        // up (hang-up, timeout) while the answer is being encoded.
+        let call = tokio::spawn(async move {
+            let chars = text.chars().count() as u64;
+            let speech = synthesizer
+                .synthesize_stream(OneChunk::boxed(text), &voice, language)
+                .await?;
+            let month = usage_month(clock.now());
+            if let Err(error) = usage.add_chars(&month, chars).await {
+                tracing::warn!(%error, "could not count the characters of a speech call");
+            }
+            Ok::<_, AudioError>(speech)
+        });
+        call.await
+            .map_err(|_| SpeechError::Failed("the synthesis task failed".into()))?
+    }
+
     /// One call to the engine of `which`. The external one is bound by the
     /// monthly cap: checked before the call, counted after it succeeded.
     async fn synthesize(
@@ -486,8 +542,10 @@ impl ClipCache {
         let (Which::External, Some(external)) = (which, &self.external) else {
             return Ok(self.synthesizer.synthesize(text, voice, language).await?);
         };
-        // The check and the count are not atomic: this relies on the single
-        // audio worker being the only caller.
+        // The check and the count are not atomic. The single audio worker is
+        // the only caller that checks, but running calls ([`Self::speak_live`])
+        // add to the same count without checking, so the month can end past
+        // the cap: accepted, a call is never cut.
         let month = usage_month(self.clock.now());
         let chars = text.chars().count() as u64;
         let used = external.usage.chars_used(&month).await?;
@@ -602,6 +660,7 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
+    use domain::{Chunks, OneChunk, SpeechStream, join_text};
     use domain::{EngineInfo, SynthesizedClip, UserId, Voice};
     use time::OffsetDateTime;
     use time::macros::datetime;
@@ -658,27 +717,8 @@ pub(crate) mod tests {
         }
     }
 
-    #[async_trait]
-    impl SpeechSynthesizer for FakeTts {
-        fn engine(&self) -> &EngineInfo {
-            &self.info
-        }
-        fn voices(&self) -> Arc<[Voice]> {
-            self.voices.lock().unwrap().clone()
-        }
-        fn default_voice(&self) -> String {
-            self.voices()
-                .first()
-                .map_or_else(String::new, |v| v.id.clone())
-        }
-        fn set_voices(&self, voices: Vec<Voice>) {
-            *self.voices.lock().unwrap() = voices.into();
-        }
-        fn remove_voice(&self, voice: &str) {
-            let mut g = self.voices.lock().unwrap();
-            *g = g.iter().filter(|v| v.id != voice).cloned().collect();
-        }
-        async fn synthesize(
+    impl FakeTts {
+        fn speak(
             &self,
             text: &str,
             voice: &str,
@@ -701,6 +741,37 @@ pub(crate) mod tests {
                 audio: format!("{voice}:{text}").into_bytes(),
                 duration_ms: 1000,
             })
+        }
+    }
+
+    #[async_trait]
+    impl SpeechSynthesizer for FakeTts {
+        fn engine(&self) -> &EngineInfo {
+            &self.info
+        }
+        fn voices(&self) -> Arc<[Voice]> {
+            self.voices.lock().unwrap().clone()
+        }
+        fn default_voice(&self) -> String {
+            self.voices()
+                .first()
+                .map_or_else(String::new, |v| v.id.clone())
+        }
+        fn set_voices(&self, voices: Vec<Voice>) {
+            *self.voices.lock().unwrap() = voices.into();
+        }
+        fn remove_voice(&self, voice: &str) {
+            let mut g = self.voices.lock().unwrap();
+            *g = g.iter().filter(|v| v.id != voice).cloned().collect();
+        }
+        async fn synthesize_stream(
+            &self,
+            text: Box<dyn Chunks<String>>,
+            voice: &str,
+            language: ContentLanguage,
+        ) -> Result<SpeechStream, SpeechError> {
+            let text = join_text(text).await;
+            Ok(OneChunk::boxed(Ok(self.speak(&text, voice, language)?)))
         }
     }
 

@@ -16,7 +16,19 @@ pub trait CallRepository: Send + Sync {
     /// is taken.
     async fn create(&self, call: &Call) -> Result<(), RepositoryError>;
     async fn get(&self, user: UserId, id: CallId) -> Result<Option<Call>, RepositoryError>;
-    /// Closes an open call. A `None` `conversation_id` keeps the stored one.
+    /// Records that the connection of an open call opened. Returns `false`,
+    /// changing nothing, when the call is closed, already connected or started
+    /// before `not_before`, so two concurrent connections never both get
+    /// `true`.
+    /// [`RepositoryError::NotFound`] when the call is not the user's.
+    async fn mark_connected(
+        &self,
+        user: UserId,
+        id: CallId,
+        at: OffsetDateTime,
+        not_before: OffsetDateTime,
+    ) -> Result<bool, RepositoryError>;
+    /// Closes an open call.
     /// Returns `true` when this call closed it and
     /// `false` when it was already closed (nothing is changed then), so a
     /// repeated end never counts the minutes twice.
@@ -26,11 +38,10 @@ pub trait CallRepository: Send + Sync {
         user: UserId,
         id: CallId,
         ended_at: OffsetDateTime,
-        conversation_id: Option<&str>,
         duration_seconds: u32,
     ) -> Result<bool, RepositoryError>;
     /// Open calls that started at or before `cutoff`, of every user: the
-    /// periodic closing of calls nobody ended (`calls.md` §4.3). The only
+    /// periodic closing of calls nobody ended. The only
     /// method not scoped to a user.
     async fn open_started_before(
         &self,

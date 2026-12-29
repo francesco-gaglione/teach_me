@@ -1,5 +1,7 @@
 package com.teachme.core.data
 
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import com.teachme.core.model.DictationLanguage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,17 @@ internal class DictationPreferencesTest : DataStoreTest() {
             assertFalse(prefs.introSeen.first())
             assertFalse(prefs.permissionRequested.first())
             assertFalse(prefs.callIntroSeen.first())
+        }
+
+    @Test
+    fun `accepting the old call dialog does not count for the new one`() =
+        runTest {
+            val store = store("settings")
+            store.edit { it[booleanPreferencesKey("call_intro_seen")] = true }
+            val prefs = DataStoreDictationPreferences(store)
+            assertFalse(prefs.callIntroSeen.first())
+            prefs.setCallIntroSeen()
+            assertTrue(prefs.callIntroSeen.first())
         }
 
     @Test

@@ -12,9 +12,8 @@ use domain::SttEngineId;
 use domain::llm::LlmRole;
 use infrastructure::anthropic::{OPENROUTER_BASE_URL, openrouter_model_id};
 use infrastructure::{
-    AnthropicConfig, ApiAuth, ElevenLabsConversations, ElevenLabsConversationsConfig,
-    ElevenLabsSttConfig, ElevenLabsTtsConfig, OpenAiSttConfig, Qwen3TtsConfig, RoleModel, Secret,
-    ServerKey, ServerKeyError, VOICE_PREFIX, parse_voices,
+    AnthropicConfig, ApiAuth, ElevenLabsSttConfig, ElevenLabsTtsConfig, OpenAiSttConfig,
+    Qwen3TtsConfig, RoleModel, Secret, ServerKey, ServerKeyError, VOICE_PREFIX, parse_voices,
 };
 use serde::Deserialize;
 
@@ -125,22 +124,16 @@ pub struct Config {
     pub elevenlabs_tts_monthly_chars: u64,
     /// `TEACH_ME_TTS_PROVIDER`: whose default voice is the server default.
     pub tts_provider: TtsProvider,
-    /// Voice calls with a teacher (ADR 0026 §9); `None` when any of the
-    /// three settings is missing, and the feature is off.
+    /// Voice calls with a teacher; `None` when speech-to-text, a remote
+    /// text-to-speech or the monthly minutes are missing, and the feature is off.
     pub voice_call: Option<VoiceCallConfig>,
 }
 
-/// Settings of the voice call with a teacher (ADR 0026 §9, §11).
+/// Settings of the voice call with a teacher.
 #[derive(Debug, Clone)]
 pub struct VoiceCallConfig {
-    /// `TEACH_ME_ELEVENLABS_AGENT_ID`: the `ElevenLabs` agent that plays the teacher.
-    pub agent_id: String,
-    /// `TEACH_ME_ELEVENLABS_API_KEY`, the one of dictation and read-aloud.
-    pub api_key: Secret,
     /// `TEACH_ME_CALL_MONTHLY_MINUTES`: per user, a warning and never a block.
     pub monthly_minutes_threshold: u32,
-    /// `TEACH_ME_ELEVENLABS_URL`, shared with dictation and read-aloud.
-    pub base_url: String,
 }
 
 /// Models and provider settings (ADR 0004).
@@ -316,6 +309,12 @@ impl Config {
             .or(file.pdfium_dir)
             .map(PathBuf::from);
 
+        let tts = merge_tts(&var)?;
+        let stt = merge_stt(&var)?;
+        let elevenlabs_stt = merge_elevenlabs_stt(&var)?;
+        let elevenlabs_tts = merge_elevenlabs_tts(&var)?;
+        let tts_provider = merge_tts_provider(&var)?;
+
         Ok(Self {
             bind_addr,
             database_url,
@@ -335,16 +334,24 @@ impl Config {
             llm,
             audio_dir: var("TEACH_ME_AUDIO_DIR")
                 .map_or_else(|| PathBuf::from(DEFAULT_AUDIO_DIR), PathBuf::from),
-            tts: merge_tts(&var)?,
-            stt: merge_stt(&var)?,
-            elevenlabs_stt: merge_elevenlabs_stt(&var)?,
+            voice_call: merge_voice_call(
+                &var,
+                stt.is_some() || elevenlabs_stt.is_some(),
+                // The local engine is too slow for a conversation, and the
+                // remote one only runs next to it (it is its fallback).
+                tts_provider == TtsProvider::ElevenLabs
+                    && tts.is_some()
+                    && elevenlabs_tts.is_some(),
+            )?,
+            tts,
+            stt,
+            elevenlabs_stt,
             stt_provider: merge_stt_provider(&var)?,
-            elevenlabs_tts: merge_elevenlabs_tts(&var)?,
+            elevenlabs_tts,
             elevenlabs_tts_voices_ignored: var("TEACH_ME_ELEVENLABS_TTS_VOICES")
                 .is_some_and(|v| !v.trim().is_empty()),
             elevenlabs_tts_monthly_chars: merge_monthly_chars(&var)?,
-            tts_provider: merge_tts_provider(&var)?,
-            voice_call: merge_voice_call(&var)?,
+            tts_provider,
         })
     }
 }
@@ -513,18 +520,14 @@ fn merge_monthly_chars(var: &impl Fn(&str) -> Option<String>) -> Result<u64, Con
     }
 }
 
-/// On only with the agent id, the key and the threshold all set: a call needs
-/// all of them, so a partial setup means "not configured" (ADR 0026 §9). A
+/// On only with speech-to-text, a remote text-to-speech and the threshold: a
+/// call needs all of them, so a partial setup means "not configured". A
 /// threshold that is set but wrong stops the start, like the monthly chars.
 fn merge_voice_call(
     var: &impl Fn(&str) -> Option<String>,
+    stt_configured: bool,
+    remote_tts: bool,
 ) -> Result<Option<VoiceCallConfig>, ConfigError> {
-    let agent_id = var("TEACH_ME_ELEVENLABS_AGENT_ID")
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    let api_key = var("TEACH_ME_ELEVENLABS_API_KEY")
-        .as_deref()
-        .and_then(Secret::new);
     let threshold = var("TEACH_ME_CALL_MONTHLY_MINUTES").filter(|v| !v.trim().is_empty());
     let threshold = threshold
         .map(|v| {
@@ -540,22 +543,14 @@ fn merge_voice_call(
                 })
         })
         .transpose()?;
-    let (Some(agent_id), Some(api_key), Some(monthly_minutes_threshold)) =
-        (agent_id, api_key, threshold)
-    else {
+    let Some(monthly_minutes_threshold) = threshold else {
         return Ok(None);
     };
-    let mut check = ElevenLabsConversationsConfig::new(api_key.clone());
-    if let Some(url) = var("TEACH_ME_ELEVENLABS_URL") {
-        check.base_url = url;
+    if !stt_configured || !remote_tts {
+        return Ok(None);
     }
-    ElevenLabsConversations::new(&check)
-        .map_err(|e| invalid("TEACH_ME_ELEVENLABS_URL", e.to_string()))?;
     Ok(Some(VoiceCallConfig {
-        agent_id,
-        api_key,
         monthly_minutes_threshold,
-        base_url: check.base_url,
     }))
 }
 
@@ -1132,35 +1127,49 @@ mod tests {
         }
     }
 
+    const CALL: [(&str, &str); 5] = [
+        ("TEACH_ME_SECRET_KEY", KEY),
+        ("TEACH_ME_TTS_URL", "http://tts:8000"),
+        ("TEACH_ME_ELEVENLABS_API_KEY", "xi-key"),
+        ("TEACH_ME_TTS_PROVIDER", "elevenlabs"),
+        ("TEACH_ME_CALL_MONTHLY_MINUTES", "120"),
+    ];
+
     #[test]
-    fn the_voice_call_needs_the_agent_the_key_and_the_threshold() {
-        let all = [
+    fn the_voice_call_needs_stt_a_remote_tts_and_the_threshold() {
+        let call = Config::load(None, env(&CALL)).unwrap().voice_call.unwrap();
+        assert_eq!(call.monthly_minutes_threshold, 120);
+
+        // The secret key is not one of the call's settings.
+        for (missing, (name, _)) in CALL.iter().enumerate().skip(1) {
+            let mut set = CALL.to_vec();
+            set.remove(missing);
+            let c = Config::load(None, env(&set)).unwrap();
+            assert!(c.voice_call.is_none(), "without {name}");
+        }
+    }
+
+    #[test]
+    fn local_tts_means_call_not_configured() {
+        let mut set = CALL.to_vec();
+        set[3] = ("TEACH_ME_TTS_PROVIDER", "local");
+        let c = Config::load(None, env(&set)).unwrap();
+        assert!(c.voice_call.is_none());
+    }
+
+    #[test]
+    fn the_removed_agent_id_has_no_effect() {
+        let mut set = CALL.to_vec();
+        set.push(("TEACH_ME_ELEVENLABS_AGENT_ID", "agent_1"));
+        assert!(Config::load(None, env(&set)).unwrap().voice_call.is_some());
+        let only_agent = [
             ("TEACH_ME_SECRET_KEY", KEY),
-            ("TEACH_ME_ELEVENLABS_AGENT_ID", " agent_1 "),
+            ("TEACH_ME_ELEVENLABS_AGENT_ID", "agent_1"),
             ("TEACH_ME_ELEVENLABS_API_KEY", "xi-key"),
             ("TEACH_ME_CALL_MONTHLY_MINUTES", "120"),
         ];
-        let call = Config::load(None, env(&all)).unwrap().voice_call.unwrap();
-        assert_eq!(call.agent_id, "agent_1");
-        assert_eq!(call.api_key.expose(), "xi-key");
-        assert_eq!(call.monthly_minutes_threshold, 120);
-        assert!(!format!("{call:?}").contains("xi-key"));
-
-        for missing in 1..all.len() {
-            let set: Vec<_> = all
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != missing)
-                .map(|(_, p)| *p)
-                .collect();
-            let c = Config::load(None, env(&set)).unwrap();
-            assert!(c.voice_call.is_none(), "without {}", all[missing].0);
-        }
-        // A blank value counts as missing.
-        let mut blank = all.to_vec();
-        blank[1] = ("TEACH_ME_ELEVENLABS_AGENT_ID", "  ");
         assert!(
-            Config::load(None, env(&blank))
+            Config::load(None, env(&only_agent))
                 .unwrap()
                 .voice_call
                 .is_none()
@@ -1170,12 +1179,8 @@ mod tests {
     #[test]
     fn a_wrong_call_threshold_stops_the_start() {
         for value in ["0", "-3", "many", "1.5", "99999999999"] {
-            let set = [
-                ("TEACH_ME_SECRET_KEY", KEY),
-                ("TEACH_ME_ELEVENLABS_AGENT_ID", "agent_1"),
-                ("TEACH_ME_ELEVENLABS_API_KEY", "xi-key"),
-                ("TEACH_ME_CALL_MONTHLY_MINUTES", value),
-            ];
+            let mut set = CALL.to_vec();
+            set[4] = ("TEACH_ME_CALL_MONTHLY_MINUTES", value);
             assert!(Config::load(None, env(&set)).is_err(), "{value}");
         }
     }

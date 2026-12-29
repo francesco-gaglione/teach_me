@@ -17,12 +17,11 @@ use application::{
 };
 use domain::JobKind;
 use infrastructure::{
-    AnthropicProvider, ElevenLabsCallTokens, ElevenLabsCallTokensConfig, ElevenLabsConversations,
-    ElevenLabsConversationsConfig, ElevenLabsSynthesizer, ElevenLabsTranscriber,
-    ElevenLabsVoiceListConfig, ElevenLabsVoiceLister, FsClipStore, FsrsOptimizer, FsrsScheduler,
-    LocalDocumentFiles, OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer,
-    SqliteCallRepository, SqliteLessonRepository, SqliteReviewRepository, SqliteTopicRepository,
-    SqliteTtsUsage, SystemClock, UuidV7Generator, sqlite,
+    AnthropicProvider, ElevenLabsSynthesizer, ElevenLabsTranscriber, ElevenLabsVoiceListConfig,
+    ElevenLabsVoiceLister, FsClipStore, FsrsOptimizer, FsrsScheduler, LocalDocumentFiles,
+    OpenAiSttTranscriber, PdfiumTextExtractor, Qwen3TtsSynthesizer, SqliteCallRepository,
+    SqliteLessonRepository, SqliteReviewRepository, SqliteTopicRepository, SqliteTtsUsage,
+    SystemClock, UuidV7Generator, sqlite,
 };
 use tokio::net::TcpListener;
 
@@ -150,10 +149,16 @@ async fn main() -> anyhow::Result<()> {
         DocumentSetup { extractor, files },
         audio,
     )
-    .with_stt_engines(stt, config.stt_provider);
-    let state = match voice_calls(&config, &pool)? {
-        Some(calls) => state.with_voice_calls(calls),
-        None => state,
+    .with_stt_engines(stt.clone(), config.stt_provider);
+    // Calls hear the learner with the engine dictation uses by default.
+    let call_stt = stt
+        .default_engine(config.stt_provider)
+        .and_then(|id| stt.get(id).cloned());
+    let speech = state.audio.as_ref().map(|audio| audio.cache().clone());
+    let calls = voice_calls(&config, &pool, speech.clone(), state.keys.clone());
+    let state = match (calls, call_stt, speech) {
+        (Some(calls), Some(stt), Some(speech)) => state.with_voice_calls(calls, stt, speech),
+        _ => state,
     };
     // The decoy hash of the login is computed now, not at the first unknown name.
     state.auth.warm_up().await.context("preparing the login")?;
@@ -213,7 +218,7 @@ async fn main() -> anyhow::Result<()> {
     // not wait for it, and the engine is offered once the first fetch lands.
     let voices_task = voice_refresher(&config, state.audio.clone())?
         .map(|refresher| tokio::spawn(refresher.run()));
-    // Calls the app never ended are closed every few minutes (`calls.md` §4.3).
+    // Calls the app never ended are closed every few minutes.
     let calls_task = state
         .calls
         .clone()
@@ -386,31 +391,30 @@ fn voice_refresher(
     Ok(Some(VoiceRefresher::new(Arc::new(lister), audio)))
 }
 
-/// The voice-call bookkeeping, when the feature is configured (`calls.md` §1).
+/// The voice-call bookkeeping, when the feature is configured.
 fn voice_calls(
     config: &Config,
     pool: &sqlite::Pool,
-) -> anyhow::Result<Option<Arc<application::CallService>>> {
-    let Some(call) = &config.voice_call else {
-        tracing::info!("voice calls are off (the agent id, the key or the threshold is not set)");
-        return Ok(None);
+    speech: Option<Arc<application::ClipCache>>,
+    keys: Arc<application::LlmKeys>,
+) -> Option<Arc<application::CallService>> {
+    let (Some(call), Some(speech)) = (&config.voice_call, speech) else {
+        tracing::info!(
+            "voice calls are off (they need speech-to-text, TEACH_ME_TTS_PROVIDER=elevenlabs \
+             and TEACH_ME_CALL_MONTHLY_MINUTES)"
+        );
+        return None;
     };
-    let mut el = ElevenLabsConversationsConfig::new(call.api_key.clone());
-    el.base_url.clone_from(&call.base_url);
-    let conversations = ElevenLabsConversations::new(&el).context("voice call conversations")?;
-    let mut tokens = ElevenLabsCallTokensConfig::new(call.agent_id.clone(), call.api_key.clone());
-    tokens.base_url.clone_from(&call.base_url);
-    let tokens = ElevenLabsCallTokens::new(&tokens).context("voice call tokens")?;
-    Ok(Some(Arc::new(application::CallService::new(
+    Some(Arc::new(application::CallService::new(
         Arc::new(SqliteCallRepository::new(pool.clone())),
-        Arc::new(conversations),
         Arc::new(SqliteLessonRepository::new(pool.clone())),
         Arc::new(SqliteTopicRepository::new(pool.clone())),
-        Arc::new(tokens),
+        keys,
+        speech,
         Arc::new(UuidV7Generator),
         Arc::new(SystemClock),
         call.monthly_minutes_threshold,
-    ))))
+    )))
 }
 
 /// The dictation engines that are configured: local (`TEACH_ME_STT_URL`) and

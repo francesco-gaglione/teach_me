@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use domain::{Chunks, OneChunk, SpeechStream, join_text};
 use domain::{ContentLanguage, EngineInfo, SpeechError, SpeechSynthesizer, SynthesizedClip, Voice};
 use serde_json::json;
 
@@ -194,31 +195,9 @@ fn transport(e: reqwest::Error) -> SpeechError {
     }
 }
 
-#[async_trait]
-impl SpeechSynthesizer for Qwen3TtsSynthesizer {
-    fn engine(&self) -> &EngineInfo {
-        &self.info
-    }
-
-    fn voices(&self) -> Arc<[Voice]> {
-        self.voices.clone()
-    }
-
-    fn default_voice(&self) -> String {
-        self.default_voice.clone()
-    }
-
-    async fn is_up(&self) -> bool {
-        self.http
-            .get(&self.health_url)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success())
-    }
-
+impl Qwen3TtsSynthesizer {
     #[tracing::instrument(name = "tts.synthesize", skip_all, fields(tts.voice = voice, tts.chars = text.chars().count()))]
-    async fn synthesize(
+    async fn speak(
         &self,
         text: &str,
         voice: &str,
@@ -271,6 +250,42 @@ impl SpeechSynthesizer for Qwen3TtsSynthesizer {
             audio: encoded.audio,
             duration_ms: encoded.duration_ms,
         })
+    }
+}
+
+#[async_trait]
+impl SpeechSynthesizer for Qwen3TtsSynthesizer {
+    fn engine(&self) -> &EngineInfo {
+        &self.info
+    }
+
+    fn voices(&self) -> Arc<[Voice]> {
+        self.voices.clone()
+    }
+
+    fn default_voice(&self) -> String {
+        self.default_voice.clone()
+    }
+
+    async fn is_up(&self) -> bool {
+        self.http
+            .get(&self.health_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+
+    async fn synthesize_stream(
+        &self,
+        text: Box<dyn Chunks<String>>,
+        voice: &str,
+        language: ContentLanguage,
+    ) -> Result<SpeechStream, SpeechError> {
+        let text = join_text(text).await;
+        Ok(OneChunk::boxed(Ok(self
+            .speak(&text, voice, language)
+            .await?)))
     }
 }
 
