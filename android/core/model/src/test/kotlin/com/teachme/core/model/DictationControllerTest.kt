@@ -755,10 +755,11 @@ class DictationControllerTest {
     @Test
     fun `a stored choice is sent even when the capability is unknown`() =
         runTest {
-            stt.capability.value = null
             prefs.engineState.value = "local"
             val c = controller()
             c.startField()
+            // The capability becomes unknown while recording (e.g. a failed refresh): the stored id is still sent.
+            stt.capability.value = null
             c.stop()
             advanceUntilIdle()
             assertEquals(listOf<String?>("local"), stt.engines)

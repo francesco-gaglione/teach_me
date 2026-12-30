@@ -58,4 +58,5 @@ jobs:
       # The runner image ships the Android SDK with its licences accepted; missing
       # platforms are downloaded by the Android Gradle plugin.
       - run: echo "sdk.dir=$ANDROID_HOME" > local.properties
-      - run: ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug
+      # core:model is a plain Kotlin module: testDebugUnitTest does not run its tests.
+      - run: ./gradlew ktlintCheck lint testDebugUnitTest :core:model:test assembleDebug
