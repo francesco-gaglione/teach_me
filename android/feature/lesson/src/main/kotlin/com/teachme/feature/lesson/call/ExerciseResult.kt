@@ -1,8 +1,12 @@
 package com.teachme.feature.lesson.call
 
+import com.teachme.sdui.logic.ExerciseReducers
 import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.logic.Outcome
 import com.teachme.sdui.logic.Rating
+import com.teachme.sdui.model.Block
+import com.teachme.sdui.model.Exercise
+import com.teachme.sdui.model.Flashcard
 
 /** The `outcome` word of an [ExerciseResult] message (`calls.md` section 6.1). */
 enum class ExerciseResultOutcome(
@@ -37,21 +41,59 @@ private fun Rating.toResultOutcome() =
     }
 
 /**
+ * The final result a block of [blockType] already holds, or null when there is none: a flashcard's rating, the verdict
+ * of a submitted open answer, otherwise the latest check. An open answer takes no new attempt, so a submitted one
+ * without a verdict (grade pending, refused or missing) is [ExerciseResultOutcome.Pending]; only one still evaluating or
+ * awaiting a follow-up has no result, since a pause on it can end.
+ */
+fun finalOutcome(
+    blockType: String,
+    state: ExerciseState,
+): ExerciseResultOutcome? =
+    when (blockType) {
+        "flashcard" -> state.rating?.toResultOutcome()
+        "open_answer" ->
+            if (!state.submitted || state.evaluating || state.awaitingFollowUp) {
+                null
+            } else {
+                state.outcome?.toResultOutcome() ?: ExerciseResultOutcome.Pending
+            }
+        else -> state.outcome?.toResultOutcome()
+    }
+
+/**
+ * Whether a block that has a final result takes a new attempt: the app's retry rule
+ * ([ExerciseReducers.canRetry]), except that a flashcard can be rated again ("Cambia") until its section is [locked].
+ */
+fun canTakeNewAttempt(
+    block: Block,
+    state: ExerciseState,
+    locked: Boolean,
+): Boolean =
+    when (block) {
+        is Flashcard -> !locked
+        is Exercise -> ExerciseReducers.canRetry(block, state, locked)
+        else -> false
+    }
+
+/**
  * The final outcome of the learner on a block of [blockType] during a pause, or null while it is not final yet
  * (`calls.md` section 6.1). [baseline] is the exercise state when the pause began: what was answered before is never
  * reported. Final means: a new attempt that is correct, pending, or incorrect/partial without a Socratic follow-up. An
- * attempt that is still being graded, or whose grade asks for a follow-up, is not final.
+ * attempt that is still being graded, or whose grade asks for a follow-up, is not final. [ratingReopened] says that a
+ * flashcard's rating was open again ("Cambia") at some point of the pause: closing it then answers, also unchanged.
  */
 fun pausedResult(
     blockType: String,
     baseline: ExerciseState,
     current: ExerciseState,
+    ratingReopened: Boolean = false,
 ): ExerciseResult? =
     when (blockType) {
-        // The rating is the attempt; a changed rating is not sent again but still answers the teacher.
+        // The rating is the attempt; a rating given again is not sent to the server but still answers the teacher.
         "flashcard" ->
             current.rating
-                ?.takeIf { it != baseline.rating }
+                ?.takeIf { it != baseline.rating || (ratingReopened && !current.ratingOpen) }
                 ?.let { ExerciseResult(it.toResultOutcome()) }
         "open_answer" -> openResult(baseline, current)
         else ->
@@ -66,7 +108,11 @@ private fun openResult(
     baseline: ExerciseState,
     current: ExerciseState,
 ): ExerciseResult? {
-    val isNewAttempt = current.openAttempt > baseline.openAttempt || (current.submitted && !baseline.submitted)
+    // An attempt still being graded when the pause began is the one the pause waits for.
+    val isNewAttempt =
+        baseline.evaluating ||
+            current.openAttempt > baseline.openAttempt ||
+            (current.submitted && !baseline.submitted)
     return when {
         !isNewAttempt || !current.submitted || current.evaluating -> null
         current.graded ->

@@ -65,13 +65,13 @@ Se la bozza aperta è una proposta di cambio (esiste anche la confermata) l'inte
 
 Il testo finale del blocco di sistema è `system.md` seguito dal blocco `context.md` renderizzato, come **due blocchi di sistema separati** (vedi `llm-port.md` §6 e §10).
 
-## Teacher (`teacher/`, `teacher-v11`, tools `teacher-tools-v4`)
+## Teacher (`teacher/`, `teacher-v15`, tools `teacher-tools-v8`)
 
 The teacher of the voice call (openspec change `build-turn-based-voice-call`). The call is turn-based and run by the backend (`application/src/call_session.rs`): the learner speaks, the utterance is transcribed, the reply of the user's LLM is streamed and synthesised sentence by sentence, and the learner cannot interrupt. The LLM is reached through the project's LLM port, so the prompt has no provider feature and no voice-platform wiring.
 
 | File | Role |
 |---|---|
-| `VERSION` | `teacher-v11`; increment at every change of the text; log it with the call |
+| `VERSION` | `teacher-v15`; increment at every change of the text; log it with the call |
 | `system.md` | static, no placeholders: teaching style, exercises, the answers of the three tools, the app messages, spoken style |
 | `context.md` | variable part, exactly two placeholders (a different or missing one is a startup/test error) |
 | `opening.md` | the user turn (`[call_started]`) the backend creates so that the teacher speaks first; it never travels on the socket and is not spoken |
@@ -111,6 +111,14 @@ Versions `teacher-v1` to `teacher-v6` were measured when the call ran on a hoste
 `teacher-v10`, tools `teacher-tools-v4`, not measured yet: in the v9 run both wrong-outcome cases replied with a bare `start_exercise` and no text (0/2 each). The pause result, which sits in the history just before `[exercise_result]`, is now `paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again` (it no longer says "without speaking or calling tools"), and the two v9 additions about speaking before the call (tool description, "earlier turn" sentence) are reverted. The `partial` sentence of v9 stays.
 
 `teacher-v11`, tools `teacher-tools-v4`, measured on the exercise-result cases (2026-12-29): the call session now refuses a `start_exercise` made before anything was said since the last learner utterance or app message, with the tool result `error: speak_first`, and asks the model again. The prompt only lists that result and what to do about it. Measured: every check passes on the 7 exercise-result cases (3 runs); after a wrong result the refusal fires once per reply, and about half of the comments that follow are a bare "try again" with no hint (rubric 0.5 to 0.7). Accepted as a known limit; a later prompt change should target it.
+
+`teacher-v12`, tools `teacher-tools-v5` (openspec change `fix-call-pause-on-answered-exercise`): the app now answers `already_answered outcome=partial|wrong` without pausing for an exercise answered before the call. The teacher says so without the solution (it has no feedback and no knowledge of the answer), then either retries with a second `start_exercise` on the same block (which pauses; at most one per block) or goes on. When the answer ends with ` retry=no` (the exercise takes no new attempt, e.g. a checked single-choice quiz or a graded open answer) it never offers a retry nor calls `start_exercise` on that block again. Measured on the 6 new or changed cases (1 run, `evals/results/2026-12-30_17-40-37-276`): only `already_answered` passed.
+
+`teacher-v13`, tools `teacher-tools-v6`, not measured yet: in v12 the teacher skipped the comment on the earlier attempt, because it was one sentence buried in a long paragraph of tool answers, while "carry straight on, no second opening sentence" told it to go to the content right after a tool answer. The rules now have their own section with the order (how it went first, before any tool call), fixed short sentences and negative examples; a second wrong result must be explained before the next exercise. `result_pending` v12 was a wrong rubric: the block after `o_swing` is the last one, so the closing question is correct.
+
+`teacher-v14`, tools `teacher-tools-v7`, not measured yet. Measured v13 (6 cases, 3 runs, `evals/results/2026-12-30_17-51-59-797`): after `already_answered` with `retry=no` or `partial` the teacher still explained, after a second wrong result it went straight to the next exercise, and `already_answered_wrong` opened with a long sentence in 3/3. The app now appends the instruction for each case to the `already_answered` result, so the prompt and the tool description say to follow it and keep only what it cannot carry (the order, no guessing, the optional hint, what "no explanation" means). The second wrong result after a retry has its own paragraph: explain, then go on.
+
+`teacher-v15`, tools `teacher-tools-v8`, not measured yet. In the v14 run (`evals/results/2026-12-30_17-58-58-202`) the teacher added a short method hint after `retry=no`/`partial` and, after a second wrong result, only announced the next exercise. The owner allows one short hint on the method (never the solution), so the app's `retry=no` instruction says so; the second wrong `[exercise_result]` now carries its own instruction, and the prompt and tool description say to follow an instruction found there too.
 
 ## Tutor, prima versione (storico)
 

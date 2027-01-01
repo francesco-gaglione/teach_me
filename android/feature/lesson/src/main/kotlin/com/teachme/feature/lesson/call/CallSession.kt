@@ -2,7 +2,6 @@ package com.teachme.feature.lesson.call
 
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
-import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.CallsApi
 import com.teachme.core.model.isCallUnavailable
 import kotlinx.coroutines.CancellationException
@@ -57,6 +56,27 @@ enum class CallError {
 internal const val PAUSED_WAITING =
     "paused, waiting: end your turn now; " +
         "the outcome arrives as [exercise_result], and then you speak again"
+
+/** What the teacher is told to do, appended to every `already_answered` result (same spec, "start_exercise refusals"). */
+internal const val SAY_GOT_IT_RIGHT =
+    "say in one short sentence that they got it right last time, then go on to the next block"
+
+internal const val SAY_HOW_IT_WENT_NO_RETRY =
+    "say in one short sentence how it went last time, with no solution " +
+        "(one short hint on the method is allowed), then go on to the next block"
+
+internal const val SAY_HOW_IT_WENT_OR_RETRY =
+    "say in one short sentence how it went last time, with no solution, " +
+        "then either call start_exercise on this block once more for one retry or go on to the next block"
+
+/** For an open answer submitted without a grade: `already_answered outcome=pending retry=no`. */
+internal const val SAY_NOT_GRADED_YET =
+    "say in one short sentence that their answer is still waiting to be graded, then go on to the next block"
+
+/** Appended to the `[exercise_result]` of a partial or wrong retry that followed an `already_answered` (same spec). */
+internal const val SAY_STILL_NOT_RIGHT =
+    "say kindly it is still not right, explain the key idea in one or two sentences without the solution, " +
+        "then go on to the next block"
 
 /** Who is heard right now (`lesson-call.md` section 3.2); drives the waveform and the status text. */
 enum class CallSpeaker { None, Teacher, Learner }
@@ -123,6 +143,12 @@ class CallSession(
     private var connecting = false
     private var endLaunched = false
     private var callId: String? = null
+
+    /** Exercise blocks `start_exercise` already answered for in this call. Guarded by [lock]. */
+    private val askedBlocks = mutableSetOf<String>()
+
+    /** Blocks answered `already_answered` with a retry on offer in this call. Guarded by [lock]. */
+    private val retryOfferedBlocks = mutableSetOf<String>()
     private var afterSpeech = false
     private var limitJob: Job? = null
 
@@ -436,14 +462,24 @@ class CallSession(
      * The learner's final outcome on the exercise the call is paused on (`calls.md` section 6.1): clears the paused
      * state (the ring fades), sends [message] once, then gives the mic back. Only the first call while paused does
      * anything, so the result is never sent twice; a call that is not paused (ended, or already resumed) is ignored.
+     * A partial or wrong [outcome] on a retry after `already_answered` adds [SAY_STILL_NOT_RIGHT] to [message].
      */
-    suspend fun resumeFromPause(message: String) {
+    suspend fun resumeFromPause(
+        message: String,
+        outcome: ExerciseResultOutcome? = null,
+    ) {
+        var sent = message
         val resumed =
             synchronized(lock) {
                 // Past the limit the teacher is saying goodbye: a late result must not restart the lesson.
                 if (ending || timeLimitReached || mutable.value.phase != CallPhase.Paused) {
                     false
                 } else {
+                    val missed =
+                        outcome == ExerciseResultOutcome.Wrong || outcome == ExerciseResultOutcome.Partial
+                    if (missed && mutable.value.focusedBlockId in retryOfferedBlocks) {
+                        sent = "$message: $SAY_STILL_NOT_RIGHT"
+                    }
                     mutable.update {
                         it.copy(
                             phase = CallPhase.Active,
@@ -465,7 +501,7 @@ class CallSession(
                 mutable.update { it.copy(teacherCommenting = false) }
             }
         try {
-            conversation.sendUserMessage(message)
+            conversation.sendUserMessage(sent)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -507,7 +543,8 @@ class CallSession(
         val block = host.block(blockId) ?: return "error: unknown_block"
         if (block.type !in ExerciseTypes) return "error: not_an_exercise"
         if (host.lessonCompleted) return "error: lesson_completed"
-        if (block.lastOutcome == AttemptOutcome.Correct) return "already_answered outcome=correct"
+        val earlier = synchronized(lock) { earlierResultAnswer(blockId, block) }
+        if (earlier != null) return earlier
         val paused =
             synchronized(lock) {
                 val open = !ending && !timeLimitReached
@@ -536,6 +573,34 @@ class CallSession(
         if (!paused) return "error: unknown_block"
         host.bringIntoView(blockId)
         return PAUSED_WAITING
+    }
+
+    /**
+     * The answer of `start_exercise` for a block that already has a final result, or null when the call has to pause.
+     * A block that takes no new attempt never pauses, since that pause could not end. Otherwise only the first request
+     * is turned down: asking again, also after its [exercise_result], is the teacher sending the learner back to retry.
+     * Guarded by [lock].
+     */
+    private fun earlierResultAnswer(
+        blockId: String,
+        block: CallBlockInfo,
+    ): String? {
+        if (ending) return null
+        // Recorded also without a result: that request pauses, and the next one follows its [exercise_result].
+        val first = askedBlocks.add(blockId)
+        val outcome = block.lastOutcome ?: return null
+        val noRetry = !block.canTakeNewAttempt
+        if (!noRetry && !first) return null
+        val instruction =
+            when {
+                outcome == ExerciseResultOutcome.Correct -> SAY_GOT_IT_RIGHT
+                outcome == ExerciseResultOutcome.Pending -> SAY_NOT_GRADED_YET
+                noRetry -> SAY_HOW_IT_WENT_NO_RETRY
+                else -> SAY_HOW_IT_WENT_OR_RETRY
+            }
+        if (!noRetry && outcome != ExerciseResultOutcome.Correct) retryOfferedBlocks.add(blockId)
+        val retry = if (noRetry) " retry=no" else ""
+        return "already_answered outcome=${outcome.wire}$retry: $instruction"
     }
 
     /** Ends the session once: whoever comes first (tool, timer, learner, dropped connection) wins, the others do nothing. */

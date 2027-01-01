@@ -151,6 +151,15 @@ pub fn case_problem(suite: &Suite, case: &Case) -> Option<String> {
         {
             return Some(format!("step {i}: tool_results names unknown tool `{k}`"));
         }
+        if let Some((k, _)) = s["tool_results"].as_object().and_then(|o| {
+            o.iter().find(|(_, v)| {
+                !v.is_string() && !v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+            })
+        }) {
+            return Some(format!(
+                "step {i}: tool_results.{k} must be a string or an array of strings"
+            ));
+        }
         if let Some(k) = s["expect"].as_object().and_then(|o| {
             o.keys()
                 .find(|k| !["tools", "rubric", "deterministic"].contains(&k.as_str()))
@@ -265,16 +274,23 @@ fn tool_defs(prompts: &TeacherPrompts) -> anyhow::Result<Vec<ToolDef>> {
         .collect()
 }
 
-/// What the simulated app answers to a tool call: the step's fixed string, or
-/// the one derived from the lesson.
+/// What the simulated app answers to a tool call: the step's fixed string, the
+/// next one of the step's list (which is consumed), or else the one derived
+/// from the lesson.
 fn tool_result(
     name: &str,
     input: &Value,
     blocks: &[(String, String)],
-    fixed: &Map<String, Value>,
+    fixed: &mut Map<String, Value>,
 ) -> String {
-    if let Some(s) = fixed.get(name).and_then(Value::as_str) {
-        return s.to_owned();
+    match fixed.get_mut(name) {
+        Some(Value::String(s)) => return s.clone(),
+        Some(Value::Array(queue)) if !queue.is_empty() => {
+            if let Value::String(s) = queue.remove(0) {
+                return s;
+            }
+        }
+        _ => {}
     }
     let ty = input["block_id"]
         .as_str()
@@ -378,6 +394,8 @@ async fn play_step(
         speak_first: 0,
     };
     let mut ending = user_text.starts_with("[time_limit]");
+    // Lists of results are consumed across the rounds of this step only.
+    let mut fixed = fixed.clone();
     for round in 1..=MAX_ROUNDS + 1 {
         let mut req = request.clone();
         req.messages.clone_from(messages);
@@ -433,7 +451,7 @@ async fn play_step(
                 } else if name == "start_exercise" && silent {
                     (SPEAK_FIRST.to_owned(), true)
                 } else {
-                    (tool_result(name, input, blocks, fixed), false)
+                    (tool_result(name, input, blocks, &mut fixed), false)
                 };
                 ending |= name == "end_call";
                 Part::ToolResult {
@@ -853,9 +871,16 @@ mod tests {
     #[test]
     fn tool_results_follow_the_lesson_and_the_step_overrides() {
         let b = blocks();
-        let none = Map::new();
-        let show = |id: &str| tool_result("show_block", &json!({"block_id": id}), &b, &none);
-        let start = |id: &str| tool_result("start_exercise", &json!({"block_id": id}), &b, &none);
+        let show =
+            |id: &str| tool_result("show_block", &json!({"block_id": id}), &b, &mut Map::new());
+        let start = |id: &str| {
+            tool_result(
+                "start_exercise",
+                &json!({"block_id": id}),
+                &b,
+                &mut Map::new(),
+            )
+        };
         assert_eq!(show("h_intro"), "ok");
         assert_eq!(show("nope"), "error: unknown_block");
         assert_eq!(start("q_discount"), PAUSED_WAITING);
@@ -863,20 +888,64 @@ mod tests {
         assert_eq!(start("p_what"), "error: not_an_exercise");
         assert_eq!(start("nope"), "error: unknown_block");
         assert_eq!(
-            tool_result("end_call", &json!({"reason": "silence"}), &b, &none),
+            tool_result(
+                "end_call",
+                &json!({"reason": "silence"}),
+                &b,
+                &mut Map::new()
+            ),
             "ok"
         );
         let fixed = json!({"start_exercise": "error: lesson_completed"});
-        let fixed = fixed.as_object().unwrap();
-        assert_eq!(
-            tool_result(
-                "start_exercise",
-                &json!({"block_id": "q_discount"}),
-                &b,
-                fixed
-            ),
-            "error: lesson_completed"
-        );
+        let mut fixed = fixed.as_object().unwrap().clone();
+        for _ in 0..2 {
+            assert_eq!(
+                tool_result(
+                    "start_exercise",
+                    &json!({"block_id": "q_discount"}),
+                    &b,
+                    &mut fixed
+                ),
+                "error: lesson_completed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_of_tool_results_is_consumed_per_tool_then_the_default_answers() {
+        let b = blocks();
+        let mut fixed = json!({"start_exercise": ["first", "second"]})
+            .as_object()
+            .unwrap()
+            .clone();
+        let mut call =
+            |name: &str| tool_result(name, &json!({"block_id": "q_discount"}), &b, &mut fixed);
+        assert_eq!(call("start_exercise"), "first");
+        // Another tool does not consume the list.
+        assert_eq!(call("show_block"), "ok");
+        assert_eq!(call("start_exercise"), "second");
+        assert_eq!(call("start_exercise"), PAUSED_WAITING);
+    }
+
+    #[test]
+    fn a_tool_result_that_is_not_a_string_or_a_list_of_strings_is_refused() {
+        let problem = |v: &str| {
+            let text = format!(
+                r#"{{"suite": "teacher/t", "defaults": {{"lesson_file": "lesson.en.txt"}},
+                    "cases": [{{"id": "c", "steps": [{{"learner": "a", "tool_results": {{"show_block": {v}}}}}]}}]}}"#
+            );
+            let suite = Suite::parse("teacher/t", &text);
+            suite.map_or_else(|e| format!("{e:#}"), |_| String::new())
+        };
+        assert_eq!(problem(r#""ok""#), "");
+        assert_eq!(problem(r#"["ok", "ok"]"#), "");
+        for bad in ["1", r#"["ok", 1]"#] {
+            assert!(
+                problem(bad).contains("array of strings"),
+                "{}",
+                problem(bad)
+            );
+        }
     }
 
     #[test]

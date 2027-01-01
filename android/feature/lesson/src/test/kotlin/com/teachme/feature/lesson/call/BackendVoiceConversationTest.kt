@@ -40,7 +40,7 @@ private class LessonHost : CallLessonHost {
     override val lessonCompleted = false
 
     override fun block(blockId: String) =
-        mapOf("h1" to CallBlockInfo("heading", null), "q1" to CallBlockInfo("quiz_single", null))[blockId]
+        mapOf("h1" to CallBlockInfo("heading", null, false), "q1" to CallBlockInfo("quiz_single", null, false))[blockId]
 
     override fun bringIntoView(blockId: String) {
         shown += blockId
