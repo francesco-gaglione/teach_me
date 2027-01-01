@@ -3,7 +3,6 @@ package com.teachme.feature.lesson.call
 import com.teachme.core.model.ApiError
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
-import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
 import com.teachme.core.model.CallStart
@@ -113,10 +112,13 @@ private class FakeHost(
     var completed: Boolean = false,
     val blocks: Map<String, CallBlockInfo> =
         mapOf(
-            "h1" to CallBlockInfo("heading", null),
-            "q1" to CallBlockInfo("quiz_single", null),
-            "q2" to CallBlockInfo("fill_blank", AttemptOutcome.Correct),
-            "q3" to CallBlockInfo("open_answer", AttemptOutcome.Incorrect),
+            "h1" to CallBlockInfo("heading", null, canTakeNewAttempt = false),
+            "q1" to CallBlockInfo("quiz_single", null, canTakeNewAttempt = false),
+            "q2" to CallBlockInfo("fill_blank", ExerciseResultOutcome.Correct, canTakeNewAttempt = false),
+            "q3" to CallBlockInfo("fill_blank", ExerciseResultOutcome.Wrong, canTakeNewAttempt = true),
+            "q4" to CallBlockInfo("quiz_multi", ExerciseResultOutcome.Partial, canTakeNewAttempt = true),
+            "q5" to CallBlockInfo("open_answer", ExerciseResultOutcome.Partial, canTakeNewAttempt = false),
+            "q6" to CallBlockInfo("flashcard", ExerciseResultOutcome.Correct, canTakeNewAttempt = true),
         ),
 ) : CallLessonHost {
     val shown = mutableListOf<String>()
@@ -278,10 +280,86 @@ class CallSessionTest {
         }
 
     @Test
-    fun startExerciseRetriesAnIncorrectOne() =
+    fun startExerciseReportsAnEarlierWrongOneThenPausesOnRetry() =
         runTest {
             val r = rig().started()
+            assertEquals(
+                "already_answered outcome=wrong: say in one short sentence " +
+                    "how it went last time, with no solution, then either call " +
+                    "start_exercise on this block once more for one retry or go on to the next block",
+                r.conv.tool("start_exercise", "block_id" to "q3"),
+            )
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            assertEquals(emptyList<Boolean>(), r.conv.muted)
+            assertEquals(emptyList<String>(), r.host.shown)
             assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q3"))
+            assertEquals(CallPhase.Paused, r.session.state.value.phase)
+        }
+
+    @Test
+    fun resultOfAMissedRetryAfterAlreadyAnsweredCarriesTheInstruction() =
+        runTest {
+            val r = rig().started()
+            val instruction =
+                ": say kindly it is still not right, explain the key idea in one or two sentences " +
+                    "without the solution, then go on to the next block"
+            listOf(
+                Triple("q3", ExerciseResultOutcome.Wrong, instruction),
+                Triple("q4", ExerciseResultOutcome.Partial, instruction),
+                Triple("q3", ExerciseResultOutcome.Correct, ""),
+                Triple("q4", ExerciseResultOutcome.Pending, ""),
+                // Never answered before the call: no already_answered, so no instruction.
+                Triple("q1", ExerciseResultOutcome.Wrong, ""),
+            ).forEach { (block, outcome, suffix) ->
+                if (r.conv.tool("start_exercise", "block_id" to block) != PAUSED_WAITING) {
+                    assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to block))
+                }
+                r.session.resumeFromPause("[exercise_result] $block", outcome)
+                assertEquals("[exercise_result] $block$suffix", r.conv.messages.last())
+            }
+        }
+
+    @Test
+    fun aMissedRetryAfterACorrectEarlierResultCarriesNoInstruction() =
+        runTest {
+            val r = rig().started()
+            val earlier = r.conv.tool("start_exercise", "block_id" to "q6")
+            assertEquals("already_answered outcome=correct: $SAY_GOT_IT_RIGHT", earlier)
+            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q6"))
+            r.session.resumeFromPause("[exercise_result] q6", ExerciseResultOutcome.Wrong)
+            assertEquals("[exercise_result] q6", r.conv.messages.last())
+        }
+
+    @Test
+    fun startExerciseNeverPausesOnABlockThatTakesNoNewAttempt() =
+        runTest {
+            val r = rig().started()
+            repeat(2) {
+                assertEquals(
+                    "already_answered outcome=partial retry=no: say in one short sentence " +
+                        "how it went last time, with no solution (one short hint on the method is allowed), " +
+                        "then go on to the next block",
+                    r.conv.tool("start_exercise", "block_id" to "q5"),
+                )
+            }
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
+            assertEquals(emptyList<Boolean>(), r.conv.muted)
+            assertEquals(emptyList<String>(), r.host.shown)
+            r.conv.tool("end_call")
+            assertEquals("error: unknown_block", r.conv.tool("start_exercise", "block_id" to "q5"))
+        }
+
+    @Test
+    fun startExerciseReportsAnEarlierPartialOne() =
+        runTest {
+            val r = rig().started()
+            assertEquals(
+                "already_answered outcome=partial: say in one short sentence " +
+                    "how it went last time, with no solution, then either call " +
+                    "start_exercise on this block once more for one retry or go on to the next block",
+                r.conv.tool("start_exercise", "block_id" to "q4"),
+            )
+            assertEquals(CallPhase.Active, r.session.state.value.phase)
         }
 
     @Test
@@ -290,7 +368,11 @@ class CallSessionTest {
             val r = rig().started()
             assertEquals("error: unknown_block", r.conv.tool("start_exercise", "block_id" to "nope"))
             assertEquals("error: not_an_exercise", r.conv.tool("start_exercise", "block_id" to "h1"))
-            assertEquals("already_answered outcome=correct", r.conv.tool("start_exercise", "block_id" to "q2"))
+            assertEquals(
+                "already_answered outcome=correct retry=no: say in one short sentence that they got it right " +
+                    "last time, then go on to the next block",
+                r.conv.tool("start_exercise", "block_id" to "q2"),
+            )
             r.host.completed = true
             assertEquals("error: lesson_completed", r.conv.tool("start_exercise", "block_id" to "q1"))
             assertEquals("error: not_an_exercise", r.conv.tool("start_exercise", "block_id" to "h1"))
@@ -730,10 +812,10 @@ class CallSessionTest {
             val r = rig().started()
             r.conv.tool("start_exercise", "block_id" to "q1")
             r.session.resumeFromPause("[exercise_result] a")
-            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q3"))
+            assertEquals(PAUSED_WAITING, r.conv.tool("start_exercise", "block_id" to "q1"))
             val s = r.session.state.value
             assertEquals(CallPhase.Paused, s.phase)
-            assertEquals("q3", s.focusedBlockId)
+            assertEquals("q1", s.focusedBlockId)
             assertEquals(false, s.teacherCommenting)
             assertEquals(true, s.micMuted)
         }

@@ -1,13 +1,13 @@
 package com.teachme.feature.lesson.call
 
-import com.teachme.core.model.AttemptOutcome
-
 /** What the call needs to know about a block of the open lesson. */
 data class CallBlockInfo(
     /** The block `type` of `sdui.md`. */
     val type: String,
-    /** The outcome of the learner's last attempt on the block; null when there is none. */
-    val lastOutcome: AttemptOutcome?,
+    /** The final result already on the block ([finalOutcome]); null when there is none. */
+    val lastOutcome: ExerciseResultOutcome?,
+    /** The learner can still make a new attempt ([canTakeNewAttempt]): a pause on the block can end. */
+    val canTakeNewAttempt: Boolean,
 )
 
 /**

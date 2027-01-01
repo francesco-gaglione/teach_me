@@ -21,11 +21,22 @@ import com.teachme.feature.lesson.call.CallPhase
 import com.teachme.feature.lesson.call.CallPresence
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.ClientToolHandler
+import com.teachme.feature.lesson.call.ExerciseResultOutcome
 import com.teachme.feature.lesson.call.PAUSED_WAITING
+import com.teachme.feature.lesson.call.SAY_GOT_IT_RIGHT
+import com.teachme.feature.lesson.call.SAY_HOW_IT_WENT_NO_RETRY
+import com.teachme.feature.lesson.call.SAY_HOW_IT_WENT_OR_RETRY
+import com.teachme.feature.lesson.call.SAY_STILL_NOT_RIGHT
 import com.teachme.feature.lesson.call.VoiceConversation
 import com.teachme.feature.lesson.call.VoiceStatus
+import com.teachme.feature.lesson.call.canTakeNewAttempt
+import com.teachme.feature.lesson.call.finalOutcome
 import com.teachme.sdui.logic.ExerciseReducers
+import com.teachme.sdui.logic.ExerciseState
 import com.teachme.sdui.logic.Outcome
+import com.teachme.sdui.logic.Rating
+import com.teachme.sdui.model.Flashcard
+import com.teachme.sdui.model.QuizMulti
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,9 +65,10 @@ private const val CALL_LESSON =
         {"id":"h1","type":"heading","level":1,"text":"Ownership"},
         {"id":"s1","type":"heading","level":2,"text":"Uno"},
         {"id":"p1","type":"paragraph","text":"Primo."},
-        {"id":"q1","type":"quiz_single","question":"?","options":[{"id":"a","text":"A","feedback":"f"},{"id":"b","text":"B","feedback":"f"}],"correct":"a"},
+        {"id":"q1","type":"quiz_multi","question":"?","options":[{"id":"a","text":"A","feedback":"f"},{"id":"b","text":"B","feedback":"f"},{"id":"c","text":"C","feedback":"f"}],"correct":["a","b"]},
         {"id":"s2","type":"heading","level":2,"text":"Due"},
-        {"id":"q2","type":"quiz_single","question":"?","options":[{"id":"a","text":"A","feedback":"f"},{"id":"b","text":"B","feedback":"f"}],"correct":"a"}]}"""
+        {"id":"q2","type":"quiz_single","question":"?","options":[{"id":"a","text":"A","feedback":"f"},{"id":"b","text":"B","feedback":"f"}],"correct":"a"},
+        {"id":"f1","type":"flashcard","front":"F","back":"B"}]}"""
 
 private class StubCalls : CallsApi {
     var availabilityResult: ApiResult<CallAvailability> = ApiResult.Success(CallAvailability.Unavailable)
@@ -412,11 +424,14 @@ class LessonCallHostTest {
         vmTest {
             val vm = inCall()
             vm.continueLesson()
-            vm.updateExercise("q1") { it.copy(checked = true, outcome = Outcome.Correct) }
+            vm.updateExercise("q1") { it.copy(attempts = 1, checked = true, outcome = Outcome.Correct) }
             val info = callBlockInfo(ready(vm), "q1")
-            assertEquals("quiz_single", info?.type)
-            assertEquals(AttemptOutcome.Correct, info?.lastOutcome)
-            assertEquals("already_answered outcome=correct", voice.tool("start_exercise", "q1"))
+            assertEquals("quiz_multi", info?.type)
+            assertEquals(ExerciseResultOutcome.Correct, info?.lastOutcome)
+            assertEquals(
+                "already_answered outcome=correct retry=no: $SAY_GOT_IT_RIGHT",
+                voice.tool("start_exercise", "q1"),
+            )
             assertNull(callBlockInfo(ready(vm), "nope"))
         }
 
@@ -464,10 +479,163 @@ class LessonCallHostTest {
             val vm = inCall()
             wrongCheck(vm)
             runCurrent()
-            voice.tool("start_exercise", "q1")
+            assertEquals(
+                "already_answered outcome=wrong: $SAY_HOW_IT_WENT_OR_RETRY",
+                voice.tool("start_exercise", "q1"),
+            )
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "q1"))
             runCurrent()
             assertEquals(CallPhase.Paused, vm.callState.value.phase)
             assertEquals(emptyList<String>(), voice.messages)
+            vm.updateExercise("q1") { it.copy(attempts = 2, checked = true, outcome = Outcome.Incorrect) }
+            runCurrent()
+            assertEquals(
+                listOf("[exercise_result] block=q1 outcome=wrong feedback=\"\": $SAY_STILL_NOT_RIGHT"),
+                voice.messages,
+            )
+        }
+
+    @Test
+    fun `a flashcard rating reopened and given again unchanged resumes the call`() =
+        vmTest {
+            val vm = inCall()
+            voice.tool("start_exercise", "f1")
+            runCurrent()
+            vm.updateExercise("f1") { it.copy(revealed = true, rating = Rating.Good) }
+            runCurrent()
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "f1"))
+            runCurrent()
+            vm.updateExercise("f1", ExerciseReducers::reopenRating)
+            runCurrent()
+            assertEquals(CallPhase.Paused, vm.callState.value.phase)
+            vm.updateExercise("f1") { ExerciseReducers.rate(it, Rating.Good) }
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+            assertEquals(2, voice.messages.size)
+            assertEquals("[exercise_result] block=f1 outcome=correct feedback=\"\"", voice.messages[1])
+        }
+
+    @Test
+    fun `a checked single choice quiz is never paused on`() =
+        vmTest {
+            val vm = inCall()
+            vm.updateExercise("q2") { it.copy(attempts = 1, checked = true, outcome = Outcome.Incorrect) }
+            runCurrent()
+            repeat(2) {
+                assertEquals(
+                    "already_answered outcome=wrong retry=no: $SAY_HOW_IT_WENT_NO_RETRY",
+                    voice.tool("start_exercise", "q2"),
+                )
+            }
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `an exercise of a section already left takes no new attempt`() =
+        vmTest {
+            val vm = inCall()
+            vm.continueLesson()
+            wrongCheck(vm)
+            runCurrent()
+            assertEquals(true, callBlockInfo(ready(vm), "q1")?.canTakeNewAttempt)
+            vm.continueLesson()
+            runCurrent()
+            assertEquals(
+                "already_answered outcome=wrong retry=no: $SAY_HOW_IT_WENT_NO_RETRY",
+                voice.tool("start_exercise", "q1"),
+            )
+        }
+
+    @Test
+    fun `the app retry rule decides whether a block takes a new attempt`() {
+        val wrong = ExerciseState(attempts = 1, checked = true, outcome = Outcome.Incorrect)
+        val multi = QuizMulti(id = "m", question = "?", options = emptyList(), correct = emptyList())
+        assertEquals(true, canTakeNewAttempt(multi, wrong, locked = false))
+        assertEquals(false, canTakeNewAttempt(multi, wrong, locked = true))
+        assertEquals(false, canTakeNewAttempt(multi, wrong.copy(attempts = 2), locked = false))
+        assertEquals(false, canTakeNewAttempt(multi, wrong.copy(outcome = Outcome.Correct), locked = false))
+        val card = Flashcard(id = "f", front = "F", back = "B")
+        val rated = ExerciseState(rating = Rating.Again)
+        assertEquals(true, canTakeNewAttempt(card, rated, locked = false))
+        assertEquals(false, canTakeNewAttempt(card, rated, locked = true))
+    }
+
+    @Test
+    fun `a rated flashcard is reported from its rating`() {
+        val rated = { rating: Rating -> finalOutcome("flashcard", ExerciseState(rating = rating)) }
+        assertEquals(ExerciseResultOutcome.Wrong, rated(Rating.Again))
+        assertEquals(ExerciseResultOutcome.Partial, rated(Rating.Hard))
+        assertEquals(ExerciseResultOutcome.Correct, rated(Rating.Good))
+        assertEquals(ExerciseResultOutcome.Correct, rated(Rating.Easy))
+        assertNull(finalOutcome("flashcard", ExerciseState(revealed = true)))
+    }
+
+    @Test
+    fun `an open answer that is not settled has no final result`() {
+        val graded = ExerciseState(submitted = true, outcome = Outcome.Partial, feedback = "Quasi.")
+        assertEquals(ExerciseResultOutcome.Partial, finalOutcome("open_answer", graded))
+        assertNull(finalOutcome("open_answer", graded.copy(followUp = "Perché?")))
+        assertNull(finalOutcome("open_answer", graded.copy(evaluating = true)))
+        assertNull(finalOutcome("open_answer", ExerciseState()))
+    }
+
+    @Test
+    fun `a submitted open answer with an outcome and no feedback is never paused on`() =
+        vmTest {
+            val vm = inOpenAnswerCall()
+            vm.updateExercise("oa") { it.copy(submitted = true, outcome = Outcome.Partial) }
+            runCurrent()
+            assertEquals(
+                "already_answered outcome=partial retry=no: $SAY_HOW_IT_WENT_NO_RETRY",
+                voice.tool("start_exercise", "oa"),
+            )
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `a submitted open answer still waiting for its grade is never paused on`() =
+        vmTest {
+            val vm = inOpenAnswerCall()
+            vm.updateExercise("oa") { it.copy(submitted = true, serverPending = true) }
+            runCurrent()
+            repeat(2) {
+                assertEquals(
+                    "already_answered outcome=pending retry=no: say in one short sentence that their answer is " +
+                        "still waiting to be graded, then go on to the next block",
+                    voice.tool("start_exercise", "oa"),
+                )
+            }
+            runCurrent()
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `an open answer being evaluated pauses the call until its grade`() =
+        vmTest {
+            backend.grade = { _ -> AttemptOutcome.Partial to "Quasi." }
+            val vm = inOpenAnswerCall()
+            // Grading is in flight: the grader has not answered yet.
+            answer(vm, "Prima.", followUp = false)
+            assertEquals(true, ready(vm).exercise("oa").evaluating)
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "oa"))
+            // The grade of the attempt that was in flight when the pause began ends it.
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=oa outcome=partial feedback=\"Quasi.\""), voice.messages)
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
+        }
+
+    @Test
+    fun `an open answer being evaluated that ends pending resumes the call`() =
+        vmTest {
+            // The default grader answers null: the server stores it as pending.
+            val vm = inOpenAnswerCall()
+            answer(vm, "Prima.", followUp = false)
+            assertEquals(PAUSED_WAITING, voice.tool("start_exercise", "oa"))
+            runCurrent()
+            assertEquals(listOf("[exercise_result] block=oa outcome=pending feedback=\"\""), voice.messages)
+            assertEquals(CallPhase.Active, vm.callState.value.phase)
         }
 
     @Test
@@ -505,8 +673,8 @@ class LessonCallHostTest {
             assertEquals(emptyList<String>(), voice.messages)
         }
 
-    /** A socratic lesson with the open answer "oa" in the first section, a call running and paused on it. */
-    private suspend fun TestScope.pausedOnOpenAnswer(): LessonViewModel {
+    /** A socratic lesson with the open answer "oa" in the first section and a call running. */
+    private fun TestScope.inOpenAnswerCall(): LessonViewModel {
         backend.view =
             ApiResult.Success(
                 LessonView(lesson().copy(tutoringMode = TutoringMode.Socratic), SMALL_LESSON, emptyList(), null),
@@ -515,6 +683,12 @@ class LessonCallHostTest {
         runCurrent()
         vm.startCall()
         runCurrent()
+        return vm
+    }
+
+    /** [inOpenAnswerCall], paused on "oa". */
+    private suspend fun TestScope.pausedOnOpenAnswer(): LessonViewModel {
+        val vm = inOpenAnswerCall()
         voice.tool("start_exercise", "oa")
         runCurrent()
         assertEquals(CallPhase.Paused, vm.callState.value.phase)

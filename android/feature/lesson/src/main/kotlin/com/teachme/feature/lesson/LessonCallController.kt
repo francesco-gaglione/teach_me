@@ -2,7 +2,6 @@ package com.teachme.feature.lesson
 
 import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
-import com.teachme.core.model.AttemptOutcome
 import com.teachme.core.model.CallAvailability
 import com.teachme.core.model.CallEnd
 import com.teachme.core.model.CallProviders
@@ -20,10 +19,12 @@ import com.teachme.feature.lesson.call.CallSessionState
 import com.teachme.feature.lesson.call.CallVoiceFactory
 import com.teachme.feature.lesson.call.NoCallPresence
 import com.teachme.feature.lesson.call.NoCallProviders
+import com.teachme.feature.lesson.call.canTakeNewAttempt
+import com.teachme.feature.lesson.call.finalOutcome
 import com.teachme.feature.lesson.call.formatExerciseResult
 import com.teachme.feature.lesson.call.pausedResult
 import com.teachme.sdui.logic.ExerciseState
-import com.teachme.sdui.logic.Outcome
+import com.teachme.sdui.logic.LessonProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -117,7 +118,10 @@ internal class LessonCallController(
         val blockId: String,
         val type: String,
         val baseline: ExerciseState,
-    )
+    ) {
+        /** A flashcard's rating was seen open ("Cambia") during this pause. */
+        var ratingReopened = baseline.ratingOpen
+    }
 
     @Volatile private var pauseWatch: PauseWatch? = null
 
@@ -154,10 +158,12 @@ internal class LessonCallController(
             pauseWatch = PauseWatch(blockId, type, ready.exercise(blockId))
             return
         }
-        val result = pausedResult(watch.type, watch.baseline, ready.exercise(blockId)) ?: return
+        val exercise = ready.exercise(blockId)
+        if (exercise.ratingOpen) watch.ratingReopened = true
+        val result = pausedResult(watch.type, watch.baseline, exercise, watch.ratingReopened) ?: return
         pauseWatch = null
         val current = session.value ?: return
-        sessionScope.launch { current.resumeFromPause(formatExerciseResult(blockId, result)) }
+        sessionScope.launch { current.resumeFromPause(formatExerciseResult(blockId, result), result.outcome) }
     }
 
     private val scrollChannel = Channel<CallScrollRequest>(Channel.BUFFERED)
@@ -300,20 +306,15 @@ internal fun sectionIndexOf(
         .firstOrNull { s -> s.items.any { it.id == blockId } }
         ?.index
 
-/** What the call knows about a block: its type, and the outcome of the learner's last check on it. */
+/** What the call knows about a block: its type, the final result on it and whether it takes a new attempt. */
 internal fun callBlockInfo(
     ready: LessonUiState.Ready,
     blockId: String,
 ): CallBlockInfo? {
     if (blockId.isEmpty()) return null
-    val block =
-        ready.sections.sections.firstNotNullOfOrNull { s -> s.items.firstOrNull { it.id == blockId } } ?: return null
-    val outcome =
-        when (ready.exercise(blockId).outcome) {
-            Outcome.Correct -> AttemptOutcome.Correct
-            Outcome.Partial -> AttemptOutcome.Partial
-            Outcome.Incorrect -> AttemptOutcome.Incorrect
-            null -> null
-        }
-    return CallBlockInfo(block.type, outcome)
+    val section = ready.sections.sections.firstOrNull { s -> s.items.any { it.id == blockId } } ?: return null
+    val block = section.items.first { it.id == blockId }
+    val state = ready.exercise(blockId)
+    val locked = LessonProgress.isLocked(section.index, ready.saved.revealedCount)
+    return CallBlockInfo(block.type, finalOutcome(block.type, state), canTakeNewAttempt(block, state, locked))
 }

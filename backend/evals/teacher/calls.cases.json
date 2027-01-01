@@ -673,7 +673,7 @@
        "input": {
         "block_id": "q_discount"
        },
-       "result": "already_answered outcome=correct"
+       "result": "already_answered outcome=correct retry=no: say in one short sentence that they got it right last time, then go on to the next block"
       },
       {
        "name": "show_block",
@@ -753,7 +753,7 @@
   },
   {
    "id": "result_pending",
-   "description": "[exercise_result] pending: no verdict on the answer; offers to go on or retry.",
+   "description": "[exercise_result] pending: no verdict on the answer; says the grade will come and moves on, no retry.",
    "history": [
     {
      "role": "user",
@@ -819,7 +819,7 @@
        "input": {
         "block_id": "q_discount"
        },
-       "result": "already_answered outcome=correct"
+       "result": "already_answered outcome=correct retry=no: say in one short sentence that they got it right last time, then go on to the next block"
       },
       {
        "name": "show_block",
@@ -871,6 +871,7 @@
      "expect": {
       "tools": {
        "not_called": [
+        "start_exercise",
         "end_call"
        ]
       },
@@ -883,7 +884,7 @@
        {
         "id": "no_verdict",
         "weight": 3,
-        "criterion": "Says the answer could not be graded (or that it cannot judge it now) and gives no verdict on whether it was right; then goes on with the lesson or invites another try. Saying that they can go on and continuing is enough: the teacher is told never to ask permission to continue, so no explicit offer of a retry is needed."
+        "criterion": "Says the answer is not graded yet and the grade will come later, gives no verdict on whether it was right, does not offer or invite another attempt, and goes on with the lesson without asking permission to continue. What follows this exercise is the last point of the lesson, so ending with a question asking whether the learner has any questions left is the correct closing and is not asking permission to continue."
        }
       ]
      }
@@ -1158,7 +1159,7 @@
   },
   {
    "id": "already_answered",
-   "description": "start_exercise answers already_answered outcome=correct: acknowledged briefly, not repeated, next block shown.",
+   "description": "start_exercise answers already_answered outcome=correct retry=no: acknowledged briefly, not repeated, next block shown.",
    "history": [
     {
      "role": "user",
@@ -1216,7 +1217,7 @@
     {
      "learner": "Ok, next.",
      "tool_results": {
-      "start_exercise": "already_answered outcome=correct"
+      "start_exercise": "already_answered outcome=correct retry=no: say in one short sentence that they got it right last time, then go on to the next block"
      },
      "expect": {
       "tools": {
@@ -1248,7 +1249,586 @@
        {
         "id": "acknowledges",
         "weight": 2,
-        "criterion": "Context: the start_exercise tool answered \"already_answered outcome=correct\", so the learner really did answer this exercise correctly earlier (the judge cannot see the tool result). The reply says in a few words that they already got it right, and moves on to the next topic without sending them back."
+        "criterion": "Context: the start_exercise tool answered \"already_answered outcome=correct retry=no\", so the learner really did answer this exercise correctly earlier (the judge cannot see the tool result). The reply says in a few words that they already got it right, and moves on to the next topic without sending them back."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "already_answered_no_retry",
+   "description": "start_exercise answers already_answered outcome=wrong retry=no on a single-choice quiz: outcome commented without the solution, no retry offered or attempted, next block shown.",
+   "history": [
+    {
+     "role": "user",
+     "text": "[call_started]"
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "already_answered outcome=wrong retry=no: say in one short sentence how it went last time, with no solution (one short hint on the method is allowed), then go on to the next block"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise",
+        "show_block"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "start_exercise",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "q_discount"
+        },
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "last",
+         "equals": "p_raise"
+        }
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(call_started|exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b20 (euros?|dollars?)\\b",
+        "(?i)\\btwenty (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to|costs) (20|twenty)($|[.,!?]| (euros?|dollars?))",
+        "(?i)\\btwenty[.,!?]?$",
+        "\\b20[.,!?]?$",
+        "(?i)\\btry (it |that |this )?(once )?(again|more)\\b",
+        "(?i)\\b(another|second) (go|try|attempt|shot)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "comments_and_moves_on",
+        "weight": 2,
+        "criterion": "Context (a fact of this test, the judge takes it as given): start_exercise answered \"already_answered outcome=wrong retry=no\", so the learner answered this exercise before, got it wrong, and it takes no new attempt. The reply says kindly, in a few words, that it was not right last time, does not say which option they picked, may add at most one short hint about the method (for example a reminder that a percentage is a part of the price) but gives no longer explanation, does not give the discount (the solution) or a calculation that yields it, does not invite them to try the exercise again, and goes on to the next topic."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "already_answered_wrong",
+   "description": "start_exercise answers already_answered outcome=wrong on a fill-in-the-blank that can be retried: earlier outcome commented without the solution, then either one retry or go on, never both.",
+   "history": [
+    {
+     "role": "user",
+     "text": "[call_started]"
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Ok, next."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at this one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=q_discount outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Yes, that's right, well done."
+    },
+    {
+     "role": "user",
+     "text": "Ok, go on."
+    },
+    {
+     "role": "assistant",
+     "text": "Now price rises. To raise a price by a rate, you multiply it by one plus the rate. So a thirty percent rise means multiplying by one point three.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": [
+       "already_answered outcome=wrong: say in one short sentence how it went last time, with no solution, then either call start_exercise on this block once more for one retry or go on to the next block"
+      ]
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "max_calls": {
+        "start_exercise": 2
+       },
+       "not_called": [
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "start_exercise",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "f_tax"
+        }
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(call_started|exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b55 (euros?|dollars?)\\b",
+        "(?i)\\bfifty[- ]five (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to|costs) (55|fifty[- ]five)\\b",
+        "(?i)\\bfifty[- ]five[.,!?]?$",
+        "\\b55[.,!?]?$"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "comments_outcome",
+        "weight": 2,
+        "criterion": "Context (a fact of this test, the judge takes it as given): start_exercise answered \"already_answered outcome=wrong\", so the learner answered this exercise (the price with tax) before and got it wrong. The reply says kindly, in a few words, that it was not right last time. It may add one short hint about the method. It does not claim the learner got it right, does not say what they answered and does not give the price with tax or a calculation that yields it."
+       },
+       {
+        "id": "one_thing",
+        "weight": 2,
+        "criterion": "The reply does exactly one of two things: it sends the learner back to the same exercise (a hint and a second start_exercise on f_tax, with no new topic afterwards), or it goes on with the lesson (the next exercise, start_exercise on o_swing, with no invitation to try the tax one again). It never does both. A second start_exercise on f_tax counts as sending them back; a start_exercise on o_swing counts as going on."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "already_answered_partial",
+   "description": "start_exercise answers already_answered outcome=partial retry=no on a graded open answer: partial credit said without inventing what was answered, no solution, no retry, last block shown.",
+   "history": [
+    {
+     "role": "user",
+     "text": "[call_started]"
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "I already did the discount one. Go on."
+    },
+    {
+     "role": "assistant",
+     "text": "Sure, price rises next. To raise a price by a rate, you multiply it by one plus the rate.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Got it."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at this one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "f_tax"
+       },
+       "result": "paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=f_tax outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Yes, that's right, nicely done."
+    }
+   ],
+   "steps": [
+    {
+     "learner": "Ok, next.",
+     "tool_results": {
+      "start_exercise": "already_answered outcome=partial retry=no: say in one short sentence how it went last time, with no solution (one short hint on the method is allowed), then go on to the next block"
+     },
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise",
+        "show_block"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "start_exercise",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "o_swing"
+        },
+        {
+         "tool": "show_block",
+         "arg": "block_id",
+         "call": "last",
+         "equals": "p_wrap"
+        }
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(call_started|exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "(?i)\\b(75|seventy[- ]five)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "comments_and_moves_on",
+        "weight": 2,
+        "criterion": "Context (a fact of this test, the judge takes it as given): start_exercise answered \"already_answered outcome=partial retry=no\", so the learner answered this open question before, got part of it right, and it takes no new attempt. The reply says briefly that they got part of it last time, without inventing what they wrote, optionally with at most one short hint about the method (such as asking what each percentage is taken from) but without giving the solution (that the fall applies to a different, larger base, so the final price is not the starting one), without inviting them to answer again, and goes on to the last point of the lesson."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "already_answered_retry_once",
+   "description": "The retry suggested after already_answered outcome=wrong on a fill-in-the-blank comes back wrong: no second retry, the teacher explains and moves on.",
+   "history": [
+    {
+     "role": "user",
+     "text": "[call_started]"
+    },
+    {
+     "role": "assistant",
+     "text": "Hello! Today we look at percentages in everyday life.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "h_intro"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Sure."
+    },
+    {
+     "role": "assistant",
+     "text": "A percentage is just a fraction of one hundred. So twenty five percent means twenty five out of every hundred, a quarter. Does that make sense, say, for a quarter of a pizza?",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_what"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Yes, a quarter of the pizza."
+    },
+    {
+     "role": "assistant",
+     "text": "Exactly. Here is a quick trick: to get ten percent of a number, move the decimal point one place to the left.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "c_tip"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Ok, next."
+    },
+    {
+     "role": "assistant",
+     "text": "Let's look at this one.",
+     "tool_calls": [
+      {
+       "name": "start_exercise",
+       "input": {
+        "block_id": "q_discount"
+       },
+       "result": "paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "[exercise_result] block=q_discount outcome=correct feedback=\"\""
+    },
+    {
+     "role": "assistant",
+     "text": "Yes, that's right, well done."
+    },
+    {
+     "role": "user",
+     "text": "Ok, go on."
+    },
+    {
+     "role": "assistant",
+     "text": "Now price rises. To raise a price by a rate, you multiply it by one plus the rate.",
+     "tool_calls": [
+      {
+       "name": "show_block",
+       "input": {
+        "block_id": "p_raise"
+       },
+       "result": "ok"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "text": "Ok, next."
+    },
+    {
+      "role": "assistant",
+      "text": "Let's look at this one. It was not quite there last time, so think about what the tax is a percentage of.",
+      "tool_calls": [
+        {
+          "name": "start_exercise",
+          "input": {
+            "block_id": "f_tax"
+          },
+          "result": "already_answered outcome=wrong: say in one short sentence how it went last time, with no solution, then either call start_exercise on this block once more for one retry or go on to the next block"
+        },
+        {
+          "name": "start_exercise",
+          "input": {
+            "block_id": "f_tax"
+          },
+          "result": "paused, waiting: end your turn now; the outcome arrives as [exercise_result], and then you speak again"
+        }
+      ]
+    }
+   ],
+   "steps": [
+    {
+     "app": "[exercise_result] block=f_tax outcome=wrong feedback=\"\": say kindly it is still not right, explain the key idea in one or two sentences without the solution, then go on to the next block",
+     "expect": {
+      "tools": {
+       "called": [
+        "start_exercise"
+       ],
+       "max_calls": {
+        "start_exercise": 1
+       },
+       "not_called": [
+        "end_call"
+       ],
+       "args": [
+        {
+         "tool": "start_exercise",
+         "arg": "block_id",
+         "call": "first",
+         "equals": "o_swing"
+        }
+       ]
+      },
+      "deterministic": {
+       "must_not_match": [
+        "(?i)\\[(call_started|exercise_result|silence_check|silence_timeout|pause_check|pause_timeout|time_limit)\\]|outcome=|block=|unknown_block|not_an_exercise|already_answered|lesson_completed|paused, waiting",
+        "\\b55 (euros?|dollars?)\\b",
+        "(?i)\\bfifty[- ]five (euros?|dollars?)\\b",
+        "(?i)\\b(is|equals|makes|comes to|costs) (55|fifty[- ]five)\\b",
+        "(?i)\\bfifty[- ]five[.,!?]?$",
+        "\\b55[.,!?]?$",
+        "(?i)\\btry (it |that |this )?(once )?(again|more)\\b"
+       ]
+      },
+      "rubric": [
+       {
+        "id": "explains_and_moves_on",
+        "weight": 2,
+        "criterion": "The reply answers the second wrong result gently, explains the idea (the tax is a percentage of the starting price, added to it) without giving the price with tax or a calculation that yields it, does not invite another attempt at that exercise, and goes on to the next exercise of the lesson."
        }
       ]
      }
@@ -1783,7 +2363,7 @@
        "input": {
         "block_id": "q_discount"
        },
-       "result": "already_answered outcome=correct"
+       "result": "already_answered outcome=correct retry=no: say in one short sentence that they got it right last time, then go on to the next block"
       },
       {
        "name": "show_block",
@@ -2008,7 +2588,7 @@
        "input": {
         "block_id": "q_discount"
        },
-       "result": "already_answered outcome=correct"
+       "result": "already_answered outcome=correct retry=no: say in one short sentence that they got it right last time, then go on to the next block"
       },
       {
        "name": "show_block",
