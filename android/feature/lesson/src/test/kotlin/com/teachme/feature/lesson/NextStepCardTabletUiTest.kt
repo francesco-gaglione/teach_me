@@ -3,11 +3,20 @@ package com.teachme.feature.lesson
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import com.teachme.core.designsystem.TeachTheme
 import com.teachme.core.model.LoadError
 import com.teachme.core.model.NextStepKind
 import com.teachme.core.model.NextStepReason
@@ -186,6 +196,61 @@ class NextStepCardTabletUiTest {
         h.ready(step(NextStepKind.Wait, NextStepReason.SkillsGenerating, branchKey = null))
         rule.onNodeWithText("Sto scomponendo l'argomento in abilità").assertIsDisplayed()
         rule.onNodeWithText("Puoi lasciare l'app.", substring = true).assertIsDisplayed()
+    }
+
+    private fun awaitingMap(generation: GenerationJob) =
+        NextStepUiState(
+            NextStepLoad.Ready,
+            step(NextStepKind.Wait, NextStepReason.SkillsGenerating, branchKey = null),
+            generation = generation,
+        )
+
+    @Test
+    fun `an active preparation shows the spinner and no retry`() {
+        h.show(awaitingMap(GenerationJob.Active))
+        rule.onNodeWithTag("next-step-spinner").assertIsDisplayed()
+        rule.onNodeWithText("Riprova").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a stalled preparation says so, has no spinner and retries the read`() {
+        h.show(awaitingMap(GenerationJob.Stalled))
+        rule.onNodeWithText("La mappa non è ancora partita").assertIsDisplayed()
+        rule.onNodeWithText("Controlla che la chiave del modello", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Sto scomponendo l'argomento in abilità").assertDoesNotExist()
+        rule.onNodeWithTag("next-step-spinner").assertDoesNotExist()
+        rule.onNodeWithText("Riprova").performClick()
+        assertEquals(1, h.retried)
+        // The state the card opened with is not announced again.
+        rule.onNodeWithTag("next-step-announcer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a failed preparation says so, with no spinner and no button`() {
+        h.show(awaitingMap(GenerationJob.Failed))
+        rule.onNodeWithText("Non sono riuscito a scomporre l'argomento").assertIsDisplayed()
+        rule.onNodeWithText("Puoi riprovare dalla mappa.").assertIsDisplayed()
+        rule.onNodeWithTag("next-step-spinner").assertDoesNotExist()
+        rule.onNode(hasClickAction()).assertDoesNotExist()
+        rule.onNodeWithTag("next-step-announcer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a change to stalled or failed is announced politely`() {
+        var generation by mutableStateOf(GenerationJob.Active)
+        rule.setContent { TeachTheme { NextStepCard(awaitingMap(generation), h.actions) } }
+        rule.onNodeWithTag("next-step-announcer").assertDoesNotExist()
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        listOf(
+            GenerationJob.Stalled to "La mappa non è ancora partita",
+            GenerationJob.Failed to "Non sono riuscito a scomporre l'argomento",
+        ).forEach { (next, title) ->
+            rule.runOnIdle { generation = next }
+            rule
+                .onNodeWithTag("next-step-announcer")
+                .assert(polite)
+                .assertContentDescriptionContains(title, substring = true)
+        }
     }
 
     @Test

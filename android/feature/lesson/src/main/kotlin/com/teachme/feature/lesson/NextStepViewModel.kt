@@ -416,13 +416,11 @@ class NextStepViewModel
                 return
             }
             val jobId = step.jobId
-            val job =
-                jobId?.let { id ->
-                    (lessons.listJobs(topicId) as? ApiResult.Success)?.value?.firstOrNull {
-                        it.id ==
-                            id
-                    }
-                }
+            val jobs = jobId?.let { lessons.listJobs(topicId) }
+            // A list that could not be read says nothing about the job: the card keeps what it shows (load() already put
+            // another job id back to active).
+            if (jobs is ApiResult.Failure) return
+            val job = (jobs as? ApiResult.Success)?.value?.firstOrNull { it.id == jobId }
             when {
                 job?.status == JobStatus.Failed -> _state.update { it.copy(generation = GenerationJob.Failed) }
                 jobId == null || job?.status == JobStatus.Succeeded -> {

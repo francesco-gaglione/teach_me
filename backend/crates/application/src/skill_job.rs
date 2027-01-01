@@ -9,9 +9,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::{
     Clock, JobErrorCode, JobId, JobKind, JobProgress, JobResult, JobStatus, Mission,
-    MissionRepository, Resource, ResourceRepository, SkillBranch, SkillKey, SkillRepository,
-    SkillsStamps, SkillsState, Topic, TopicEvent, TopicEventPayload, TopicEventPublisher,
-    TopicRepository, TopicState,
+    MissionRepository, Resource, ResourceRepository, SkillBranch, SkillJobStart, SkillKey,
+    SkillRepository, SkillsStamps, SkillsState, Topic, TopicEvent, TopicEventPayload,
+    TopicEventPublisher, TopicRepository, TopicState,
 };
 
 use crate::jobs::{JobContext, JobFailure, JobHandler, JobService};
@@ -478,15 +478,14 @@ pub(crate) async fn start_after_research(
     }
     // Only a topic with no decomposition moves; one already `generating` is
     // being retried (the job failed before) and was announced when it moved.
-    let moves_from = (topic.skills_state == SkillsState::None).then_some(SkillsState::None);
     queue_skill_job(
         jobs,
         topics,
         events,
         clock,
         topic,
-        moves_from,
         JobKind::SkillDecomposition,
+        false,
     )
     .await;
 }
@@ -514,50 +513,38 @@ pub(crate) async fn start_after_mission_change(
         events,
         clock,
         topic,
-        Some(topic.skills_state),
         JobKind::SkillDecomposition,
+        false,
     )
     .await;
 }
 
-/// Moves the state from `moves_from` (when given) to `generating` with the
-/// conditional transition, queues the job and announces the topic. The stored
-/// skills and version stay untouched until the new version is saved.
+/// Moves the topic from its current skills state to `generating` and queues
+/// the job in one atomic change, then announces both. `only_first` refuses a
+/// topic that ever had a skill job. Nothing is written without a usable model
+/// key. The stored skills and version stay untouched until the new version is
+/// saved. `true` when the change was stored, also for a topic that was already
+/// `generating`: the caller that shows the topic reads it again.
 async fn queue_skill_job(
     jobs: &JobService,
     topics: &dyn TopicRepository,
     events: &dyn TopicEventPublisher,
     clock: &dyn Clock,
     topic: &Topic,
-    moves_from: Option<SkillsState>,
     kind: JobKind,
+    only_first: bool,
 ) -> bool {
-    let mut written = false;
-    if let Some(from) = moves_from {
-        let now = clock.now();
-        match topics
-            .transition_skills_state(
-                topic.user_id,
-                topic.id,
-                from,
-                SkillsState::Generating,
-                SkillsStamps::default(),
-                now,
-            )
-            .await
-        {
-            Ok(true) => written = true,
-            Ok(false) => {
-                tracing::info!(topic = %topic.id, "the skills state moved meanwhile");
-                return false;
-            }
-            Err(e) => {
-                tracing::warn!(topic = %topic.id, error = %e, "cannot mark the skills as generating");
-                return false;
-            }
-        }
+    if !jobs.llm_key_available(topic.user_id).await {
+        tracing::debug!(topic = %topic.id, kind = %kind, "no usable model key: the skill job is not queued");
+        return false;
     }
-    match jobs.enqueue(topic.user_id, topic.id, kind).await {
+    let from = topic.skills_state;
+    let job = jobs.new_job(topic.id, kind);
+    match topics
+        .start_skill_job(topic.user_id, from, &job, only_first, clock.now())
+        .await
+    {
+        Ok(SkillJobStart::Started) => jobs.announce(&job),
         // An active job exists. First decomposition: it is the one that will
         // read the topic, nothing more to do. Mission change: the map was
         // `proposed`/`confirmed`, so that job already saved and is only
@@ -568,34 +555,27 @@ async fn queue_skill_job(
         // If the job ends without having seen this mission, the next read of
         // the map finds `generating` with a succeeded job and a stale stamp
         // and queues the decomposition (`DecompositionCatchUp`).
-        Ok(_) | Err(crate::AppError::Conflict(_)) => {}
+        Ok(SkillJobStart::AlreadyActive) => {}
+        Ok(SkillJobStart::NotApplied) => {
+            tracing::info!(topic = %topic.id, "the skills state moved meanwhile");
+            return false;
+        }
         Err(e) => {
             tracing::warn!(topic = %topic.id, error = %e, kind = %kind, "cannot queue the skill job");
-            if let (true, Some(from)) = (written, moves_from) {
-                // Back only if still `generating`: a job that started in the
-                // meantime owns the state.
-                let _ = topics
-                    .transition_skills_state(
-                        topic.user_id,
-                        topic.id,
-                        SkillsState::Generating,
-                        from,
-                        SkillsStamps::default(),
-                        clock.now(),
-                    )
-                    .await;
-            }
             return false;
         }
     }
-    if written && let Ok(Some(updated)) = topics.get_system(topic.id).await {
+    // Clients are told about the topic only when its state moved.
+    if from != SkillsState::Generating
+        && let Ok(Some(updated)) = topics.get_system(topic.id).await
+    {
         events.publish(TopicEvent {
             topic_id: topic.id,
             at: now_millis(clock),
             payload: TopicEventPayload::TopicUpdated(updated),
         });
     }
-    written
+    true
 }
 
 /// Read-time safety net: a map built from an older confirmed mission than the
@@ -645,12 +625,18 @@ impl DecompositionCatchUp {
     }
 
     /// `skill_backfill`, once per topic (`skills.md` §10): only a ready topic
-    /// with no map and no backfill job ever created, whatever its status. A
-    /// failed one waits for the person's retry. The state moves `none` ->
-    /// `generating` conditionally, so concurrent reads create one job. A user
-    /// without a model key writes nothing (as the mission catch-up).
+    /// that never had a skill job, whatever its status, either with no map yet
+    /// (`none`) or left `generating` with its job lost. A failed job waits for
+    /// the person's retry. The state and the job are stored together and only
+    /// if the topic still has no skill job, so concurrent reads create one. A
+    /// user without a model key writes nothing (as the mission catch-up).
     async fn start_backfill(&self, topic: &Topic) -> bool {
-        if topic.state != TopicState::Ready || topic.skills_state != SkillsState::None {
+        if topic.state != TopicState::Ready
+            || !matches!(
+                topic.skills_state,
+                SkillsState::None | SkillsState::Generating
+            )
+        {
             return false;
         }
         // Never after a decomposition (the research queues it), nor while a
@@ -670,22 +656,22 @@ impl DecompositionCatchUp {
                 }
             }
         }
-        // Without a key the enqueue would fail after the state moved: no write
-        // at all, the first read after a key is added starts it.
-        if !self.jobs.llm_key_available(topic.user_id).await {
-            return false;
-        }
-        tracing::info!(topic = %topic.id, "backfill: starting the first decomposition of an existing topic");
-        queue_skill_job(
+        // Without a key nothing is written: the first read after a key is
+        // added starts it.
+        let started = queue_skill_job(
             &self.jobs,
             self.topics.as_ref(),
             self.events.as_ref(),
             self.clock.as_ref(),
             topic,
-            Some(SkillsState::None),
             JobKind::SkillBackfill,
+            true,
         )
-        .await
+        .await;
+        if started {
+            tracing::info!(topic = %topic.id, "backfill: started the first decomposition of an existing topic");
+        }
+        started
     }
 
     async fn catch_up_mission(&self, topic: &Topic) -> bool {
@@ -695,11 +681,9 @@ impl DecompositionCatchUp {
         // queued or running job will read the mission itself, and a failed one
         // waits for the person's retry (`skills.md` §3), so a failing model
         // is never called again on every read.
-        let moves_from = match topic.skills_state {
-            SkillsState::Proposed | SkillsState::Confirmed => Some(topic.skills_state),
-            SkillsState::Generating => None,
-            SkillsState::None => return false,
-        };
+        if topic.skills_state == SkillsState::None {
+            return false;
+        }
         // A topic without a stamp has no map built by a job (or is a backfill
         // case): its first decomposition is not this function's business.
         let stamp = match self
@@ -722,7 +706,7 @@ impl DecompositionCatchUp {
                 return false;
             }
         }
-        if moves_from.is_none() {
+        if topic.skills_state == SkillsState::Generating {
             // A map rebuilt after a backfill has the backfill as its latest job.
             match self.jobs.latest_skill_job(topic.id).await {
                 Ok(Some(job)) if job.status == JobStatus::Succeeded => {}
@@ -733,8 +717,8 @@ impl DecompositionCatchUp {
                 }
             }
         }
-        // Without a key the enqueue would fail after the state moved and the
-        // move would be undone: two writes on every poll for nothing.
+        // Without a key nothing is tried, so the caller does not read the
+        // topic again.
         if !self.jobs.llm_key_available(topic.user_id).await {
             return false;
         }
@@ -745,8 +729,8 @@ impl DecompositionCatchUp {
             self.events.as_ref(),
             self.clock.as_ref(),
             topic,
-            moves_from,
             JobKind::SkillDecomposition,
+            false,
         )
         .await;
         true

@@ -20,9 +20,9 @@ use domain::{
     MissionContent, MissionCursor, MissionRepository, MissionStatus, NewFolder, Outcome,
     Preference, PreferenceCursor, PreferenceId, PreferenceRepository, PreferenceScope,
     RecordCursor, RecordStatus, RepositoryError, ResearchOutcome, Resource, ResourceRepository,
-    ReviewCard, StateChange, StoredLesson, Stroke, StrokeRepository, TermCursor, Topic,
-    TopicCompletion, TopicCursor, TopicEvent, TopicEventPayload, TopicEventPublisher, TopicId,
-    TopicRepository, TopicResources, TopicState, UserId,
+    ReviewCard, SkillJobStart, StateChange, StoredLesson, Stroke, StrokeRepository, TermCursor,
+    Topic, TopicCompletion, TopicCursor, TopicEvent, TopicEventPayload, TopicEventPublisher,
+    TopicId, TopicRepository, TopicResources, TopicState, UserId,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -121,6 +121,37 @@ pub struct Store {
     /// `activate_with_problem`: another request's
     /// write landing between this caller's reads and its own write.
     pub before_session_update: Option<StoreHook>,
+    /// Off by default. The fakes never yield, so without it joined futures
+    /// run one after another and no race is exercised.
+    pub skill_lookup_gate: Option<Arc<LookupGate>>,
+}
+
+/// Holds the next `holds` lookups of the latest `skill_backfill` job, each
+/// with the answer it already read, until `release` has all its parties.
+pub struct LookupGate {
+    holds: Mutex<usize>,
+    pub release: tokio::sync::Barrier,
+}
+
+impl LookupGate {
+    pub fn new(holds: usize, parties: usize) -> Arc<Self> {
+        Arc::new(Self {
+            holds: Mutex::new(holds),
+            release: tokio::sync::Barrier::new(parties),
+        })
+    }
+
+    async fn pass(&self) {
+        let held = {
+            let mut holds = self.holds.lock().unwrap();
+            let held = *holds > 0;
+            *holds = holds.saturating_sub(1);
+            held
+        };
+        if held {
+            self.release.wait().await;
+        }
+    }
 }
 
 /// A stored document with its pages.
@@ -830,6 +861,42 @@ impl TopicRepository for MemRepo {
         t.skills_proposed_at = stamps.proposed_at.or(t.skills_proposed_at);
         t.skills_confirmed_at = stamps.confirmed_at.or(t.skills_confirmed_at);
         Ok(true)
+    }
+
+    async fn start_skill_job(
+        &self,
+        user: UserId,
+        from: domain::SkillsState,
+        job: &Job,
+        only_first: bool,
+        at: OffsetDateTime,
+    ) -> Result<SkillJobStart, RepositoryError> {
+        let mut s = self.0.lock().unwrap();
+        if only_first
+            && s.jobs.iter().any(|j| {
+                j.topic_id == job.topic_id
+                    && matches!(j.kind, JobKind::SkillDecomposition | JobKind::SkillBackfill)
+            })
+        {
+            return Ok(SkillJobStart::NotApplied);
+        }
+        let Some(at_index) = s
+            .topics
+            .iter()
+            .position(|t| t.id == job.topic_id && t.user_id == user && t.skills_state == from)
+        else {
+            return Ok(SkillJobStart::NotApplied);
+        };
+        // The job goes first: a failed insert must leave the topic untouched.
+        let outcome = match s.insert_job(job) {
+            Ok(()) => SkillJobStart::Started,
+            Err(RepositoryError::Conflict) => SkillJobStart::AlreadyActive,
+            Err(e) => return Err(e),
+        };
+        let topic = &mut s.topics[at_index];
+        topic.skills_state = domain::SkillsState::Generating;
+        topic.updated_at = at;
+        Ok(outcome)
     }
 
     async fn confirm_skills(
@@ -1611,23 +1678,28 @@ fn active_twin(other: &Job, job: &Job) -> bool {
         && other.status.is_active()
 }
 
-#[async_trait]
-impl JobRepository for MemRepo {
-    async fn insert(&self, job: &Job) -> Result<(), RepositoryError> {
-        let mut s = self.0.lock().unwrap();
-        match s.job_insert_fault {
+impl Store {
+    fn insert_job(&mut self, job: &Job) -> Result<(), RepositoryError> {
+        match self.job_insert_fault {
             Some(true) => return Err(RepositoryError::Conflict),
             Some(false) => return Err(RepositoryError::Storage("injected".into())),
             None => {}
         }
-        if !s.topics.iter().any(|t| t.id == job.topic_id) {
+        if !self.topics.iter().any(|t| t.id == job.topic_id) {
             return Err(RepositoryError::MissingParent);
         }
-        if job.status.is_active() && s.jobs.iter().any(|j| active_twin(j, job)) {
+        if job.status.is_active() && self.jobs.iter().any(|j| active_twin(j, job)) {
             return Err(RepositoryError::Conflict);
         }
-        s.jobs.push(job.clone());
+        self.jobs.push(job.clone());
         Ok(())
+    }
+}
+
+#[async_trait]
+impl JobRepository for MemRepo {
+    async fn insert(&self, job: &Job) -> Result<(), RepositoryError> {
+        self.0.lock().unwrap().insert_job(job)
     }
 
     async fn get(
@@ -1671,12 +1743,22 @@ impl JobRepository for MemRepo {
         kind: JobKind,
         lesson_id: Option<LessonId>,
     ) -> Result<Option<Job>, RepositoryError> {
-        let s = self.0.lock().unwrap();
-        Ok(s.jobs
-            .iter()
-            .filter(|j| j.topic_id == topic_id && j.kind == kind && j.lesson_id == lesson_id)
-            .max_by_key(|j| (j.created_at, j.id))
-            .cloned())
+        let (latest, gate) = {
+            let s = self.0.lock().unwrap();
+            let latest = s
+                .jobs
+                .iter()
+                .filter(|j| j.topic_id == topic_id && j.kind == kind && j.lesson_id == lesson_id)
+                .max_by_key(|j| (j.created_at, j.id))
+                .cloned();
+            (latest, s.skill_lookup_gate.clone())
+        };
+        if let Some(gate) = gate
+            && kind == JobKind::SkillBackfill
+        {
+            gate.pass().await;
+        }
+        Ok(latest)
     }
 
     async fn next_queued(&self, kinds: &[JobKind]) -> Result<Option<Job>, RepositoryError> {

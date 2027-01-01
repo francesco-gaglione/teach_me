@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,10 +39,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -204,9 +209,11 @@ private fun StepCard(
     modifier: Modifier,
 ) {
     val row = rowOf(step)
+    // Only the wait for the skill map has a job to follow.
+    val generation = if (row == StepRow.SkillsGenerating) state.generation else GenerationJob.Active
     val titleFocus = remember { FocusRequester() }
     var titleFocusable by remember { mutableStateOf(false) }
-    NewStepFocusEffect(row, step, state, actions, titleFocus) { titleFocusable = true }
+    NewStepFocusEffect(row, step, state.branchName, generation, actions, titleFocus) { titleFocusable = true }
     val eyebrow = stringResource(R.string.nextstep_eyebrow)
     val colors = TeachTheme.colors
     TeachCard(
@@ -218,8 +225,9 @@ private fun StepCard(
             verticalArrangement = Arrangement.spacedBy(TeachTheme.spacing.xs),
         ) {
             TeachText(eyebrow, style = TeachTheme.typography.ui.labelS, color = colors.ink)
-            StepHeader(row, step, state, titleFocus, titleFocusable)
-            StepBody(row, step, state, actions)
+            StepHeader(row, step, state, generation, titleFocus, titleFocusable)
+            StepBody(row, step, state, generation, actions)
+            GenerationAnnouncer(generation)
         }
     }
 }
@@ -229,18 +237,26 @@ private fun StepHeader(
     row: StepRow,
     step: NextStep,
     state: NextStepUiState,
+    generation: GenerationJob,
     titleFocus: FocusRequester,
     titleFocusable: Boolean,
 ) {
     val colors = TeachTheme.colors
     val branch = state.branchName
-    val title = stepTitle(row, step, branch)
+    val title = stepTitle(row, step, branch, generation)
     val reason: String =
         if (!row.knowsReason(step)) {
             stringResource(R.string.nextstep_unknown_reason)
         } else {
             when (row) {
-                StepRow.SkillsGenerating -> stringResource(R.string.nextstep_skills_generating_reason)
+                StepRow.SkillsGenerating ->
+                    stringResource(
+                        when (generation) {
+                            GenerationJob.Active -> R.string.nextstep_skills_generating_reason
+                            GenerationJob.Stalled -> R.string.pathstep_stalled_body
+                            GenerationJob.Failed -> R.string.pathstep_failed_body
+                        },
+                    )
                 StepRow.ConfirmSkills -> stringResource(R.string.nextstep_confirm_reason)
                 StepRow.Reviews -> {
                     val due = (step.dueCount ?: 0).coerceAtLeast(1)
@@ -278,7 +294,13 @@ private fun StepHeader(
     ) {
         val size = TeachTheme.layout.iconSizeSmall
         when (row) {
-            StepRow.SkillsGenerating, StepRow.LessonGenerating -> TeachSpinner(size = size)
+            StepRow.SkillsGenerating ->
+                when (generation) {
+                    GenerationJob.Active -> TeachSpinner(Modifier.testTag("next-step-spinner"), size = size)
+                    GenerationJob.Stalled -> TeachIcon(TeachIcons.Info, null, tint = colors.inkSoft, size = size)
+                    GenerationJob.Failed -> TeachIcon(TeachIcons.AlertCircle, null, tint = colors.danger, size = size)
+                }
+            StepRow.LessonGenerating -> TeachSpinner(size = size)
             StepRow.Cooldown -> TeachIcon(TeachIcons.Clock, null, tint = colors.inkSoft, size = size)
             StepRow.Completed -> TeachIcon(TeachIcons.CheckCircle, null, tint = colors.correct, size = size)
             else -> Unit
@@ -302,6 +324,41 @@ private fun StepHeader(
     )
 }
 
+/**
+ * One invisible polite node that says a change to a stalled or failed preparation, never the state the card opened with.
+ */
+@Composable
+private fun GenerationAnnouncer(generation: GenerationJob) {
+    var seen by remember { mutableStateOf(generation) }
+    var announced by remember { mutableStateOf<GenerationJob?>(null) }
+    var id by remember { mutableIntStateOf(0) }
+    LaunchedEffect(generation) {
+        if (generation != seen) {
+            seen = generation
+            announced = generation
+            id++
+        }
+    }
+    val text =
+        when (announced) {
+            GenerationJob.Stalled ->
+                stringResource(R.string.pathstep_stalled_title) + ". " +
+                    stringResource(R.string.pathstep_stalled_body)
+            GenerationJob.Failed ->
+                stringResource(R.string.pathstep_failed_title) + ". " +
+                    stringResource(R.string.pathstep_failed_body)
+            else -> return
+        }
+    key(id) {
+        Box(
+            Modifier.size(1.dp).testTag("next-step-announcer").semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = text
+            },
+        )
+    }
+}
+
 /** Wait before moving focus after the landing, so the card is drawn and read first (socratic-flow.md 8). */
 internal const val NEW_STEP_FOCUS_DELAY_MS = 300L
 
@@ -319,14 +376,15 @@ private fun screenReaderOn(context: Context): Boolean =
 private fun NewStepFocusEffect(
     row: StepRow,
     step: NextStep,
-    state: NextStepUiState,
+    branch: String?,
+    generation: GenerationJob,
     actions: NextStepActions,
     titleFocus: FocusRequester,
     onFocusable: () -> Unit,
 ) {
     if (!actions.newStepFocus) return
     val view = LocalView.current
-    val said = stringResource(R.string.nextstep_announce_new, stepTitle(row, step, state.branchName))
+    val said = stringResource(R.string.nextstep_announce_new, stepTitle(row, step, branch, generation))
     val saidNow = rememberUpdatedState(said)
     val handled = rememberUpdatedState(actions.onNewStepFocused)
     val makeFocusable = rememberUpdatedState(onFocusable)
@@ -349,9 +407,17 @@ private fun stepTitle(
     row: StepRow,
     step: NextStep,
     branch: String?,
+    generation: GenerationJob,
 ): String =
     when (row) {
-        StepRow.SkillsGenerating -> stringResource(R.string.nextstep_skills_generating_title)
+        StepRow.SkillsGenerating ->
+            stringResource(
+                when (generation) {
+                    GenerationJob.Active -> R.string.nextstep_skills_generating_title
+                    GenerationJob.Stalled -> R.string.pathstep_stalled_title
+                    GenerationJob.Failed -> R.string.pathstep_failed_title
+                },
+            )
         StepRow.ConfirmSkills -> stringResource(R.string.nextstep_confirm_title)
         StepRow.Reviews -> stringResource(R.string.nextstep_reviews_title)
         StepRow.Recheck -> stringResource(R.string.nextstep_recheck_title)
@@ -385,6 +451,7 @@ private fun StepBody(
     row: StepRow,
     step: NextStep,
     state: NextStepUiState,
+    generation: GenerationJob,
     actions: NextStepActions,
 ) {
     val colors = TeachTheme.colors
@@ -450,6 +517,16 @@ private fun StepBody(
                 variant = ButtonVariant.Text,
             )
         }
+        // A preparation that never started is read again here; a failed one is retried from the map.
+        StepRow.SkillsGenerating ->
+            if (generation == GenerationJob.Stalled) {
+                TeachButton(
+                    stringResource(R.string.lessons_retry),
+                    actions.onRetryLoad,
+                    Modifier.testTag("next-step-primary"),
+                    variant = ButtonVariant.Secondary,
+                )
+            }
         else -> StartActions(step, state, canAct, budgetAvailability, actions)
     }
     if (row.hasEscapeLine()) {
@@ -745,6 +822,10 @@ private fun NextStepSample() {
             ),
             sampleStep(NextStepKind.Completed, NextStepReason.AllDone),
         ).forEach { NextStepCard(NextStepUiState(NextStepLoad.Ready, it, "Fondamenti"), sampleActions) }
+        val mapStep = sampleStep(NextStepKind.Wait, NextStepReason.SkillsGenerating)
+        GenerationJob.entries.forEach {
+            NextStepCard(NextStepUiState(NextStepLoad.Ready, mapStep, generation = it), sampleActions)
+        }
         NextStepCard(NextStepUiState(), sampleActions)
         NextStepCard(NextStepUiState(NextStepLoad.Failed(LoadError.Network)), sampleActions)
         NextStepCard(
@@ -768,14 +849,14 @@ private fun NextStepSample() {
     }
 }
 
-@Preview(name = "Next step light", showBackground = true, widthDp = 600, heightDp = 2600)
+@Preview(name = "Next step light", showBackground = true, widthDp = 600, heightDp = 3100)
 @Composable
 private fun NextStepLightPreview() = TeachTheme(darkTheme = false) { NextStepSample() }
 
-@Preview(name = "Next step dark", showBackground = true, widthDp = 600, heightDp = 2600)
+@Preview(name = "Next step dark", showBackground = true, widthDp = 600, heightDp = 3100)
 @Composable
 private fun NextStepDarkPreview() = TeachTheme(darkTheme = true) { NextStepSample() }
 
-@Preview(name = "Next step phone font 2.0", showBackground = true, widthDp = 360, heightDp = 3600, fontScale = 2f)
+@Preview(name = "Next step phone font 2.0", showBackground = true, widthDp = 360, heightDp = 4400, fontScale = 2f)
 @Composable
 private fun NextStepLargeFontPreview() = TeachTheme(darkTheme = false) { NextStepSample() }

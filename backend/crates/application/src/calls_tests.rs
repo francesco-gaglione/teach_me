@@ -529,7 +529,7 @@ async fn a_closed_call_has_no_session_prompt() {
 }
 
 /// A user who spent far more than any daily budget.
-struct Spent;
+pub(crate) struct Spent;
 
 #[async_trait::async_trait]
 impl domain::LlmUsageRepository for Spent {

@@ -83,6 +83,19 @@ pub trait FolderRepository: Send + Sync {
     async fn delete(&self, user: UserId, id: FolderId) -> Result<bool, RepositoryError>;
 }
 
+/// Outcome of [`TopicRepository::start_skill_job`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillJobStart {
+    /// The topic is `generating` and the new job is stored.
+    Started,
+    /// The topic is `generating`; an active job of the same kind already
+    /// exists, so no second one was stored.
+    AlreadyActive,
+    /// Nothing was written: the topic is not the user's, its state is not the
+    /// expected one, or the guard refused.
+    NotApplied,
+}
+
 #[async_trait]
 pub trait TopicRepository: Send + Sync {
     /// [`RepositoryError::MissingParent`] when the folder is not the topic's
@@ -131,6 +144,20 @@ pub trait TopicRepository: Send + Sync {
         stamps: SkillsStamps,
         at: OffsetDateTime,
     ) -> Result<bool, RepositoryError>;
+    /// Moves the decomposition state from `from` (which may already be
+    /// `generating`) to `generating` and stores `job` for `job.topic_id`, as
+    /// one atomic change, setting `updated_at` to `at`. With `only_first`, it
+    /// applies only if the topic never had a `skill_decomposition` or
+    /// `skill_backfill` job, whatever its status. Any failure to store the job
+    /// other than the one-active-job rule leaves the topic untouched.
+    async fn start_skill_job(
+        &self,
+        user: UserId,
+        from: SkillsState,
+        job: &Job,
+        only_first: bool,
+        at: OffsetDateTime,
+    ) -> Result<SkillJobStart, RepositoryError>;
     /// Confirms the open decomposition: `proposed` -> `confirmed` with
     /// `skills_confirmed_at = at`, only if the state is still `proposed` AND
     /// `skills_version` is `version` (a confirmation aimed at an older version

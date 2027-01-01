@@ -30,8 +30,8 @@ pub use repository::{
     AttemptRepository, ChatRepository, DocumentRepository, FolderRepository, HighlightRepository,
     JobRepository, LearningRepository, LessonRepository, LlmUsageRepository, MissionRepository,
     PreferenceRepository, RepositoryError, ResourceRepository, ReviewMigrationRepository,
-    ReviewOptimizationRepository, ReviewRepository, SessionRepository, StrokeRepository,
-    TopicRepository, UserRepository,
+    ReviewOptimizationRepository, ReviewRepository, SessionRepository, SkillJobStart,
+    StrokeRepository, TopicRepository, UserRepository,
 };
 pub use review_scheduler::{ReviewScheduler, SchedulerError};
 pub use skill_repository::{

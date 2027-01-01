@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use domain::{
     CheckVia, ContentLanguage, Folder, FolderCursor, FolderId, FolderName, FolderRepository,
-    FolderSummary, NewFolder, RepositoryError, SkillsStamps, SkillsState, TargetLevel, Topic,
-    TopicCompletion, TopicCursor, TopicId, TopicMode, TopicRepository, TopicState, TopicTitle,
-    UserId,
+    FolderSummary, Job, JobKind, NewFolder, RepositoryError, SkillJobStart, SkillsStamps,
+    SkillsState, TargetLevel, Topic, TopicCompletion, TopicCursor, TopicId, TopicMode,
+    TopicRepository, TopicState, TopicTitle, UserId,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -13,6 +13,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use uuid::Uuid;
+
+use crate::jobs::insert_job;
 
 /// Stored timestamp format: fixed width, so text order is chronological order.
 pub(crate) fn format_ts(at: OffsetDateTime) -> String {
@@ -448,6 +450,47 @@ impl TopicRepository for SqliteTopicRepository {
         .await
         .map_err(storage)?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn start_skill_job(
+        &self,
+        user: UserId,
+        from: SkillsState,
+        job: &Job,
+        only_first: bool,
+        at: OffsetDateTime,
+    ) -> Result<SkillJobStart, RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        // The write comes first, so the transaction takes the write lock at
+        // once and concurrent starts are serialised.
+        let result = sqlx::query(
+            "UPDATE topics SET skills_state = ?, updated_at = ? \
+             WHERE id = ? AND user_id = ? AND skills_state = ? \
+             AND (NOT ? OR NOT EXISTS \
+             (SELECT 1 FROM jobs WHERE jobs.topic_id = topics.id AND kind IN (?, ?)))",
+        )
+        .bind(SkillsState::Generating.as_str())
+        .bind(format_ts(at))
+        .bind(job.topic_id.to_string())
+        .bind(user.to_string())
+        .bind(from.as_str())
+        .bind(only_first)
+        .bind(JobKind::SkillDecomposition.as_str())
+        .bind(JobKind::SkillBackfill.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        if result.rows_affected() == 0 {
+            return Ok(SkillJobStart::NotApplied);
+        }
+        // Any other error drops the transaction, which rolls the state back.
+        let outcome = match insert_job(&mut tx, job).await {
+            Ok(()) => SkillJobStart::Started,
+            Err(RepositoryError::Conflict) => SkillJobStart::AlreadyActive,
+            Err(e) => return Err(e),
+        };
+        tx.commit().await.map_err(storage)?;
+        Ok(outcome)
     }
 
     async fn confirm_skills(
@@ -1002,5 +1045,200 @@ mod tests {
             topics.update(&topic(55, 1, "x", 0)).await,
             Err(RepositoryError::NotFound)
         ));
+    }
+
+    async fn skill_fixture() -> (SqliteTopicRepository, SqlitePool, Topic) {
+        let (folders, topics, pool) = repos().await;
+        folders.insert(new_folder(1, "A")).await.unwrap();
+        let t = topic(10, 1, "Rust", 0);
+        topics.insert(&t).await.unwrap();
+        (topics, pool, t)
+    }
+
+    fn skill_job(n: u128, topic: &Topic, kind: JobKind) -> Job {
+        Job::queued(
+            domain::JobId::new(Uuid::from_u128(n)),
+            topic.id,
+            kind,
+            datetime!(2026-11-09 08:00:00 UTC),
+        )
+    }
+
+    async fn skills_of(topics: &SqliteTopicRepository, t: &Topic) -> SkillsState {
+        topics
+            .get(t.user_id, t.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .skills_state
+    }
+
+    async fn job_ids(pool: &SqlitePool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM jobs ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn starting_a_skill_job_stores_the_state_and_the_job_together() {
+        let (topics, pool, t) = skill_fixture().await;
+        let at = datetime!(2026-11-09 08:00:00 UTC);
+        let job = skill_job(1, &t, JobKind::SkillBackfill);
+        let outcome = topics
+            .start_skill_job(t.user_id, SkillsState::None, &job, true, at)
+            .await
+            .unwrap();
+        assert_eq!(outcome, SkillJobStart::Started);
+        let got = topics.get(t.user_id, t.id).await.unwrap().unwrap();
+        assert_eq!(
+            (got.skills_state, got.updated_at),
+            (SkillsState::Generating, at)
+        );
+        assert_eq!(job_ids(&pool).await, vec![job.id.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_failing_job_insert_leaves_the_state_and_the_jobs_unchanged() {
+        let (topics, pool, t) = skill_fixture().await;
+        sqlx::query(
+            "CREATE TRIGGER fail_jobs BEFORE INSERT ON jobs \
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let job = skill_job(1, &t, JobKind::SkillBackfill);
+        let result = topics
+            .start_skill_job(t.user_id, SkillsState::None, &job, false, t.updated_at)
+            .await;
+        assert!(result.is_err());
+        assert_eq!(skills_of(&topics, &t).await, SkillsState::None);
+        assert_eq!(job_ids(&pool).await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn an_active_job_of_the_kind_moves_the_state_and_stores_no_second_job() {
+        let (topics, pool, t) = skill_fixture().await;
+        let first = skill_job(1, &t, JobKind::SkillDecomposition);
+        let mut conn = pool.acquire().await.unwrap();
+        insert_job(&mut conn, &first).await.unwrap();
+        drop(conn);
+        let second = skill_job(2, &t, JobKind::SkillDecomposition);
+        let outcome = topics
+            .start_skill_job(t.user_id, SkillsState::None, &second, false, t.updated_at)
+            .await
+            .unwrap();
+        assert_eq!(outcome, SkillJobStart::AlreadyActive);
+        assert_eq!(skills_of(&topics, &t).await, SkillsState::Generating);
+        assert_eq!(job_ids(&pool).await, vec![first.id.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn the_guard_refuses_a_topic_that_ever_had_a_skill_job() {
+        for kind in [JobKind::SkillDecomposition, JobKind::SkillBackfill] {
+            let (topics, pool, t) = skill_fixture().await;
+            let old = skill_job(1, &t, kind);
+            let mut conn = pool.acquire().await.unwrap();
+            insert_job(&mut conn, &old).await.unwrap();
+            drop(conn);
+            sqlx::query(
+                "UPDATE jobs SET status = 'failed', error_code = 'internal', error_message = 'x'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let job = skill_job(2, &t, JobKind::SkillBackfill);
+            let outcome = topics
+                .start_skill_job(t.user_id, SkillsState::None, &job, true, t.updated_at)
+                .await
+                .unwrap();
+            assert_eq!(outcome, SkillJobStart::NotApplied, "{kind:?}");
+            assert_eq!(skills_of(&topics, &t).await, SkillsState::None);
+            assert_eq!(job_ids(&pool).await.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skill_job_starts_once_from_generating_and_only_for_the_owner() {
+        let (topics, pool, t) = skill_fixture().await;
+        let other = domain::UserId::new(Uuid::from_u128(0xbad));
+        let job = skill_job(1, &t, JobKind::SkillBackfill);
+        for (user, from) in [
+            (other, SkillsState::None),
+            (t.user_id, SkillsState::Generating),
+        ] {
+            let outcome = topics
+                .start_skill_job(user, from, &job, true, t.updated_at)
+                .await
+                .unwrap();
+            assert_eq!(outcome, SkillJobStart::NotApplied);
+        }
+        assert_eq!(skills_of(&topics, &t).await, SkillsState::None);
+        assert_eq!(job_ids(&pool).await, Vec::<String>::new());
+
+        sqlx::query("UPDATE topics SET skills_state = 'generating'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (n, expected) in [(1, SkillJobStart::Started), (2, SkillJobStart::NotApplied)] {
+            let job = skill_job(n, &t, JobKind::SkillBackfill);
+            let outcome = topics
+                .start_skill_job(t.user_id, SkillsState::Generating, &job, true, t.updated_at)
+                .await
+                .unwrap();
+            assert_eq!(outcome, expected);
+        }
+        assert_eq!(job_ids(&pool).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_starts_on_a_file_database_store_one_skill_job() {
+        let dir = std::env::temp_dir().join(format!("teach_me_skill_race_{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pool = connect(&format!("sqlite://{}", dir.join("t.db").display()))
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        SqliteFolderRepository::new(pool.clone())
+            .insert(new_folder(1, "A"))
+            .await
+            .unwrap();
+        let topics = SqliteTopicRepository::new(pool.clone());
+        let t = topic(10, 1, "Rust", 0);
+        topics.insert(&t).await.unwrap();
+        // A stuck topic: the state cannot tell the callers apart, only the
+        // guard can.
+        sqlx::query("UPDATE topics SET skills_state = 'generating'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let jobs: Vec<Job> = (1..=4)
+            .map(|n| skill_job(n, &t, JobKind::SkillBackfill))
+            .collect();
+        let start = |job| {
+            topics.start_skill_job(t.user_id, SkillsState::Generating, job, true, t.updated_at)
+        };
+        let (first, second, third, fourth) = tokio::join!(
+            start(&jobs[0]),
+            start(&jobs[1]),
+            start(&jobs[2]),
+            start(&jobs[3]),
+        );
+        let outcomes = [first, second, third, fourth].map(Result::unwrap);
+
+        let count = |wanted| outcomes.iter().filter(|o| **o == wanted).count();
+        assert_eq!(
+            (
+                count(SkillJobStart::Started),
+                count(SkillJobStart::NotApplied)
+            ),
+            (1, 3),
+            "{outcomes:?}"
+        );
+        assert_eq!(job_ids(&pool).await.len(), 1);
+        pool.close().await;
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

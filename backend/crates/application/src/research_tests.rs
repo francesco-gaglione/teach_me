@@ -2420,6 +2420,265 @@ async fn without_a_key_the_backfill_writes_nothing_until_a_key_is_added() {
     assert_eq!(view.job_id, Some(jobs[0].id));
 }
 
+// --- Recovery of a topic left `generating` with no skill job ---
+
+/// The two reads that run the catch-up.
+#[derive(Debug, Clone, Copy)]
+enum MapRead {
+    Map,
+    NextStep,
+}
+
+const MAP_READS: [MapRead; 2] = [MapRead::Map, MapRead::NextStep];
+
+impl Fixture {
+    /// A ready socratic topic (the mode whose next step reports the job) left
+    /// `generating` by a start that never stored its job.
+    fn stuck(&self) {
+        self.ready_without_map();
+        self.set_mode(domain::TopicMode::Socratic);
+        self.repo
+            .0
+            .lock()
+            .unwrap()
+            .topics
+            .iter_mut()
+            .find(|t| t.id == self.topic)
+            .unwrap()
+            .skills_state = domain::SkillsState::Generating;
+    }
+
+    /// One read of `which`; the job id its response reports.
+    async fn read_job_id(
+        &self,
+        which: MapRead,
+        catch_up: &Arc<crate::DecompositionCatchUp>,
+    ) -> Option<domain::JobId> {
+        match which {
+            MapRead::Map => {
+                crate::SkillService::new(
+                    self.repo.clone(),
+                    self.repo.clone(),
+                    self.events.clone(),
+                    self.clock.clone(),
+                )
+                .with_jobs(self.jobs.clone())
+                .with_catch_up(catch_up.clone())
+                .map(domain::UserId::OWNER, self.topic)
+                .await
+                .unwrap()
+                .job_id
+            }
+            MapRead::NextStep => {
+                self.next_step_service(catch_up.clone())
+                    .next(domain::UserId::OWNER, self.topic)
+                    .await
+                    .unwrap()
+                    .job_id
+            }
+        }
+    }
+
+    fn skill_jobs(&self) -> usize {
+        self.jobs_of(JobKind::SkillBackfill).len() + self.jobs_of(JobKind::SkillDecomposition).len()
+    }
+}
+
+#[tokio::test]
+async fn reading_a_stuck_topic_queues_one_job_and_reports_it() {
+    for which in MAP_READS {
+        let f = fixture(vec![]).await;
+        f.stuck();
+        let (_, catch_up) = f.catch_up_services();
+
+        let first = f.read_job_id(which, &catch_up).await;
+        let second = f.read_job_id(which, &catch_up).await;
+
+        let jobs = f.jobs_of(JobKind::SkillBackfill);
+        assert_eq!(f.skill_jobs(), 1, "{which:?}");
+        assert_eq!(jobs[0].status, JobStatus::Queued, "{which:?}");
+        assert_eq!(first, Some(jobs[0].id), "{which:?}");
+        assert_eq!(second, Some(jobs[0].id), "{which:?}");
+        assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+        // The state did not move: only the job is news.
+        assert!(
+            !f.events
+                .snapshot()
+                .iter()
+                .any(|e| matches!(e.payload, TopicEventPayload::TopicUpdated(_))),
+            "{which:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn concurrent_reads_of_a_stuck_topic_store_one_job() {
+    for which in MAP_READS {
+        let f = fixture(vec![]).await;
+        f.stuck();
+        let (_, catch_up) = f.catch_up_services();
+        // All three read "no skill job" before any of them writes.
+        f.repo.0.lock().unwrap().skill_lookup_gate = Some(crate::fakes::LookupGate::new(3, 3));
+
+        let (a, b, c) = tokio::join!(
+            f.read_job_id(which, &catch_up),
+            f.read_job_id(which, &catch_up),
+            f.read_job_id(which, &catch_up),
+        );
+
+        // The one-active-job rule alone also gives this: the guard is pinned
+        // by the stale lookup below.
+        let jobs = f.jobs_of(JobKind::SkillBackfill);
+        assert_eq!(f.skill_jobs(), 1, "{which:?}");
+        assert_eq!([a, b, c], [Some(jobs[0].id); 3], "{which:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_with_a_stale_lookup_does_not_restart_a_job_that_failed_meanwhile() {
+    for which in MAP_READS {
+        let f = fixture(vec![]).await;
+        f.stuck();
+        let (_, catch_up) = f.catch_up_services();
+        let gate = crate::fakes::LookupGate::new(1, 2);
+        f.repo.0.lock().unwrap().skill_lookup_gate = Some(gate.clone());
+
+        // The first read is held after seeing no job; the second one starts
+        // the job, which fails before the first goes on.
+        tokio::join!(f.read_job_id(which, &catch_up), async {
+            f.read_job_id(which, &catch_up).await;
+            f.set_job_status(JobKind::SkillBackfill, JobStatus::Failed);
+            gate.release.wait().await;
+        });
+
+        assert_eq!(f.skill_jobs(), 1, "{which:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_active_research_blocks_the_recovery_of_a_stuck_topic() {
+    for which in MAP_READS {
+        for status in [JobStatus::Queued, JobStatus::Running] {
+            let f = fixture(vec![]).await;
+            f.stuck();
+            f.jobs
+                .enqueue(domain::UserId::OWNER, f.topic, JobKind::Research)
+                .await
+                .unwrap();
+            f.set_job_status(JobKind::Research, status);
+            let (_, catch_up) = f.catch_up_services();
+
+            let job_id = f.read_job_id(which, &catch_up).await;
+
+            assert_eq!(f.skill_jobs(), 0, "{which:?} {status:?}");
+            assert_eq!(job_id, None, "{which:?} {status:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stuck_topic_without_a_key_is_recovered_by_the_first_read_after_one_is_added() {
+    for which in MAP_READS {
+        let f = fixture(vec![]).await;
+        f.stuck();
+        let users = crate::fakes::MemUsers::with_owner();
+        let cipher = Arc::new(crate::fakes::FakeCipher);
+        let jobs = Arc::new(crate::JobService::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.clock.clone(),
+            Arc::new(crate::fakes::SeqIds::default()),
+            Arc::new(crate::LlmKeys::new(users.clone(), cipher.clone())),
+        ));
+        let catch_up = Arc::new(crate::DecompositionCatchUp::new(
+            jobs,
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.clock.clone(),
+        ));
+        let before = f.topic_row();
+
+        let job_id = f.read_job_id(which, &catch_up).await;
+
+        assert_eq!(job_id, None, "{which:?}");
+        assert_eq!(f.skill_jobs(), 0, "{which:?}");
+        assert_eq!(f.topic_row(), before, "{which:?}");
+        assert!(f.events.snapshot().is_empty(), "{which:?}");
+
+        users.give_key(domain::UserId::OWNER, &cipher, "sk-owner");
+        let job_id = f.read_job_id(which, &catch_up).await;
+
+        let jobs = f.jobs_of(JobKind::SkillBackfill);
+        assert_eq!(f.skill_jobs(), 1, "{which:?}");
+        assert_eq!(job_id, Some(jobs[0].id), "{which:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_a_stuck_topic_writes_nothing_when_the_daily_budget_is_spent() {
+    for which in MAP_READS {
+        let f = fixture(vec![]).await;
+        f.stuck();
+        let users = crate::fakes::MemUsers::with_owner();
+        let cipher = Arc::new(crate::fakes::FakeCipher);
+        users.give_key(domain::UserId::OWNER, &cipher, "sk-owner");
+        let budget =
+            crate::LlmBudget::new(Arc::new(crate::calls_tests::Spent), f.clock.clone(), 10);
+        let jobs = Arc::new(crate::JobService::new(
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.clock.clone(),
+            Arc::new(crate::fakes::SeqIds::default()),
+            Arc::new(crate::LlmKeys::new(users, cipher).with_budget(Arc::new(budget))),
+        ));
+        let catch_up = Arc::new(crate::DecompositionCatchUp::new(
+            jobs,
+            f.repo.clone(),
+            f.repo.clone(),
+            f.repo.clone(),
+            f.events.clone(),
+            f.clock.clone(),
+        ));
+        let before = f.topic_row();
+
+        let job_id = f.read_job_id(which, &catch_up).await;
+
+        assert_eq!(job_id, None, "{which:?}");
+        assert_eq!(f.skill_jobs(), 0, "{which:?}");
+        assert_eq!(f.topic_row(), before, "{which:?}");
+        assert!(f.events.snapshot().is_empty(), "{which:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_adds_no_job_to_a_generating_topic_that_already_had_one() {
+    for which in MAP_READS {
+        for kind in [JobKind::SkillBackfill, JobKind::SkillDecomposition] {
+            for status in [JobStatus::Queued, JobStatus::Running, JobStatus::Failed] {
+                let f = fixture(vec![]).await;
+                f.stuck();
+                f.jobs
+                    .enqueue(domain::UserId::OWNER, f.topic, kind)
+                    .await
+                    .unwrap();
+                f.set_job_status(kind, status);
+                let (_, catch_up) = f.catch_up_services();
+
+                let job_id = f.read_job_id(which, &catch_up).await;
+
+                let jobs = f.jobs_of(kind);
+                assert_eq!(f.skill_jobs(), 1, "{which:?} {kind:?} {status:?}");
+                assert_eq!(jobs[0].status, status, "{which:?} {kind:?}");
+                assert_eq!(job_id, Some(jobs[0].id), "{which:?} {kind:?} {status:?}");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_map_job_is_the_newer_of_decomposition_and_backfill() {
     let f = fixture(vec![]).await;
@@ -2574,19 +2833,40 @@ async fn a_failed_decomposition_blocks_the_backfill_too() {
 }
 
 #[tokio::test]
-async fn a_conflict_keeps_generating_and_another_enqueue_error_goes_back_to_none() {
-    for (fault, expected) in [
-        (true, domain::SkillsState::Generating),
-        (false, domain::SkillsState::None),
-    ] {
-        let f = fixture(vec![]).await;
-        f.ready_without_map();
-        f.repo.0.lock().unwrap().job_insert_fault = Some(fault);
-        let (service, _) = f.catch_up_services();
+async fn a_failed_job_insert_leaves_the_state_unchanged_and_stores_no_job() {
+    let f = fixture(vec![]).await;
+    f.ready_without_map();
+    f.repo.0.lock().unwrap().job_insert_fault = Some(false);
+    let (service, _) = f.catch_up_services();
 
-        service.map(domain::UserId::OWNER, f.topic).await.unwrap();
+    service.map(domain::UserId::OWNER, f.topic).await.unwrap();
 
-        assert_eq!(f.skills_state(), expected, "conflict: {fault}");
-        assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
-    }
+    assert_eq!(f.skills_state(), domain::SkillsState::None);
+    assert_eq!(f.jobs_of(JobKind::SkillBackfill).len(), 0);
+    assert_eq!(f.events.snapshot().len(), 0);
+}
+
+#[tokio::test]
+async fn a_mission_change_with_an_active_decomposition_moves_the_state_and_adds_no_job() {
+    let f = fixture(vec![]).await;
+    f.researching();
+    f.seed_version_one(domain::SkillsState::Confirmed);
+    f.jobs
+        .enqueue(domain::UserId::OWNER, f.topic, JobKind::SkillDecomposition)
+        .await
+        .unwrap();
+    f.set_job_status(JobKind::SkillDecomposition, JobStatus::Running);
+    let topic = f.repo.0.lock().unwrap().topics[0].clone();
+
+    crate::skill_job::start_after_mission_change(
+        &f.jobs,
+        f.repo.as_ref(),
+        f.events.as_ref(),
+        f.clock.as_ref(),
+        &topic,
+    )
+    .await;
+
+    assert_eq!(f.skills_state(), domain::SkillsState::Generating);
+    assert_eq!(f.jobs_of(JobKind::SkillDecomposition).len(), 1);
 }

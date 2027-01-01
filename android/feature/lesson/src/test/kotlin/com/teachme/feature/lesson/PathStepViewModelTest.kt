@@ -1,11 +1,13 @@
 package com.teachme.feature.lesson
 
 import androidx.lifecycle.viewModelScope
+import com.teachme.core.model.ApiFailure
 import com.teachme.core.model.ApiResult
 import com.teachme.core.model.ChatEvent
 import com.teachme.core.model.JobStatus
 import com.teachme.core.model.NextStepKind
 import com.teachme.core.model.NextStepReason
+import com.teachme.core.model.UnreachableReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -98,6 +100,86 @@ class PathStepViewModelTest {
             advanceTimeBy(60_000)
             runCurrent()
             assertEquals(3, steps.gets)
+            vm.viewModelScope.cancel()
+        }
+
+    private suspend fun TestScope.stalled(vm: NextStepViewModel) {
+        steps.next = ApiResult.Success(generating(jobId = null))
+        ready(vm)
+        advanceTimeBy(6_002)
+        runCurrent()
+        assertEquals(GenerationJob.Stalled, vm.state.value.generation)
+    }
+
+    @Test
+    fun `a retry from stalled that finds a job goes back to active`() =
+        runTest {
+            val vm = vm()
+            stalled(vm)
+            steps.next = ApiResult.Success(generating())
+            jobs(JobStatus.Queued)
+            vm.retry()
+            // The card keeps what it says until the answer is there.
+            assertEquals(GenerationJob.Stalled, vm.state.value.generation)
+            runCurrent()
+            assertEquals(GenerationJob.Active, vm.state.value.generation)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a retry from stalled that finds no job reads once and stays stalled`() =
+        runTest {
+            val vm = vm()
+            stalled(vm)
+            val gets = steps.gets
+            vm.retry()
+            runCurrent()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(gets + 1, steps.gets)
+            assertEquals(GenerationJob.Stalled, vm.state.value.generation)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a failed job retried elsewhere and running again goes back to active`() =
+        runTest {
+            steps.next = ApiResult.Success(generating())
+            jobs(JobStatus.Failed)
+            val vm = vm()
+            ready(vm)
+            assertEquals(GenerationJob.Failed, vm.state.value.generation)
+            jobs(JobStatus.Running)
+            vm.refresh()
+            runCurrent()
+            assertEquals(GenerationJob.Active, vm.state.value.generation)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a failed job stays failed when the jobs cannot be read`() =
+        runTest {
+            steps.next = ApiResult.Success(generating())
+            jobs(JobStatus.Failed)
+            val vm = vm()
+            ready(vm)
+            lessons.jobs = ApiResult.Failure(ApiFailure.Network(UnreachableReason.Timeout))
+            vm.refresh()
+            runCurrent()
+            assertEquals(GenerationJob.Failed, vm.state.value.generation)
+            vm.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `a job that appears after stalled is active even when the jobs cannot be read`() =
+        runTest {
+            val vm = vm()
+            stalled(vm)
+            steps.next = ApiResult.Success(generating())
+            lessons.jobs = ApiResult.Failure(ApiFailure.Network(UnreachableReason.Timeout))
+            vm.retry()
+            runCurrent()
+            assertEquals(GenerationJob.Active, vm.state.value.generation)
             vm.viewModelScope.cancel()
         }
 

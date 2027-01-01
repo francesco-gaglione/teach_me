@@ -126,7 +126,7 @@ pub use ports::{
     OptimizerError, ParameterOptimizer, PasswordHasher, PreferenceRepository, RecordSkill,
     RepositoryError, ResourceRepository, ReviewMigrationRepository, ReviewOptimizationRepository,
     ReviewRepository, ReviewScheduler, SchedulerError, SecretCipher, SessionRepository, SkillBasis,
-    SkillRepository, SpeechStream, SpeechSynthesizer, SpeechTranscriber, StoredFile,
+    SkillJobStart, SkillRepository, SpeechStream, SpeechSynthesizer, SpeechTranscriber, StoredFile,
     StrokeRepository, TokenIssuer, TopicEventPublisher, TopicRepository, TranscriptEvent,
     TranscriptStream, TtsUsage, TutorSessionRepository, UserRepository, collect_finals, join_text,
 };
